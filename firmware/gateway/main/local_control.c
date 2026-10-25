@@ -21,7 +21,7 @@
 #define LC_SCREEN_H  64
 #define LC_TITLE_Y    2
 #define LC_MENU_TOP   14
-#define LC_MENU_ROW_H 12
+#define LC_MENU_ROW_H 10
 #define LC_MENU_MAX_VISIBLE ((LC_SCREEN_H - LC_MENU_TOP) / LC_MENU_ROW_H)
 
 typedef enum {

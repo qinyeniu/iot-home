@@ -25,6 +25,10 @@
 #include "aps/esp_zigbee_aps.h"
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
+#include "bmp280.h"
+#include "ens160.h"
+#include "mpu6050.h"
+#include "ld2410c.h"
 
 // ==================== Configuration ====================
 
@@ -80,10 +84,14 @@
 #define ZCL_FRAME_REPORT_SERVER_TO_CLIENT  0x18
 #define ZCL_CMD_REPORT_ATTRIBUTES          0x0a
 #define ZCL_TYPE_BOOLEAN                0x10
+#define ZCL_TYPE_8BIT_BITMAP              0x18
 #define ZCL_TYPE_UNSIGNED_16BIT            0x21
 #define ZCL_TYPE_SIGNED_16BIT              0x29
+#define ZCL_TYPE_SINGLE_PRECISION          0x39
 
 #define RF_POWER_CLUSTER_ID    0xFC10
+#define TVOC_CLUSTER_ID        0xFC11
+#define TVOC_ATTR_MEASURED_VALUE_ID  0x0000
 #define RF_PACKET_MAGIC0       0x52  // 'R'
 #define RF_PACKET_MAGIC1       0x46  // 'F'
 #define RF_PACKET_VERSION      2
@@ -354,12 +362,20 @@ typedef struct {
     int16_t temp;
     uint16_t hum;
     uint16_t lux;
+    int16_t pressure;      /* ZCL Pressure: hPa * 10 (0.1 hPa) */
+    uint16_t eco2;         /* ENS160 eCO2 in ppm */
+    uint16_t tvoc;         /* ENS160 TVOC in ppb (custom cluster) */
+    uint8_t  presence;     /* LD2410C occupancy: 1=occupied */
     uint8_t valid_flags;
 } sensor_sample_t;
 
 #define SAMPLE_FLAG_TEMP        (1u << 0)
 #define SAMPLE_FLAG_HUM         (1u << 1)
 #define SAMPLE_FLAG_LUX         (1u << 2)
+#define SAMPLE_FLAG_PRESSURE    (1u << 3)
+#define SAMPLE_FLAG_ECO2        (1u << 4)
+#define SAMPLE_FLAG_TVOC        (1u << 5)
+#define SAMPLE_FLAG_PRESENCE    (1u << 6)
 
 typedef enum {
     SENSOR_READ_OK = 0,
@@ -393,6 +409,10 @@ static uint32_t s_report_repairs = 0;
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
 static i2c_master_dev_handle_t s_aht20_dev = NULL;
 static i2c_master_dev_handle_t s_bh1750_dev = NULL;
+static bmp280_handle_t s_bmp280 = NULL;
+static ens160_handle_t s_ens160 = NULL;
+static mpu6050_handle_t s_mpu6050 = NULL;
+static ld2410c_handle_t s_ld2410c = NULL;
 
 // ==================== I2C bus / sensors ====================
 
@@ -870,6 +890,36 @@ static esp_zb_ep_list_t *create_sensor_ep(void)
         esp_zb_humidity_meas_cluster_create(&hum_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
     esp_zb_cluster_list_add_illuminance_meas_cluster(clusters,
         esp_zb_illuminance_meas_cluster_create(&lux_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    // Pressure measurement: BMP280, hPa * 10 (0.1 hPa resolution)
+    esp_zb_pressure_meas_cluster_cfg_t pressure_cfg = {
+        .measured_value = 0x8000, .min_value = 3000, .max_value = 11000,
+    };
+    esp_zb_cluster_list_add_pressure_meas_cluster(clusters,
+        esp_zb_pressure_meas_cluster_create(&pressure_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    // Carbon dioxide measurement: ENS160 eCO2 (fraction of one)
+    esp_zb_carbon_dioxide_measurement_cluster_cfg_t co2_cfg = {
+        .measured_value = ESP_ZB_ZCL_VALUE_NaN,
+        .min_measured_value = 0.0f,
+        .max_measured_value = 1.0f,
+    };
+    esp_zb_cluster_list_add_carbon_dioxide_measurement_cluster(clusters,
+        esp_zb_carbon_dioxide_measurement_cluster_create(&co2_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    // Occupancy sensing: LD2410C radar presence
+    esp_zb_occupancy_sensing_cluster_cfg_t occupancy_cfg = {
+        .occupancy = 0,
+        .sensor_type = ESP_ZB_ZCL_OCCUPANCY_SENSING_OCCUPANCY_SENSOR_TYPE_PIR,
+        .sensor_type_bitmap = 0x01,
+    };
+    esp_zb_cluster_list_add_occupancy_sensing_cluster(clusters,
+        esp_zb_occupancy_sensing_cluster_create(&occupancy_cfg), ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    // Private manufacturer-range cluster for ENS160 TVOC (ppb)
+    uint16_t tvoc_default = 0;
+    esp_zb_attribute_list_t *tvoc_attr_list = esp_zb_zcl_attr_list_create(TVOC_CLUSTER_ID);
+    esp_zb_custom_cluster_add_custom_attr(tvoc_attr_list,
+        TVOC_ATTR_MEASURED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_U16,
+        ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &tvoc_default);
+    esp_zb_cluster_list_add_custom_cluster(clusters, tvoc_attr_list,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
     // On/Off server cluster drives the co-located relay; off until commanded.
     esp_zb_on_off_cluster_cfg_t onoff_cfg = { .on_off = false };
     esp_zb_cluster_list_add_on_off_cluster(clusters,
@@ -2242,26 +2292,52 @@ static void report_window_close(void)
 // the raw APSDE-DATA service. The high-level ZCL helper does not produce the
 // APS user-payload transmit confirmation used by the self-heal path; the raw
 // request uses APS acknowledgement and invokes aps_data_confirm_cb().
+static uint8_t zcl_attr_type_for(uint16_t cluster_id)
+{
+    if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT ||
+        cluster_id == ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT) {
+        return ZCL_TYPE_SIGNED_16BIT;
+    }
+    if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT) {
+        return ZCL_TYPE_SINGLE_PRECISION;
+    }
+    if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING) {
+        return ZCL_TYPE_8BIT_BITMAP;
+    }
+    return ZCL_TYPE_UNSIGNED_16BIT;
+}
+
+static size_t zcl_attr_size_for(uint16_t cluster_id)
+{
+    if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT) {
+        return sizeof(float);
+    }
+    if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING) {
+        return sizeof(uint8_t);
+    }
+    return sizeof(uint16_t);
+}
+
 static esp_err_t report_one_attribute(uint16_t cluster_id,
                                       uint16_t attr_id,
                                       const void *value)
 {
-    uint8_t attr_type = (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT)
-                      ? ZCL_TYPE_SIGNED_16BIT : ZCL_TYPE_UNSIGNED_16BIT;
+    uint8_t attr_type = zcl_attr_type_for(cluster_id);
+    size_t value_size = zcl_attr_size_for(cluster_id);
     uint8_t report_sequence;
     if (!zcl_report_sequence_allocate(&report_sequence)) {
         return ESP_ERR_INVALID_STATE;
     }
-    uint8_t asdu[3 + 2 + 1 + 2] = {
+    uint8_t asdu[3 + 2 + 1 + 4] = {
         ZCL_FRAME_REPORT_SERVER_TO_CLIENT,
         report_sequence,
         ZCL_CMD_REPORT_ATTRIBUTES,
         (uint8_t)(attr_id & 0xff),
         (uint8_t)(attr_id >> 8),
         attr_type,
-        0, 0,
+        0, 0, 0, 0,
     };
-    memcpy(&asdu[6], value, sizeof(uint16_t));
+    memcpy(&asdu[6], value, value_size);
 
     esp_zb_apsde_data_req_t req = {
         .dst_addr_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
@@ -2360,6 +2436,39 @@ static bool send_sensor_reports(uint8_t flags, const char *reason)
             ESP_ZB_ZCL_CLUSTER_ID_ILLUMINANCE_MEASUREMENT,
             ESP_ZB_ZCL_ATTR_ILLUMINANCE_MEASUREMENT_MEASURED_VALUE_ID,
             &s_last_sample.lux, "illuminance");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    }
+
+    if ((flags & SAMPLE_FLAG_PRESSURE) != 0) {
+        all_ok &= report_one_attribute_with_retry(
+            ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT,
+            ESP_ZB_ZCL_ATTR_PRESSURE_MEASUREMENT_VALUE_ID,
+            &s_last_sample.pressure, "pressure");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    }
+
+    if ((flags & SAMPLE_FLAG_ECO2) != 0) {
+        float co2_fraction = (float)s_last_sample.eco2 / 1000000.0f;
+        all_ok &= report_one_attribute_with_retry(
+            ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT,
+            ESP_ZB_ZCL_ATTR_CARBON_DIOXIDE_MEASUREMENT_MEASURED_VALUE_ID,
+            &co2_fraction, "eco2");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    }
+
+    if ((flags & SAMPLE_FLAG_TVOC) != 0) {
+        all_ok &= report_one_attribute_with_retry(
+            TVOC_CLUSTER_ID,
+            TVOC_ATTR_MEASURED_VALUE_ID,
+            &s_last_sample.tvoc, "tvoc");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    }
+
+    if ((flags & SAMPLE_FLAG_PRESENCE) != 0) {
+        all_ok &= report_one_attribute_with_retry(
+            ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING,
+            ESP_ZB_ZCL_ATTR_OCCUPANCY_SENSING_OCCUPANCY_ID,
+            &s_last_sample.presence, "presence");
     }
 
     return all_ok;
@@ -2421,6 +2530,24 @@ static void sensor_task(void *arg)
     } else {
         ESP_LOGE(TAG, "I2C: bus is not ready at sensor task start; will retry");
     }
+
+    // New sensors share the same I2C bus. Initialization is lazy: every round
+    // checks the handle and re-initializes after a bus rebuild.
+    bmp280_config_t bmp_cfg = {
+        .bus = s_i2c_bus, .addr = BMP280_I2C_ADDR_DEFAULT,
+        .scl_speed_hz = BMP280_I2C_SPEED_DEFAULT, .timeout_ms = 100,
+    };
+    ens160_config_t ens_cfg = {
+        .bus = s_i2c_bus, .addr = ENS160_I2C_ADDR_DEFAULT,
+        .scl_speed_hz = ENS160_I2C_SPEED_DEFAULT, .timeout_ms = 100,
+    };
+    mpu6050_config_t mpu_cfg = {
+        .bus = s_i2c_bus, .addr = MPU6050_I2C_ADDR_DEFAULT,
+        .scl_speed_hz = MPU6050_I2C_SPEED_DEFAULT, .timeout_ms = 100,
+    };
+    ld2410c_config_t ld_cfg = {
+        .out_gpio = LD2410C_PRESENCE_GPIO_DEFAULT, .active_high = true,
+    };
 
     while (1) {
         if (!i2c_sensor_bus_ready()) {
@@ -2515,15 +2642,110 @@ static void sensor_task(void *arg)
             ESP_LOGW(TAG, "BH1750: illuminance bus read unavailable");
         }
 
+        // ---- New sensors: BMP280 / ENS160 / MPU6050 / LD2410C ----
+        bmp280_data_t bmp_data = {0};
+        ens160_data_t ens_data = {0};
+        mpu6050_data_t mpu_data = {0};
+        ld2410c_data_t ld_data = {0};
+        bool bmp_ok = false, ens_ok = false, mpu_ok = false, ld_ok = false;
+
+        if (s_bmp280 == NULL) {
+            bmp_cfg.bus = s_i2c_bus;
+            if (bmp280_init(&bmp_cfg, &s_bmp280) == ESP_OK) {
+                ESP_LOGI(TAG, "BMP280 setup OK");
+            }
+        }
+        if (s_bmp280 != NULL) {
+            if (bmp280_read(s_bmp280, &bmp_data) == ESP_OK) {
+                bmp_ok = true;
+            } else {
+                ESP_LOGW(TAG, "BMP280 read failed");
+            }
+        }
+
+        if (s_ens160 == NULL) {
+            ens_cfg.bus = s_i2c_bus;
+            if (ens160_init(&ens_cfg, &s_ens160) == ESP_OK) {
+                ESP_LOGI(TAG, "ENS160 setup OK");
+            }
+        }
+        if (s_ens160 != NULL) {
+            if (have_temp_hum) {
+                ens160_set_temp_humidity(s_ens160, temp, hum);
+            }
+            if (ens160_read(s_ens160, &ens_data) == ESP_OK) {
+                ens_ok = true;
+            } else {
+                ESP_LOGW(TAG, "ENS160 read failed");
+            }
+        }
+
+        if (s_mpu6050 == NULL) {
+            mpu_cfg.bus = s_i2c_bus;
+            if (mpu6050_init(&mpu_cfg, &s_mpu6050) == ESP_OK) {
+                ESP_LOGI(TAG, "MPU6050 setup OK");
+            }
+        }
+        if (s_mpu6050 != NULL) {
+            if (mpu6050_read(s_mpu6050, &mpu_data) == ESP_OK) {
+                mpu_ok = true;
+            } else {
+                ESP_LOGW(TAG, "MPU6050 read failed");
+            }
+        }
+        if (mpu_ok) {
+            // MPU6050 data is read for health monitoring; not reported over ZCL yet.
+            ESP_LOGD(TAG, "MPU6050 accel=(%.2f,%.2f,%.2f)g gyro=(%.1f,%.1f,%.1f)dps",
+                     mpu_data.accel_x_g, mpu_data.accel_y_g, mpu_data.accel_z_g,
+                     mpu_data.gyro_x_dps, mpu_data.gyro_y_dps, mpu_data.gyro_z_dps);
+        }
+
+        if (s_ld2410c == NULL) {
+            if (ld2410c_init(&ld_cfg, &s_ld2410c) == ESP_OK) {
+                ESP_LOGI(TAG, "LD2410C setup OK");
+            }
+        }
+        if (s_ld2410c != NULL) {
+            if (ld2410c_read(s_ld2410c, &ld_data) == ESP_OK) {
+                ld_ok = true;
+            } else {
+                ESP_LOGW(TAG, "LD2410C read failed");
+            }
+        }
+
+        if (bmp_ok) {
+            // ZCL Pressure: int16 in 0.1 hPa
+            s_last_sample.pressure = (int16_t)(bmp_data.pressure_hpa * 10.0f);
+            s_last_sample.valid_flags |= SAMPLE_FLAG_PRESSURE;
+            report_flags |= SAMPLE_FLAG_PRESSURE;
+        }
+        if (ens_ok && ens_data.valid) {
+            s_last_sample.eco2 = ens_data.eco2_ppm;
+            s_last_sample.tvoc = ens_data.tvoc_ppb;
+            s_last_sample.valid_flags |= SAMPLE_FLAG_ECO2 | SAMPLE_FLAG_TVOC;
+            report_flags |= SAMPLE_FLAG_ECO2 | SAMPLE_FLAG_TVOC;
+        }
+        if (ld_ok) {
+            s_last_sample.presence = ld_data.presence ? 1 : 0;
+            s_last_sample.valid_flags |= SAMPLE_FLAG_PRESENCE;
+            report_flags |= SAMPLE_FLAG_PRESENCE;
+        }
+
+
         ESP_LOGI(TAG,
-                 "DATA: {\"temp\":%.1f,\"hum\":%.1f,\"lux\":%.1f,\"addr\":\"0x%04x\","
-                 "\"th_ok\":%s,\"lux_ok\":%s}",
+                 "DATA: {\"temp\":%.1f,\"hum\":%.1f,\"lux\":%.1f,\"pres\":%.1f,\"eco2\":%u,\"tvoc\":%u,\"addr\":\"0x%04x\","
+                 "\"th_ok\":%s,\"lux_ok\":%s,\"pres_ok\":%s,\"ens_ok\":%s}",
                  have_temp_hum ? temp : 0.0f,
                  have_temp_hum ? hum : 0.0f,
                  have_lux ? lux : 0.0f,
+                 ld_ok ? (float)ld_data.presence : -1.0f,
+                 ens_ok ? ens_data.eco2_ppm : 0,
+                 ens_ok ? ens_data.tvoc_ppb : 0,
                  s_short_addr,
                  have_temp_hum ? "true" : "false",
-                 have_lux ? "true" : "false");
+                 have_lux ? "true" : "false",
+                 ld_ok ? "true" : "false",
+                 ens_ok ? "true" : "false");
 
         s_report_rounds++;
         report_window_reset();
@@ -2597,8 +2819,12 @@ static void sensor_task(void *arg)
         if (bus_reinit_due) {
             esp_err_t bus_err = i2c_sensor_bus_rebuild("consecutive sensor bus failures");
             aht20_ready = false;
+            // Old device handles point to the deleted bus; re-init lazily next round.
+            s_bmp280 = NULL;
+            s_ens160 = NULL;
+            s_mpu6050 = NULL;
             if (bus_err == ESP_OK) {
-                ESP_LOGI(TAG, "I2C: scheduled bus rebuild succeeded; AHT20 will initialize next round");
+                ESP_LOGI(TAG, "I2C: scheduled bus rebuild succeeded; sensors will initialize next round");
             }
         }
     }

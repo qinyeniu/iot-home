@@ -65,7 +65,7 @@ esp_err_t ens160_init(const ens160_config_t *cfg, ens160_handle_t *out)
     uint8_t pid[2] = {0};
     err = i2c_master_transmit_receive(h->dev, &reg, 1, pid, sizeof(pid), timeout_ms);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -78,7 +78,7 @@ esp_err_t ens160_init(const ens160_config_t *cfg, ens160_handle_t *out)
     uint8_t opmode[2] = { ENS160_REG_OP_MODE, ENS160_OP_MODE_STD };
     err = i2c_master_transmit(h->dev, opmode, sizeof(opmode), timeout_ms);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -141,7 +141,7 @@ esp_err_t ens160_deinit(ens160_handle_t handle)
     if (handle == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = i2c_master_bus_rm_device(handle->bus, handle->dev);
+    esp_err_t err = i2c_master_bus_rm_device(handle->dev);
     if (err == ESP_OK) {
         free(handle);
     }

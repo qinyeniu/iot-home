@@ -63,7 +63,7 @@ esp_err_t aht21_init(const aht21_config_t *cfg, aht21_handle_t *out)
     uint8_t init_cmd[3] = { AHT21_CMD_INIT, AHT21_CMD_INIT_PARAM1, AHT21_CMD_INIT_PARAM2 };
     err = i2c_master_transmit(h->dev, init_cmd, sizeof(init_cmd), timeout_ms);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -111,7 +111,7 @@ esp_err_t aht21_deinit(aht21_handle_t handle)
     if (handle == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = i2c_master_bus_rm_device(handle->bus, handle->dev);
+    esp_err_t err = i2c_master_bus_rm_device(handle->dev);
     if (err == ESP_OK) {
         free(handle);
     }

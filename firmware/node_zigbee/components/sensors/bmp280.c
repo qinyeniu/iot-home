@@ -146,7 +146,7 @@ esp_err_t bmp280_init(const bmp280_config_t *cfg, bmp280_handle_t *out)
     uint8_t chip_id = 0;
     err = i2c_master_transmit_receive(h->dev, &reg, 1, &chip_id, 1, timeout_ms);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -162,14 +162,14 @@ esp_err_t bmp280_init(const bmp280_config_t *cfg, bmp280_handle_t *out)
         err = i2c_master_transmit(h->dev, conf, sizeof(conf), timeout_ms);
     }
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
 
     err = bmp280_read_calibration(h);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -200,7 +200,7 @@ esp_err_t bmp280_deinit(bmp280_handle_t handle)
     if (handle == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = i2c_master_bus_rm_device(handle->bus, handle->dev);
+    esp_err_t err = i2c_master_bus_rm_device(handle->dev);
     if (err == ESP_OK) {
         free(handle);
     }

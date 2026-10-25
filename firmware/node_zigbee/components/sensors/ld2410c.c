@@ -2,9 +2,6 @@
 
 #include <stdlib.h>
 
-#include "esp_log.h"
-
-static const char *TAG = "ld2410c";
 
 struct ld2410c_device {
     gpio_num_t gpio;

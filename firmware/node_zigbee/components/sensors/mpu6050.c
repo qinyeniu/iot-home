@@ -66,7 +66,7 @@ esp_err_t mpu6050_init(const mpu6050_config_t *cfg, mpu6050_handle_t *out)
     uint8_t who = 0;
     err = i2c_master_transmit_receive(h->dev, &reg, 1, &who, 1, timeout_ms);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -78,7 +78,7 @@ esp_err_t mpu6050_init(const mpu6050_config_t *cfg, mpu6050_handle_t *out)
     uint8_t pwr[2] = { MPU6050_REG_PWR_MGMT_1, MPU6050_PWR_MGMT_1_WAKE };
     err = i2c_master_transmit(h->dev, pwr, sizeof(pwr), timeout_ms);
     if (err != ESP_OK) {
-        i2c_master_bus_rm_device(h->bus, h->dev);
+        i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
     }
@@ -124,7 +124,7 @@ esp_err_t mpu6050_deinit(mpu6050_handle_t handle)
     if (handle == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = i2c_master_bus_rm_device(handle->bus, handle->dev);
+    esp_err_t err = i2c_master_bus_rm_device(handle->dev);
     if (err == ESP_OK) {
         free(handle);
     }

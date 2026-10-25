@@ -35,11 +35,17 @@ typedef struct {
 typedef bool (*local_control_node_info_get_t)(
     uint16_t addr, local_control_node_info_t *out);
 
+/* Enumerate the short addresses of all active Zigbee children.
+ * Returns the number of addresses copied into addrs. */
+typedef uint8_t (*local_control_node_list_t)(
+    uint16_t *addrs, uint8_t max_count);
+
 typedef struct {
     local_control_mqtt_pub_t mqtt_publish;
     local_control_onoff_send_t onoff_send;
     local_control_active_child_t get_active_rf_addr;
     local_control_node_info_get_t get_node_info;
+    local_control_node_list_t list_nodes;
 } local_control_api_t;
 
 /** Initialize the local control UI (rotary encoder + OLED menus). */
@@ -53,4 +59,3 @@ esp_err_t local_control_init(iot_ssd1306_t *oled,
 #ifdef __cplusplus
 }
 #endif
-

@@ -86,12 +86,14 @@
 
 #define STATUS_INTERVAL_MS      30000
 #define OLED_UPDATE_MS          1000
+#define OLED_SCROLL_INTERVAL_MS 2500
 
 // Forward declarations
 void mqtt_pub(const char *topic_suffix, const char *data);
 void mqtt_pub_retained(const char *topic_suffix, const char *data, bool retain);
 bool gateway_send_onoff_cmd(uint16_t short_addr, const char *command);
 bool gateway_get_node_info(uint16_t short_addr, local_control_node_info_t *out);
+uint8_t gateway_list_nodes(uint16_t *addrs, uint8_t max_count);
 
 // ==================== Globals ====================
 
@@ -1543,6 +1545,30 @@ bool gateway_get_node_info(uint16_t short_addr, local_control_node_info_t *out)
     return true;
 }
 
+// Local-control bridge: enumerate short addresses of all active Zigbee
+// children into the caller-owned buffer. Returns the count copied.
+uint8_t gateway_list_nodes(uint16_t *addrs, uint8_t max_count)
+{
+    if (addrs == NULL || max_count == 0) {
+        return 0;
+    }
+
+    iot_zb_node_t active[10];
+    uint8_t n = 0;
+    uint8_t max_snap = sizeof(active) / sizeof(active[0]);
+    if (max_count < max_snap) {
+        max_snap = max_count;
+    }
+
+    portENTER_CRITICAL(&s_zb_lock);
+    uint8_t n_active = iot_zb_node_snapshot_active(&s_zb_store, active, max_snap);
+    for (uint8_t i = 0; i < n_active; i++) {
+        addrs[n++] = active[i].addr;
+    }
+    portEXIT_CRITICAL(&s_zb_lock);
+    return n;
+}
+
 static void mqtt_client_connected(void *arg)
 {
     char sub[64];
@@ -1803,87 +1829,81 @@ static void mqtt_outbox_flush(void)
 
 // ==================== Tasks ====================
 
-/* OLED status page: gateway identity + network/uptime summary. */
-static void oled_draw_status_page(int64_t us)
-{
-    char line[24];
-    int h = (int)(us / 3600), m = (int)((us % 3600) / 60), sec = (int)(us % 60);
+/* Always-on scrolling page: ring list of gateway + first node telemetry.
+ * The screen always shows OLED_SCROLL_VISIBLE rows out of the ring list;
+ * oled_task advances the offset every OLED_SCROLL_INTERVAL_MS. Returns the
+ * number of content rows built this frame so the caller can wrap correctly. */
+#define OLED_SCROLL_ROW_H     12
+#define OLED_SCROLL_VISIBLE    4
+#define OLED_SCROLL_MAX_ITEMS 10
 
-    iot_ssd1306_clear(&s_oled);
-
-    // Yellow band: 11 characters * 6px = 66px, x=(128-66)/2=31.
-    iot_ssd1306_draw_text(&s_oled, 31, 4, "IOT-HOME GW");
-
-    // Blue band: compact status lines.
-    snprintf(line, sizeof(line), "IP:%s", s_ip);
-    iot_ssd1306_draw_text(&s_oled, 0, 18, line);
-
-    snprintf(line, sizeof(line), "WIFI:%s MQTT:%s",
-             iot_wifi_connection_is_up() ? "OK" : "NO",
-             mqtt_is_connected() ? "OK" : "NO");
-    iot_ssd1306_draw_text(&s_oled, 0, 30, line);
-
-    snprintf(line, sizeof(line), "UP:%02d:%02d:%02d", h, m, sec);
-    iot_ssd1306_draw_text(&s_oled, 0, 42, line);
-
-    snprintf(line, sizeof(line), "ZB NODES:%d", s_zigbee_devices);
-    iot_ssd1306_draw_text(&s_oled, 0, 54, line);
-}
-
-/* OLED sensor page: live values from the first active Zigbee child.
- * Rows are spaced 12px so a 5x7 font fits comfortably in the blue band. */
-static void oled_draw_sensor_page(void)
+static int oled_draw_scroll_page(int offset)
 {
     iot_zb_node_t snap[1];
-    char line[24];
     uint8_t n_active = 0;
+    int count = 0;
+    int us = (int)(esp_timer_get_time() / 1000000);
+    int h = us / 3600, m = (us % 3600) / 60, sec = us % 60;
 
     portENTER_CRITICAL(&s_zb_lock);
     n_active = iot_zb_node_snapshot_active(&s_zb_store, snap, 1);
     portEXIT_CRITICAL(&s_zb_lock);
 
     iot_ssd1306_clear(&s_oled);
-    iot_ssd1306_draw_text(&s_oled, 2, 2, "SENSOR DATA");
+    iot_ssd1306_draw_text(&s_oled, 31, 2, "IOT-HOME GW");
     iot_ssd1306_draw_hline(&s_oled, 0, 13, 128, true);
 
-    if (n_active == 0) {
-        iot_ssd1306_draw_text(&s_oled, 2, 30, "NO NODE");
-        iot_ssd1306_flush(&s_oled);
-        return;
+    const iot_zb_node_t *n = (n_active > 0) ? &snap[0] : NULL;
+
+    /* Build the ring list. */
+    char items[OLED_SCROLL_MAX_ITEMS][24];
+    if (n != NULL) {
+        snprintf(items[count++], sizeof(items[0]), "NODE:0x%04X", n->addr);
+        snprintf(items[count++], sizeof(items[0]), "TMP:%5.1fC RH:%4.1f%%",
+                 n->valid & IOT_ZB_MASK_TEMP ? n->temp_raw / 100.0f : 0.0f,
+                 n->valid & IOT_ZB_MASK_HUM ? n->hum_raw / 100.0f : 0.0f);
+        snprintf(items[count++], sizeof(items[0]), "PRS:%6.1fHPA",
+                 n->valid & IOT_ZB_MASK_PRESSURE ? (float)n->pressure_raw / 10.0f : 0.0f);
+        snprintf(items[count++], sizeof(items[0]), "CO2:%5u TVOC:%4u",
+                 (unsigned)(n->valid & IOT_ZB_MASK_ECO2 ? n->eco2_ppm : 0),
+                 (unsigned)(n->valid & IOT_ZB_MASK_TVOC ? n->tvoc_ppb : 0));
+        snprintf(items[count++], sizeof(items[0]), "OCC:%u LUX:%5u",
+                 (unsigned)(n->valid & IOT_ZB_MASK_OCCUPANCY ? n->occupancy : 0),
+                 (unsigned)(n->valid & IOT_ZB_MASK_LUX ? n->lux_raw : 0));
+    } else {
+        snprintf(items[count++], sizeof(items[0]), "NO NODE");
+        snprintf(items[count++], sizeof(items[0]), "WAITING JOIN...");
+    }
+    snprintf(items[count++], sizeof(items[0]), "WIFI:%s MQTT:%s",
+             iot_wifi_connection_is_up() ? "OK" : "NO",
+             mqtt_is_connected() ? "OK" : "NO");
+    snprintf(items[count++], sizeof(items[0]), "IP:%s", s_ip);
+    snprintf(items[count++], sizeof(items[0]), "UP:%02d:%02d:%02d", h, m, sec);
+    snprintf(items[count++], sizeof(items[0]), "ZB NODES:%d", s_zigbee_devices);
+
+    if (count == 0) {
+        count = 1;
     }
 
-    const iot_zb_node_t *n = &snap[0];
+    for (int i = 0; i < OLED_SCROLL_VISIBLE; i++) {
+        int idx = (offset + i) % count;
+        int y = 18 + i * OLED_SCROLL_ROW_H;
+        iot_ssd1306_draw_text(&s_oled, 0, y, items[idx]);
+    }
 
-    snprintf(line, sizeof(line), "TMP:%5.1fC RH:%4.1f%%",
-             n->valid & IOT_ZB_MASK_TEMP ? n->temp_raw / 100.0f : 0.0f,
-             n->valid & IOT_ZB_MASK_HUM ? n->hum_raw / 100.0f : 0.0f);
-    iot_ssd1306_draw_text(&s_oled, 0, 18, line);
-
-    snprintf(line, sizeof(line), "PRS:%6.1fHPA",
-             n->valid & IOT_ZB_MASK_PRESSURE ? (float)n->pressure_raw / 10.0f : 0.0f);
-    iot_ssd1306_draw_text(&s_oled, 0, 30, line);
-
-    snprintf(line, sizeof(line), "CO2:%5u TVOC:%4u",
-             (unsigned)(n->valid & IOT_ZB_MASK_ECO2 ? n->eco2_ppm : 0),
-             (unsigned)(n->valid & IOT_ZB_MASK_TVOC ? n->tvoc_ppb : 0));
-    iot_ssd1306_draw_text(&s_oled, 0, 42, line);
-
-    snprintf(line, sizeof(line), "OCC:%u ADDR:0x%04X",
-             (unsigned)(n->valid & IOT_ZB_MASK_OCCUPANCY ? n->occupancy : 0),
-             (unsigned)n->addr);
-    iot_ssd1306_draw_text(&s_oled, 0, 54, line);
-
-    iot_ssd1306_flush(&s_oled);
+    return count;
 }
 
 static void oled_task(void *arg)
 {
     // Two-colour SSD1306: rows 0-15 are physically YELLOW (title),
     // rows 16-63 are BLUE (content). Compact font is 5x7 with 6px pitch.
-    // Alternate between a gateway status page and a live sensor page so the
-    // node telemetry that was just added is visible without opening a menu.
-    int64_t last_status_switch_us = 0;
-    bool show_status = true;
+    // Always-on page: a single long list that auto-scrolls like a watch menu.
+    // The screen shows 4 rows; every OLED_SCROLL_INTERVAL_MS the list scrolls
+    // up one row and wraps around (ring), so adding new fields later does not
+    // require changing this layout.
+    int64_t last_scroll_us = 0;
+    int scroll_offset = 0;
 
     while (1) {
         if (local_control_is_active()) {
@@ -1894,22 +1914,15 @@ static void oled_task(void *arg)
         if (s_oled_available) {
             int64_t us = esp_timer_get_time() / 1000000;
 
-            if (show_status) {
-                oled_draw_status_page(us);
-                // Hold the status page for 3 seconds, then show sensor page.
-                if (us - last_status_switch_us >= 3) {
-                    show_status = false;
-                    last_status_switch_us = us;
-                }
-            } else {
-                oled_draw_sensor_page();
-                // Hold the sensor page for 3 seconds, then return to status.
-                if (us - last_status_switch_us >= 3) {
-                    show_status = true;
-                    last_status_switch_us = us;
-                }
-            }
+            int count = oled_draw_scroll_page(scroll_offset);
             iot_ssd1306_flush(&s_oled);
+
+            if (us - last_scroll_us >= OLED_SCROLL_INTERVAL_MS / 1000) {
+                if (count > 0) {
+                    scroll_offset = (scroll_offset + 1) % count;
+                }
+                last_scroll_us = us;
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(OLED_UPDATE_MS));
@@ -2568,6 +2581,7 @@ void app_main(void)
             .onoff_send = gateway_send_onoff_cmd,
             .get_active_rf_addr = rf_power_controller_get_active_addr,
             .get_node_info = gateway_get_node_info,
+            .list_nodes = gateway_list_nodes,
         };
         esp_err_t lc_ret = local_control_init(&s_oled, &lc_api);
         if (lc_ret != ESP_OK) {

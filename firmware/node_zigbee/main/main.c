@@ -2734,7 +2734,7 @@ static void sensor_task(void *arg)
 
         ESP_LOGI(TAG,
                  "DATA: {\"temp\":%.1f,\"hum\":%.1f,\"lux\":%.1f,\"pres\":%.1f,\"eco2\":%u,\"tvoc\":%u,\"addr\":\"0x%04x\","
-                 "\"th_ok\":%s,\"lux_ok\":%s,\"pres_ok\":%s,\"ens_ok\":%s,\"bmp_ok\":%s,\"pressure_hpa\":%.1f}",
+                 "\"th_ok\":%s,\"lux_ok\":%s,\"pres_ok\":%s,\"ens_valid\":%s,\"ens_err\":%s,\"aqi\":%u,\"bmp_ok\":%s,\"pressure_hpa\":%.1f}",
                  have_temp_hum ? temp : 0.0f,
                  have_temp_hum ? hum : 0.0f,
                  have_lux ? lux : 0.0f,
@@ -2745,7 +2745,9 @@ static void sensor_task(void *arg)
                  have_temp_hum ? "true" : "false",
                  have_lux ? "true" : "false",
                  ld_ok ? "true" : "false",
-                 ens_ok ? "true" : "false",
+                 (ens_ok && ens_data.valid) ? "true" : "false",
+                 (ens_ok && ens_data.data_error) ? "true" : "false",
+                 ens_ok ? ens_data.aqi : 0,
                  bmp_ok ? "true" : "false",
                  bmp_ok ? bmp_data.pressure_hpa : 0.0f);
 

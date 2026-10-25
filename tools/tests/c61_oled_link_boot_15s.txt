@@ -1,0 +1,25 @@
+W (27450) wifi:(itwt)itwt_stop_process!
+W (27550) iot-gw: WiFi lost, retry 3 in 8000ms
+W (27550) wifi:(itwt)itwt_stop_process!
+W (27550) iot-gw: WiFi disconnected: reason=36 rssi=-128
+W (27700) wifi:Error! Should use default active scan time parameter for WiFi scan when Bluetooth is enabled!!!!!!
+
+I (30470) iot-gw: Resource: free=189244 min=186748 block=172032 reset=usb stack_free[zb=12944 wifi=1920 oled=3844 status=3776 fwd=1896]
+I (31590) iot-gw: RF sample cluster=0x0405 lqi=239 recent_rssi=-101
+I (31590) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0405 value=4910 total=16
+I (31790) iot-gw: RF sample cluster=0x0400 lqi=239 recent_rssi=-104
+I (31790) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0400 value=13553 total=17
+I (32190) iot-gw: Zigbee: cached report node=0x82cb cluster=0x040d value=859 total=18
+I (32390) iot-gw: Zigbee: cached report node=0x82cb cluster=0xfc11 value=0 total=19
+I (35600) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0406 value=0 total=20
+I (35600) iot-gw: RF health scan OK: 8 AP(s), target not visible
+I (35600) iot-gw: Boot watchdog hold: nearby APs are visible; target SSID absent or association pending, no reboot
+I (37410) iot-gw: RF sample cluster=0x0402 lqi=244 recent_rssi=-99
+I (37410) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0402 value=3475 total=21
+I (38010) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0403 value=10043 total=22
+E (39070) esp-tls: [sock=54] connect() error: Host is unreachable
+E (39070) transport_base: Failed to open a new connection: 32772
+E (39070) mqtt_client: Error transport connect
+W (39070) iot_mqtt: MQTT disconnected
+I (39070) iot-gw: MQTT starting: mqtt://8.163.110.27:1883
+I (39070) iot-gw: Gateway ready!

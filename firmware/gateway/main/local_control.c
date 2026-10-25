@@ -10,6 +10,7 @@
 #include "iot_ssd1306.h"
 #include "driver/gpio.h"
 #include "iot_rf_power_policy.h"
+#include "iot_zb_node_model.h"
 
 #define LC_TAG "local_ctrl"
 #define LC_MENU_MAX_ITEMS  12
@@ -30,6 +31,7 @@ typedef enum {
     LC_MENU_INFO,
     LC_MENU_NODE_ACTIONS,
     LC_MENU_RF_ACTIONS,
+    LC_MENU_NODE_INFO,
 } lc_menu_id_t;
 
 typedef struct {
@@ -51,6 +53,7 @@ typedef struct {
 static void menu_node_enter(void);
 static void menu_rf_enter(void);
 static void menu_info_enter(void);
+static void menu_node_info_enter(void);
 static void node_action(int selected);
 static void rf_action(int selected);
 
@@ -77,6 +80,7 @@ static const lc_menu_item_t s_items[] = {
     /* Root menu */
     { "Node Control",  menu_node_enter, NULL, 0, 0 },
     { "RF Power",      menu_rf_enter,   NULL, 0, 0 },
+    { "Node Info",     menu_node_info_enter, NULL, 0, 0 },
     { "System Info",   menu_info_enter, NULL, 0, 0 },
     /* Node actions (dynamic labels filled at runtime) */
     { "ON",  NULL, node_action, 0, 0 },
@@ -89,11 +93,12 @@ static const lc_menu_item_t s_items[] = {
 };
 
 static lc_menu_t s_menus[] = {
-    { LC_MENU_ROOT,       "IOT-HOME GW", 0, 3 },
+    { LC_MENU_ROOT,       "IOT-HOME GW", 0, 4 },
     { LC_MENU_NODE,       "Select Node", 0, 0 },
     { LC_MENU_NODE_ACTIONS, "Node Cmd",  3, 3 },
     { LC_MENU_RF,         "RF Power",    6, 3 },
     { LC_MENU_RF_ACTIONS, "RF Cmd",      6, 3 },
+    { LC_MENU_NODE_INFO,  "Node Info",   0, 1 },
     { LC_MENU_INFO,       "System Info",  0, 1 },
 };
 
@@ -181,6 +186,55 @@ static void menu_rf_enter(void)
     s_cur_index = 0;
     /* Auto / Manual / Query commands (s_items[6..8]) */
     lc_draw_menu(&s_menus[LC_MENU_RF], s_cur_index, 0);
+}
+
+static void menu_node_info_enter(void)
+{
+    s_cur_menu = LC_MENU_NODE_INFO;
+    s_cur_index = 0;
+    iot_ssd1306_clear(s_oled);
+    iot_ssd1306_draw_text(s_oled, 2, 2, "NODE INFO");
+    iot_ssd1306_draw_hline(s_oled, 0, 13, LC_SCREEN_W, true);
+
+    uint16_t addr = 0xFFFF;
+    if (s_api_valid && s_api.get_active_rf_addr != NULL) {
+        addr = s_api.get_active_rf_addr();
+    }
+
+    local_control_node_info_t info;
+    bool have = false;
+    if (addr != 0xFFFF && addr != 0 &&
+        s_api_valid && s_api.get_node_info != NULL) {
+        have = s_api.get_node_info(addr, &info);
+    }
+
+    char line[24];
+    if (!have) {
+        iot_ssd1306_draw_text(s_oled, 2, 30, "NO DATA");
+        iot_ssd1306_draw_text(s_oled, 2, 54, "HOLD: back");
+        iot_ssd1306_flush(s_oled);
+        return;
+    }
+
+    /* Compact one-screen summary of the cached sensor values. */
+    snprintf(line, sizeof(line), "%04X T:%4.1f H:%4.1f%%",
+             info.addr,
+             (info.valid & IOT_ZB_MASK_TEMP) ? info.temp_raw / 100.0f : 0.0f,
+             (info.valid & IOT_ZB_MASK_HUM) ? info.hum_raw / 100.0f : 0.0f);
+    iot_ssd1306_draw_text(s_oled, 2, 18, line);
+
+    snprintf(line, sizeof(line), "P:%6.1f C:%4u",
+             (info.valid & IOT_ZB_MASK_PRESSURE) ? info.pressure_raw / 10.0f : 0.0f,
+             (unsigned)((info.valid & IOT_ZB_MASK_ECO2) ? info.eco2_ppm : 0));
+    iot_ssd1306_draw_text(s_oled, 2, 30, line);
+
+    snprintf(line, sizeof(line), "V:%4u O:%u",
+             (unsigned)((info.valid & IOT_ZB_MASK_TVOC) ? info.tvoc_ppb : 0),
+             (unsigned)((info.valid & IOT_ZB_MASK_OCCUPANCY) ? info.occupancy : 0));
+    iot_ssd1306_draw_text(s_oled, 2, 42, line);
+
+    iot_ssd1306_draw_text(s_oled, 2, 54, "HOLD: back");
+    iot_ssd1306_flush(s_oled);
 }
 
 static void menu_info_enter(void)
@@ -299,7 +353,8 @@ static void lc_handle_event(const iot_rotary_event_msg_t *msg)
             /* Enter selected root item */
             if (s_cur_index == 0) menu_node_enter();
             else if (s_cur_index == 1) menu_rf_enter();
-            else if (s_cur_index == 2) menu_info_enter();
+            else if (s_cur_index == 2) menu_node_info_enter();
+            else if (s_cur_index == 3) menu_info_enter();
         } else if (s_cur_menu == LC_MENU_NODE) {
             if (s_node_count == 0) {
                 /* No node online: pressing returns to root. */
@@ -318,6 +373,11 @@ static void lc_handle_event(const iot_rotary_event_msg_t *msg)
             rf_action(s_cur_index);
         } else if (s_cur_menu == LC_MENU_RF_ACTIONS) {
             rf_action(s_cur_index);
+        } else if (s_cur_menu == LC_MENU_NODE_INFO) {
+            /* Node Info: press returns to root. */
+            s_cur_menu = LC_MENU_ROOT;
+            s_cur_index = 0;
+            lc_draw_menu(&s_menus[LC_MENU_ROOT], 0, 0);
         } else if (s_cur_menu == LC_MENU_INFO) {
             /* System Info: press returns to root. */
             s_cur_menu = LC_MENU_ROOT;

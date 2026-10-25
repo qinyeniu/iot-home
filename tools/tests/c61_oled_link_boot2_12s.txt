@@ -1,0 +1,17 @@
+I (276) esp_image: segment 3: paddr=0014d098 vaddr=40805690 sizeI (14003) iot-gw: RF sample cluster=0x0402 lqi=244 recent_rssi=-102
+I (14013) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0402 value=3479 total=8
+I (14193) iot-gw: RF sample cluster=0x0405 lqi=244 recent_rssi=-86
+I (14203) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0405 value=4891 total=9
+I (14593) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0403 value=10043 total=10
+I (14793) iot-gw: Zigbee: cached report node=0x82cb cluster=0x040d value=860 total=11
+I (14993) iot-gw: Zigbee: cached report node=0x82cb cluster=0xfc11 value=0 total=12
+I (15193) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0406 value=0 total=13
+I (17403) iot-gw: RF sample cluster=0x0400 lqi=244 recent_rssi=-102
+I (17423) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0400 value=13553 total=14
+I (17493) iot-gw: RF health scan OK: 9 AP(s), target not visible
+W (21493) wifi:(itwt)itwt_stop_process!
+W (21593) iot-gw: WiFi lost, retry 3 in 8000ms
+W (21593) wifi:(itwt)itwt_stop_process!
+W (21593) iot-gw: WiFi disconnected: reason=36 rssi=-128
+W (21743) wifi:Error! Should use default active scan time parameter for WiFi scan when Bluetooth is enabled!!!!!!
+

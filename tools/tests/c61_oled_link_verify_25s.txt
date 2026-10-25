@@ -1,0 +1,34 @@
+W (17800) wifi:(itwt)itwt_stop_process!
+W (17800) iot-gw: WiFi disconnected: reason=36 rssi=-128
+W (17900) iot-gw: WiFi lost, retry 2 in 4000ms
+W (17900) wifi:(itwt)itwt_stop_process!
+W (17900) iot-gw: WiFi disconnected: reason=36 rssi=-128
+W (18050) wifi:Error! Should use default active scan time parameter for WiFi scan when Bluetooth is enabled!!!!!!
+
+I (22150) iot-gw: RF sample cluster=0x0402 lqi=244 recent_rssi=-93
+I (22150) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0402 value=3481 total=11
+I (22550) iot-gw: RF sample cluster=0x0400 lqi=239 recent_rssi=-100
+I (22550) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0400 value=13553 total=12
+I (22740) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0403 value=10043 total=13
+I (23140) iot-gw: Zigbee: cached report node=0x82cb cluster=0xfc11 value=0 total=14
+I (23340) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0406 value=0 total=15
+I (25950) iot-gw: RF health scan OK: 9 AP(s), target not visible
+I (25950) iot-gw: Boot watchdog hold: nearby APs are visible; target SSID absent or association pending, no reboot
+I (25950) iot-gw: Zigbee: cached report node=0x82cb cluster=0x040d value=852 total=16
+I (28360) iot-gw: RF sample cluster=0x0405 lqi=244 recent_rssi=-105
+I (28360) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0405 value=4901 total=17
+W (29950) wifi:(itwt)itwt_stop_process!
+W (30050) iot-gw: WiFi lost, retry 3 in 8000ms
+W (30050) wifi:(itwt)itwt_stop_process!
+W (30050) iot-gw: WiFi disconnected: reason=36 rssi=-128
+W (30200) wifi:Error! Should use default active scan time parameter for WiFi scan when Bluetooth is enabled!!!!!!
+
+I (30470) iot-gw: Resource: free=189292 min=187012 block=172032 reset=usb stack_free[zb=12944 wifi=1920 oled=3844 status=3776 fwd=1896]
+I (33610) iot-gw: RF sample cluster=0x0402 lqi=244 recent_rssi=-103
+I (33610) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0402 value=3478 total=18
+I (34000) iot-gw: RF sample cluster=0x0400 lqi=239 recent_rssi=-100
+I (34000) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0400 value=13553 total=19
+I (34200) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0403 value=10044 total=20
+I (34400) iot-gw: Zigbee: cached report node=0x82cb cluster=0x040d value=856 total=21
+I (34600) iot-gw: Zigbee: cached report node=0x82cb cluster=0xfc11 value=0 total=22
+I (34810) iot-gw: Zigbee: cached report node=0x82cb cluster=0x0406 value=0 total=23

@@ -74,6 +74,9 @@
 #define MQTT_TOPIC_PREFIX       "iot-home/gw-001"
 #define MQTT_GW_STATUS_SUFFIX   "nodes/gw-001/status"
 
+/* Custom TVOC measurement cluster (node side uses the same 0xFC11). */
+#define TVOC_CLUSTER_ID         0xFC11
+
 #define I2C_SDA_PIN             2
 #define I2C_SCL_PIN             3
 #define OLED_ADDR               0x3C
@@ -670,6 +673,51 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
             return ESP_OK;
         }
         event.value = state;
+        break;
+    }
+    case ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT: {
+        if (m->attribute.data.size != 2) {
+            return ESP_OK;
+        }
+        int16_t raw = *(const int16_t *)v;
+        if (raw == (int16_t)IOT_ZB_VALUE_INVALID) {
+            return ESP_OK;
+        }
+        event.raw = (uint16_t)raw;
+        break;
+    }
+    case ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT: {
+        /* Node reports eCO2 as a fraction of one (ppm / 1e6) in a
+         * single-precision float. Convert back to whole ppm. */
+        if (m->attribute.data.size != 4) {
+            return ESP_OK;
+        }
+        float fraction = *(const float *)v;
+        if (fraction < 0.0f) {
+            return ESP_OK;
+        }
+        uint16_t ppm = (uint16_t)(fraction * 1000000.0f + 0.5f);
+        event.raw = ppm;
+        break;
+    }
+    case ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING: {
+        if (m->attribute.data.size != 1) {
+            return ESP_OK;
+        }
+        uint8_t occ = *(const uint8_t *)v;
+        event.value = (occ & 0x01U);
+        event.raw = (uint16_t)(occ & 0x01U);
+        break;
+    }
+    case TVOC_CLUSTER_ID: {
+        if (m->attribute.data.size != 2) {
+            return ESP_OK;
+        }
+        uint16_t raw = *(const uint16_t *)v;
+        if (raw == IOT_ZB_VALUE_INVALID) {
+            return ESP_OK;
+        }
+        event.raw = raw;
         break;
     }
     default:
@@ -2044,6 +2092,14 @@ static void zb_handle_report_event(const zb_app_event_t *event)
         field_mask = IOT_ZB_MASK_HUM;
     } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_ILLUMINANCE_MEASUREMENT) {
         field_mask = IOT_ZB_MASK_LUX;
+    } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT) {
+        field_mask = IOT_ZB_MASK_PRESSURE;
+    } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT) {
+        field_mask = IOT_ZB_MASK_ECO2;
+    } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING) {
+        field_mask = IOT_ZB_MASK_OCCUPANCY;
+    } else if (event->cluster == TVOC_CLUSTER_ID) {
+        field_mask = IOT_ZB_MASK_TVOC;
     } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF) {
         onoff_event = true;
     } else {
@@ -2153,7 +2209,7 @@ static void zb_handle_signal_event(const zb_app_event_t *event)
 #define ZB_TELEMETRY_DEDUP_MS       9000
 
 static uint32_t s_zb_last_telemetry_ms[MAX_ZB_NODES];
-static char s_zb_last_telemetry_payload[MAX_ZB_NODES][128];
+static char s_zb_last_telemetry_payload[MAX_ZB_NODES][192];
 
 static void zb_forward_pending(void)
 {
@@ -2178,7 +2234,7 @@ static void zb_forward_pending(void)
         const iot_zb_node_t *n = &due[msg].node;
         uint8_t slot = due[msg].index;
         char topic_suffix[40];
-        char payload[160];
+        char payload[192];
 
         snprintf(topic_suffix, sizeof(topic_suffix),
                  "nodes/zb-%04x/telemetry", n->addr);

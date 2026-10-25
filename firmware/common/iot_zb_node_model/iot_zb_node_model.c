@@ -209,9 +209,14 @@ bool iot_zb_node_apply_measurement(const iot_zb_node_store_t *store,
     uint8_t index;
     iot_zb_node_t *node;
 
+    const uint8_t known_mask =
+        IOT_ZB_MASK_TEMP | IOT_ZB_MASK_HUM | IOT_ZB_MASK_LUX |
+        IOT_ZB_MASK_PRESSURE | IOT_ZB_MASK_ECO2 | IOT_ZB_MASK_TVOC |
+        IOT_ZB_MASK_OCCUPANCY;
+
     result_init(result, IOT_ZB_NODE_INVALID);
-    if ((field_mask & IOT_ZB_MASK_ALL) == 0U ||
-        (field_mask & ~IOT_ZB_MASK_ALL) != 0U ||
+    if ((field_mask & known_mask) == 0U ||
+        (field_mask & ~known_mask) != 0U ||
         (field_mask & (field_mask - 1U)) != 0U) {
         return false;
     }
@@ -239,8 +244,16 @@ bool iot_zb_node_apply_measurement(const iot_zb_node_store_t *store,
         node->temp_raw = (int16_t)raw;
     } else if (field_mask == IOT_ZB_MASK_HUM) {
         node->hum_raw = raw;
-    } else {
+    } else if (field_mask == IOT_ZB_MASK_LUX) {
         node->lux_raw = raw;
+    } else if (field_mask == IOT_ZB_MASK_PRESSURE) {
+        node->pressure_raw = (int16_t)raw;
+    } else if (field_mask == IOT_ZB_MASK_ECO2) {
+        node->eco2_ppm = raw;
+    } else if (field_mask == IOT_ZB_MASK_TVOC) {
+        node->tvoc_ppb = raw;
+    } else {
+        node->occupancy = (uint8_t)(raw & 0x01U);
     }
     node->valid |= field_mask;
     node->dirty |= field_mask;
@@ -353,6 +366,22 @@ bool iot_zb_node_build_telemetry(const iot_zb_node_t *node,
     if (node->valid & IOT_ZB_MASK_LUX) {
         float lux = powf(10.0f, (float)node->lux_raw / 10000.0f) - 1.0f;
         APPEND("\"lux\":%.1f,", lux);
+        field_written = true;
+    }
+    if (node->valid & IOT_ZB_MASK_PRESSURE) {
+        APPEND("\"pressure\":%.1f,", (float)node->pressure_raw / 10.0f);
+        field_written = true;
+    }
+    if (node->valid & IOT_ZB_MASK_ECO2) {
+        APPEND("\"eco2\":%u,", (unsigned)node->eco2_ppm);
+        field_written = true;
+    }
+    if (node->valid & IOT_ZB_MASK_TVOC) {
+        APPEND("\"tvoc\":%u,", (unsigned)node->tvoc_ppb);
+        field_written = true;
+    }
+    if (node->valid & IOT_ZB_MASK_OCCUPANCY) {
+        APPEND("\"occupancy\":%u,", (unsigned)node->occupancy);
         field_written = true;
     }
     if (node->onoff_valid) {

@@ -11,6 +11,12 @@ extern "C" {
 #define IOT_ZB_MASK_TEMP              0x01
 #define IOT_ZB_MASK_HUM               0x02
 #define IOT_ZB_MASK_LUX               0x04
+#define IOT_ZB_MASK_PRESSURE          0x08
+#define IOT_ZB_MASK_ECO2              0x10
+#define IOT_ZB_MASK_TVOC              0x20
+#define IOT_ZB_MASK_OCCUPANCY         0x40
+// Legacy complete-sample mask stays at the basic three measurements so old
+// sleepy sensors still publish promptly; new fields ride along when present.
 #define IOT_ZB_MASK_ALL \
     (IOT_ZB_MASK_TEMP | IOT_ZB_MASK_HUM | IOT_ZB_MASK_LUX)
 
@@ -24,6 +30,10 @@ typedef struct {
     int16_t temp_raw;
     uint16_t hum_raw;
     uint16_t lux_raw;
+    int16_t pressure_raw;   /* hPa * 10, signed 0.1 hPa */
+    uint16_t eco2_ppm;
+    uint16_t tvoc_ppb;
+    uint8_t occupancy;      /* 0/1 */
     uint8_t ieee[8];
     uint8_t valid;
     uint8_t dirty;

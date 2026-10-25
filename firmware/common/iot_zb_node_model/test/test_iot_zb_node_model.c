@@ -99,6 +99,22 @@ static void test_measurement_and_onoff_reports(void)
     assert(iot_zb_node_get_last_seen(&store, 0x82cb, &last_seen));
     assert(last_seen == 300);
 
+    assert(iot_zb_node_apply_measurement(
+        &store, 0x82cb, IOT_ZB_MASK_PRESSURE, 10023, 320, &result));
+    assert(nodes[0].pressure_raw == 10023);
+
+    assert(iot_zb_node_apply_measurement(
+        &store, 0x82cb, IOT_ZB_MASK_ECO2, 870, 340, &result));
+    assert(nodes[0].eco2_ppm == 870);
+
+    assert(iot_zb_node_apply_measurement(
+        &store, 0x82cb, IOT_ZB_MASK_TVOC, 0, 360, &result));
+    assert(nodes[0].tvoc_ppb == 0);
+
+    assert(iot_zb_node_apply_measurement(
+        &store, 0x82cb, IOT_ZB_MASK_OCCUPANCY, 1, 380, &result));
+    assert(nodes[0].occupancy == 1);
+
     assert(!iot_zb_node_apply_measurement(
         &store, 0x82cb, IOT_ZB_MASK_TEMP, (uint16_t)IOT_ZB_TEMP_INVALID,
         400, &result));
@@ -168,14 +184,20 @@ static void test_telemetry_builder(void)
     node.temp_raw = 2500;
     node.hum_raw = 5520;
     node.lux_raw = 10000;
-    node.valid = IOT_ZB_MASK_ALL;
+    node.pressure_raw = 10023;
+    node.eco2_ppm = 870;
+    node.tvoc_ppb = 0;
+    node.occupancy = 1;
+    node.valid = IOT_ZB_MASK_ALL | IOT_ZB_MASK_PRESSURE | IOT_ZB_MASK_ECO2 |
+                 IOT_ZB_MASK_TVOC | IOT_ZB_MASK_OCCUPANCY;
     node.onoff_valid = true;
     node.onoff_value = 1;
 
     assert(iot_zb_node_build_telemetry(&node, buffer, sizeof(buffer)));
     assert(strcmp(buffer,
         "{\"data\":{\"temperature\":25.0,\"humidity\":55.2,"
-        "\"lux\":9.0,\"on_off\":1}}") == 0);
+        "\"lux\":9.0,\"pressure\":1002.3,\"eco2\":870,"
+        "\"tvoc\":0,\"occupancy\":1,\"on_off\":1}}") == 0);
 
     assert(!iot_zb_node_build_telemetry(&node, small, sizeof(small)));
 }

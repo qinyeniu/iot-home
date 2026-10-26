@@ -287,6 +287,7 @@ _Static_assert((int)ESP_ZB_SIGNAL_END <= 0xff,
 typedef struct {
     uint16_t addr;
     uint8_t seen_mask;
+    uint32_t first_seen_ms;
     iot_zb_radar_sample_t sample;
 } zb_radar_accum_t;
 
@@ -304,6 +305,7 @@ typedef struct {
                                        RADAR_ACCUM_SEEN_DETECT_DIST)
 
 #define RADAR_ACCUM_MAX_NODES         8
+#define RADAR_ACCUM_TIMEOUT_MS        5000
 static zb_radar_accum_t s_radar_accum[RADAR_ACCUM_MAX_NODES];
 
 static QueueHandle_t s_zb_app_q;
@@ -2273,13 +2275,14 @@ static void zb_radar_accum_reset(zb_radar_accum_t *accum)
 {
     accum->addr = 0U;
     accum->seen_mask = 0U;
+    accum->first_seen_ms = 0U;
     memset(&accum->sample, 0, sizeof(accum->sample));
 }
 
 /* Record one radar attribute report. Returns true when the full six-attribute
  * sample has been collected for this node; on success the complete sample is
  * written to *out and the accumulator slot is reset. */
-static bool zb_radar_accum_add(uint16_t addr, uint16_t attr_id, uint16_t raw,
+static bool zb_radar_accum_add(uint16_t addr, uint16_t attr_id, uint16_t raw, uint32_t now_ms,
                                iot_zb_radar_sample_t *out)
 {
     zb_radar_accum_t *slot = NULL;
@@ -2301,6 +2304,19 @@ static bool zb_radar_accum_add(uint16_t addr, uint16_t attr_id, uint16_t raw,
         slot = free_slot;
         zb_radar_accum_reset(slot);
         slot->addr = addr;
+    }
+
+    /* Timeout guard: if this slot has been waiting too long for the full
+     * six-attribute set, reset it and start a fresh accumulation window. */
+    if (slot->first_seen_ms != 0U &&
+        (now_ms - slot->first_seen_ms) >= RADAR_ACCUM_TIMEOUT_MS) {
+        ESP_LOGW(TAG, "radar accum timeout node=0x%04x mask=0x%02x reset",
+                  slot->addr, slot->seen_mask);
+        zb_radar_accum_reset(slot);
+        slot->addr = addr;
+    }
+    if (slot->seen_mask == 0U) {
+        slot->first_seen_ms = now_ms;
     }
 
     switch (attr_id) {
@@ -2375,7 +2391,7 @@ static void zb_handle_report_event(const zb_app_event_t *event)
         /* Radar attributes arrive one at a time; accumulate until complete. */
         iot_zb_radar_sample_t sample;
         bool complete = zb_radar_accum_add(event->addr, event->attr_id,
-                                           event->raw, &sample);
+                                           event->raw, now_ms, &sample);
         if (!complete) {
             return;
         }

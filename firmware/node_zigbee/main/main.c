@@ -87,6 +87,7 @@
 #define ZCL_CMD_REPORT_ATTRIBUTES          0x0a
 #define ZCL_TYPE_BOOLEAN                0x10
 #define ZCL_TYPE_8BIT_BITMAP              0x18
+#define ZCL_TYPE_UNSIGNED_8BIT             0x20
 #define ZCL_TYPE_UNSIGNED_16BIT            0x21
 #define ZCL_TYPE_SIGNED_16BIT              0x29
 #define ZCL_TYPE_SINGLE_PRECISION          0x39
@@ -2349,6 +2350,10 @@ static uint8_t zcl_attr_type_for(uint16_t cluster_id, uint16_t attr_id)
     if (cluster_id == RADAR_CLUSTER_ID) {
         if (attr_id == RADAR_ATTR_TARGET_STATE_ID) {
             return ZCL_TYPE_8BIT_BITMAP;
+        }
+        if (attr_id == RADAR_ATTR_MOVING_ENERGY_ID ||
+            attr_id == RADAR_ATTR_STATIC_ENERGY_ID) {
+            return ZCL_TYPE_UNSIGNED_8BIT;
         }
         return ZCL_TYPE_UNSIGNED_16BIT;
     }

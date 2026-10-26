@@ -2612,12 +2612,10 @@ static void radar_sample_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(6000));
     uint8_t last_state = 0xFF;
-    uint32_t read_ok_count = 0;
     while (1) {
         if (s_radar_uart_ready) {
             ld2410c_sample_t sample = {0};
             if (ld2410c_uart_read(&sample, 300) == ESP_OK) {
-                read_ok_count++;
                 if (s_radar_mutex != NULL) {
                     xSemaphoreTake(s_radar_mutex, portMAX_DELAY);
                     s_radar_cache = sample;
@@ -2627,20 +2625,11 @@ static void radar_sample_task(void *arg)
                     xSemaphoreGive(s_radar_mutex);
                 }
                 /* 状态变化：事件驱动通知主循环立即上报（仅状态变化触发） */
-                bool state_changed = (sample.target_state != last_state);
-                if (state_changed) {
+                if (sample.target_state != last_state) {
                     last_state = sample.target_state;
                     if (s_sensor_task_handle != NULL) {
                         xTaskNotify(s_sensor_task_handle, SENSOR_NOTIFY_RADAR_BIT, eSetBits);
                     }
-                }
-                /* [RADAR-DIAG] 状态变化时打印；每 20 帧打印 heartbeat 确认读取频率 */
-                if (state_changed || (read_ok_count % 20) == 0) {
-                    ESP_LOGW(TAG, "[RADAR-DIAG] ok=%u state=%u move=%u/%u static=%u/%u detect=%u",
-                             (unsigned)read_ok_count, sample.target_state,
-                             (unsigned)sample.moving_dist_cm, (unsigned)sample.moving_energy,
-                             (unsigned)sample.static_dist_cm, (unsigned)sample.static_energy,
-                             (unsigned)sample.detect_dist_cm);
                 }
             }
         }

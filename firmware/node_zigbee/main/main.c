@@ -1,6 +1,6 @@
 /**
- * IoT-Home Zigbee Sensor Node v3.0
- *
+                 "\"th_ok\":%s,\"lux_ok\":%s,\"pres_ok\":%s,\"ens_valid\":%s,\"ens_err\":%s,\"aqi\":%u,\"bmp_ok\":%s,\"pressure_hpa\":%.1f,"
+                 "\"radar\":{\"state\":%u,\"move_cm\":%u,\"move_e\":%u,\"static_cm\":%u,\"static_e\":%u,\"detect_cm\":%u}}",
  * - Joins Zigbee network (End Device, channel 26)
  * - Reads AHT20 (temp/hum) + BH1750 (lux) over I2C
  * - Reports sensor values via standard ZCL attribute reports to coordinator
@@ -29,6 +29,8 @@
 #include "ens160.h"
 #include "mpu6050.h"
 #include "ld2410c.h"
+#include "ld2410c_uart.h"
+#include "ssd1306.h"
 
 // ==================== Configuration ====================
 
@@ -92,6 +94,13 @@
 #define RF_POWER_CLUSTER_ID    0xFC10
 #define TVOC_CLUSTER_ID        0xFC11
 #define TVOC_ATTR_MEASURED_VALUE_ID  0x0000
+#define RADAR_CLUSTER_ID           0xFC12
+#define RADAR_ATTR_TARGET_STATE_ID  0x0000
+#define RADAR_ATTR_MOVING_DIST_ID   0x0001
+#define RADAR_ATTR_MOVING_ENERGY_ID 0x0002
+#define RADAR_ATTR_STATIC_DIST_ID  0x0003
+#define RADAR_ATTR_STATIC_ENERGY_ID 0x0004
+#define RADAR_ATTR_DETECT_DIST_ID  0x0005
 #define RF_PACKET_MAGIC0       0x52  // 'R'
 #define RF_PACKET_MAGIC1       0x46  // 'F'
 #define RF_PACKET_VERSION      2
@@ -366,6 +375,12 @@ typedef struct {
     uint16_t eco2;         /* ENS160 eCO2 in ppm */
     uint16_t tvoc;         /* ENS160 TVOC in ppb (custom cluster) */
     uint8_t  presence;     /* LD2410C occupancy: 1=occupied */
+    uint8_t  radar_target_state; /* LD2410C UART: 0 无人 1 运动 2 静止 3 运动+静止 */
+    uint16_t radar_moving_dist_cm;
+    uint8_t  radar_moving_energy;
+    uint16_t radar_static_dist_cm;
+    uint8_t  radar_static_energy;
+    uint16_t radar_detect_dist_cm;
     uint8_t valid_flags;
 } sensor_sample_t;
 
@@ -376,6 +391,7 @@ typedef struct {
 #define SAMPLE_FLAG_ECO2        (1u << 4)
 #define SAMPLE_FLAG_TVOC        (1u << 5)
 #define SAMPLE_FLAG_PRESENCE    (1u << 6)
+#define SAMPLE_FLAG_RADAR    (1u << 7)
 
 typedef enum {
     SENSOR_READ_OK = 0,
@@ -919,6 +935,25 @@ static esp_zb_ep_list_t *create_sensor_ep(void)
         TVOC_ATTR_MEASURED_VALUE_ID, ESP_ZB_ZCL_ATTR_TYPE_U16,
         ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &tvoc_default);
     esp_zb_cluster_list_add_custom_cluster(clusters, tvoc_attr_list,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    // Private manufacturer-range cluster for LD2410C radar (0xFC12)
+    uint8_t  radar_state_default = 0;
+    uint16_t radar_dist_default = 0;
+    uint8_t  radar_energy_default = 0;
+    esp_zb_attribute_list_t *radar_attr_list = esp_zb_zcl_attr_list_create(RADAR_CLUSTER_ID);
+    esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_TARGET_STATE_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_8BITMAP, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_state_default);
+    esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_MOVING_DIST_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U16, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_dist_default);
+    esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_MOVING_ENERGY_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U8, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_energy_default);
+    esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_STATIC_DIST_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U16, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_dist_default);
+    esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_STATIC_ENERGY_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U8, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_energy_default);
+    esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_DETECT_DIST_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U16, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_dist_default);
+    esp_zb_cluster_list_add_custom_cluster(clusters, radar_attr_list,
         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
     // On/Off server cluster drives the co-located relay; off until commanded.
     esp_zb_on_off_cluster_cfg_t onoff_cfg = { .on_off = false };
@@ -2292,7 +2327,7 @@ static void report_window_close(void)
 // the raw APSDE-DATA service. The high-level ZCL helper does not produce the
 // APS user-payload transmit confirmation used by the self-heal path; the raw
 // request uses APS acknowledgement and invokes aps_data_confirm_cb().
-static uint8_t zcl_attr_type_for(uint16_t cluster_id)
+static uint8_t zcl_attr_type_for(uint16_t cluster_id, uint16_t attr_id)
 {
     if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT ||
         cluster_id == ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT) {
@@ -2304,10 +2339,15 @@ static uint8_t zcl_attr_type_for(uint16_t cluster_id)
     if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING) {
         return ZCL_TYPE_8BIT_BITMAP;
     }
+    if (cluster_id == RADAR_CLUSTER_ID) {
+        if (attr_id == RADAR_ATTR_TARGET_STATE_ID) {
+            return ZCL_TYPE_8BIT_BITMAP;
+        }
+        return ZCL_TYPE_UNSIGNED_16BIT;
+    }
     return ZCL_TYPE_UNSIGNED_16BIT;
 }
-
-static size_t zcl_attr_size_for(uint16_t cluster_id)
+static size_t zcl_attr_size_for(uint16_t cluster_id, uint16_t attr_id)
 {
     if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT) {
         return sizeof(float);
@@ -2315,15 +2355,24 @@ static size_t zcl_attr_size_for(uint16_t cluster_id)
     if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING) {
         return sizeof(uint8_t);
     }
+    if (cluster_id == RADAR_CLUSTER_ID) {
+        if (attr_id == RADAR_ATTR_TARGET_STATE_ID ||
+            attr_id == RADAR_ATTR_MOVING_ENERGY_ID ||
+            attr_id == RADAR_ATTR_STATIC_ENERGY_ID) {
+            return sizeof(uint8_t);
+        }
+        return sizeof(uint16_t);
+    }
     return sizeof(uint16_t);
 }
+
 
 static esp_err_t report_one_attribute(uint16_t cluster_id,
                                       uint16_t attr_id,
                                       const void *value)
 {
-    uint8_t attr_type = zcl_attr_type_for(cluster_id);
-    size_t value_size = zcl_attr_size_for(cluster_id);
+    uint8_t attr_type = zcl_attr_type_for(cluster_id, attr_id);
+    size_t value_size = zcl_attr_size_for(cluster_id, attr_id);
     uint8_t report_sequence;
     if (!zcl_report_sequence_allocate(&report_sequence)) {
         return ESP_ERR_INVALID_STATE;
@@ -2469,6 +2518,39 @@ static bool send_sensor_reports(uint8_t flags, const char *reason)
             ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING,
             ESP_ZB_ZCL_ATTR_OCCUPANCY_SENSING_OCCUPANCY_ID,
             &s_last_sample.presence, "presence");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    }
+
+    if ((flags & SAMPLE_FLAG_RADAR) != 0) {
+        all_ok &= report_one_attribute_with_retry(
+            RADAR_CLUSTER_ID,
+            RADAR_ATTR_TARGET_STATE_ID,
+            &s_last_sample.radar_target_state, "radar_target_state");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+        all_ok &= report_one_attribute_with_retry(
+            RADAR_CLUSTER_ID,
+            RADAR_ATTR_MOVING_DIST_ID,
+            &s_last_sample.radar_moving_dist_cm, "radar_moving_dist");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+        all_ok &= report_one_attribute_with_retry(
+            RADAR_CLUSTER_ID,
+            RADAR_ATTR_MOVING_ENERGY_ID,
+            &s_last_sample.radar_moving_energy, "radar_moving_energy");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+        all_ok &= report_one_attribute_with_retry(
+            RADAR_CLUSTER_ID,
+            RADAR_ATTR_STATIC_DIST_ID,
+            &s_last_sample.radar_static_dist_cm, "radar_static_dist");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+        all_ok &= report_one_attribute_with_retry(
+            RADAR_CLUSTER_ID,
+            RADAR_ATTR_STATIC_ENERGY_ID,
+            &s_last_sample.radar_static_energy, "radar_static_energy");
+        vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+        all_ok &= report_one_attribute_with_retry(
+            RADAR_CLUSTER_ID,
+            RADAR_ATTR_DETECT_DIST_ID,
+            &s_last_sample.radar_detect_dist_cm, "radar_detect_dist");
     }
 
     return all_ok;
@@ -2548,7 +2630,16 @@ static void sensor_task(void *arg)
     ld2410c_config_t ld_cfg = {
         .out_gpio = LD2410C_PRESENCE_GPIO_DEFAULT, .active_high = true,
     };
-
+    /* LD2410C UART 驱动（IO14=RX, IO20=TX, 256000 8N1）。UART0 与雷达独占。 */
+    static bool radar_uart_ready = false;
+    if (!radar_uart_ready) {
+        if (ld2410c_uart_init(LD2410C_UART_TX_PIN_DEFAULT, LD2410C_UART_RX_PIN_DEFAULT) == ESP_OK) {
+            radar_uart_ready = true;
+            ESP_LOGI(TAG, "LD2410C UART setup OK (TX=IO20 RX=IO14 baud=256000)");
+        } else {
+            ESP_LOGW(TAG, "LD2410C UART init failed; will retry");
+        }
+    }
     while (1) {
         if (!i2c_sensor_bus_ready()) {
             esp_err_t bus_err = i2c_sensor_bus_rebuild("bus was unavailable");
@@ -2713,6 +2804,28 @@ static void sensor_task(void *arg)
             }
         }
 
+        /* LD2410C UART 雷达读取（解析目标状态/距离/能量） */
+        ld2410c_sample_t radar = {0};
+        bool radar_ok = false;
+        if (radar_uart_ready) {
+            esp_err_t radar_err = ld2410c_uart_read(&radar, 200);
+            if (radar_err == ESP_OK) {
+                radar_ok = true;
+            } else {
+                ESP_LOGW(TAG, "LD2410C UART read failed: %s", esp_err_to_name(radar_err));
+            }
+        }
+        if (radar_ok) {
+            s_last_sample.radar_target_state  = radar.target_state;
+            s_last_sample.radar_moving_dist_cm = radar.moving_dist_cm;
+            s_last_sample.radar_moving_energy = radar.moving_energy;
+            s_last_sample.radar_static_dist_cm = radar.static_dist_cm;
+            s_last_sample.radar_static_energy = radar.static_energy;
+            s_last_sample.radar_detect_dist_cm = radar.detect_dist_cm;
+            s_last_sample.valid_flags |= SAMPLE_FLAG_RADAR;
+            report_flags |= SAMPLE_FLAG_RADAR;
+        }
+
         if (bmp_ok) {
             // ZCL Pressure: int16 in 0.1 hPa
             s_last_sample.pressure = (int16_t)(bmp_data.pressure_hpa * 10.0f);
@@ -2734,7 +2847,8 @@ static void sensor_task(void *arg)
 
         ESP_LOGI(TAG,
                  "DATA: {\"temp\":%.1f,\"hum\":%.1f,\"lux\":%.1f,\"pres\":%.1f,\"eco2\":%u,\"tvoc\":%u,\"addr\":\"0x%04x\","
-                 "\"th_ok\":%s,\"lux_ok\":%s,\"pres_ok\":%s,\"ens_valid\":%s,\"ens_err\":%s,\"aqi\":%u,\"bmp_ok\":%s,\"pressure_hpa\":%.1f}",
+                 "\"th_ok\":%s,\"lux_ok\":%s,\"pres_ok\":%s,\"ens_valid\":%s,\"ens_err\":%s,\"aqi\":%u,\"bmp_ok\":%s,\"pressure_hpa\":%.1f,"
+                 "\"radar\":{\"state\":%u,\"move_cm\":%u,\"move_e\":%u,\"static_cm\":%u,\"static_e\":%u,\"detect_cm\":%u}}",
                  have_temp_hum ? temp : 0.0f,
                  have_temp_hum ? hum : 0.0f,
                  have_lux ? lux : 0.0f,
@@ -2749,7 +2863,13 @@ static void sensor_task(void *arg)
                  (ens_ok && ens_data.data_error) ? "true" : "false",
                  ens_ok ? ens_data.aqi : 0,
                  bmp_ok ? "true" : "false",
-                 bmp_ok ? bmp_data.pressure_hpa : 0.0f);
+                 bmp_ok ? bmp_data.pressure_hpa : 0.0f,
+                 radar_ok ? radar.target_state : 0,
+                 radar_ok ? radar.moving_dist_cm : 0,
+                 radar_ok ? radar.moving_energy : 0,
+                 radar_ok ? radar.static_dist_cm : 0,
+                 radar_ok ? radar.static_energy : 0,
+                 radar_ok ? radar.detect_dist_cm : 0);
 
         s_report_rounds++;
         report_window_reset();
@@ -2862,6 +2982,120 @@ static void button_task(void *arg)
     }
 }
 
+// ==================== OLED display ====================
+// Local SSD1306 (128x64, I2C addr 0x3C) shares the sensor I2C bus (SDA=GPIO2,
+// SCL=GPIO3). It is purely cosmetic: a failure must never disturb sensor reads
+// or Zigbee reporting, so the task retries init with a long backoff and the
+// sensor bus rebuild path deliberately does not know about the panel.
+#define OLED_REFRESH_MS        2000
+#define OLED_INIT_RETRY_MS     5000
+#define OLED_TAG "oled"
+
+static void oled_task(void *arg)
+{
+    ESP_LOGI(OLED_TAG, "oled_task started");
+
+    ssd1306_config_t cfg = {
+        .bus = s_i2c_bus,
+        .addr = SSD1306_I2C_ADDR_DEFAULT,
+        .scl_speed_hz = SSD1306_I2C_SPEED_DEFAULT,
+        .timeout_ms = 100,
+    };
+    ssd1306_handle_t oled = NULL;
+    bool init_failed = false;
+
+    // Wait for the sensor bus to be created by app_main before probing.
+    vTaskDelay(pdMS_TO_TICKS(1000));
+
+    for (;;) {
+        if (s_i2c_bus == NULL) {
+            vTaskDelay(pdMS_TO_TICKS(OLED_INIT_RETRY_MS));
+            continue;
+        }
+
+        if (oled == NULL) {
+            cfg.bus = s_i2c_bus;
+            esp_err_t err = ssd1306_init(&cfg, &oled);
+            if (err != ESP_OK) {
+                if (!init_failed) {
+                    ESP_LOGW(OLED_TAG, "SSD1306 init failed: %s; will retry",
+                             esp_err_to_name(err));
+                    init_failed = true;
+                }
+                vTaskDelay(pdMS_TO_TICKS(OLED_INIT_RETRY_MS));
+                continue;
+            }
+            init_failed = false;
+            ESP_LOGI(OLED_TAG, "SSD1306 ready, refreshing every %d ms", OLED_REFRESH_MS);
+        }
+
+        // Snapshot the latest sample under the report lock (same guard used by
+        // the ZCL callbacks), then render.
+        sensor_sample_t sample;
+        portENTER_CRITICAL(&s_report_state_lock);
+        sample = s_last_sample;
+        portEXIT_CRITICAL(&s_report_state_lock);
+
+        char line[32];
+        ssd1306_clear(oled);
+
+        ssd1306_draw_text(oled, 0, 0, "NODE A SENSOR");
+        ssd1306_draw_hline(oled, 0, 8, SSD1306_WIDTH, true);
+
+        if (sample.valid_flags & SAMPLE_FLAG_TEMP) {
+            snprintf(line, sizeof(line), "T:%.1fC H:%.1f%%",
+                     sample.temp / 100.0f, sample.hum / 100.0f);
+        } else {
+            snprintf(line, sizeof(line), "T:--.-C H:--.-%%");
+        }
+        ssd1306_draw_text(oled, 0, 12, line);
+
+        if (sample.valid_flags & SAMPLE_FLAG_PRESSURE) {
+            snprintf(line, sizeof(line), "P:%.1f hPa", sample.pressure / 10.0f);
+        } else {
+            snprintf(line, sizeof(line), "P:--.- hPa");
+        }
+        ssd1306_draw_text(oled, 0, 22, line);
+
+        if (sample.valid_flags & SAMPLE_FLAG_ECO2) {
+            snprintf(line, sizeof(line), "CO2:%u TVOC:%u",
+                     sample.eco2, sample.tvoc);
+        } else {
+            snprintf(line, sizeof(line), "CO2:---- TVOC:---");
+        }
+        ssd1306_draw_text(oled, 0, 32, line);
+
+        if (sample.valid_flags & SAMPLE_FLAG_RADAR) {
+            snprintf(line, sizeof(line), "R:%u %u/%ucm L:%u",
+                     sample.radar_target_state,
+                     sample.radar_moving_dist_cm,
+                     sample.radar_static_dist_cm,
+                     sample.lux);
+        } else if (sample.valid_flags & SAMPLE_FLAG_PRESENCE) {
+            snprintf(line, sizeof(line), "OCC:%u", sample.presence);
+        } else {
+            snprintf(line, sizeof(line), "R:--");
+        }
+        ssd1306_draw_text(oled, 0, 42, line);
+
+        snprintf(line, sizeof(line), "ZIGBEE:%s 0x%04X",
+                 s_zigbee_connected ? "OK" : "NO", s_short_addr);
+        ssd1306_draw_text(oled, 0, 54, line);
+
+        esp_err_t flush_err = ssd1306_flush(oled);
+        if (flush_err != ESP_OK) {
+            ESP_LOGW(OLED_TAG, "SSD1306 flush failed: %s; reinit next round",
+                     esp_err_to_name(flush_err));
+            ssd1306_deinit(oled);
+            oled = NULL;
+            vTaskDelay(pdMS_TO_TICKS(OLED_INIT_RETRY_MS));
+            continue;
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(OLED_REFRESH_MS));
+    }
+}
+
 // ==================== Main ====================
 
 void app_main(void)
@@ -2928,6 +3162,12 @@ void app_main(void)
     xTaskCreate(sensor_task, "sensor", 4096, NULL, 5, &s_sensor_task_handle);
     xTaskCreate(zigbee_task, "zigbee", 16384, NULL, 5, NULL);
     xTaskCreate(button_task, "button", 3072, NULL, 4, NULL);
+    ESP_LOGI(TAG, "Creating OLED task...");
+    BaseType_t oled_rc = xTaskCreate(oled_task, "oled", 6144, NULL, 3, NULL);
+    ESP_LOGI(TAG, "OLED task rc=%d", (int)oled_rc);
+    if (oled_rc != pdPASS) {
+        ESP_LOGE(TAG, "OLED task create failed: %d", (int)oled_rc);
+    }
 
     ESP_LOGI(TAG, "Zigbee sensor node ready!");
 }

@@ -185,6 +185,7 @@ static TaskHandle_t s_sensor_task_handle = NULL;
 
 #define SENSOR_NOTIFY_APS_FAIL_BIT  (1u << 0)
 #define SENSOR_NOTIFY_LINK_PROBE_BIT (1u << 1)
+#define SENSOR_NOTIFY_RADAR_BIT      (1u << 2)
 
 // A single ZDO unavailable signal can refer to one failed NWK/MAC/APS packet.
 // It does not by itself prove the parent relationship is gone. The signal
@@ -429,6 +430,12 @@ static bmp280_handle_t s_bmp280 = NULL;
 static ens160_handle_t s_ens160 = NULL;
 static mpu6050_handle_t s_mpu6050 = NULL;
 static ld2410c_handle_t s_ld2410c = NULL;
+
+/* LD2410C UART 高频采样缓存（radar_sample_task 每 500ms 刷新，sensor_task 上报时读取） */
+static bool              s_radar_uart_ready = false;
+static ld2410c_sample_t s_radar_cache = {0};
+static SemaphoreHandle_t s_radar_mutex = NULL;
+static bool              s_radar_motion_latched = false;  /* 自上次上报以来是否检测到过运动 */
 
 // ==================== I2C bus / sensors ====================
 
@@ -2601,6 +2608,45 @@ static void log_report_stats(TickType_t now)
              (unsigned long)s_lux_fail_streak);
 }
 
+static void radar_sample_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(6000));
+    uint8_t last_state = 0xFF;
+    uint32_t read_ok_count = 0;
+    while (1) {
+        if (s_radar_uart_ready) {
+            ld2410c_sample_t sample = {0};
+            if (ld2410c_uart_read(&sample, 300) == ESP_OK) {
+                read_ok_count++;
+                if (s_radar_mutex != NULL) {
+                    xSemaphoreTake(s_radar_mutex, portMAX_DELAY);
+                    s_radar_cache = sample;
+                    if (sample.target_state == 1 || sample.target_state == 3) {
+                        s_radar_motion_latched = true;
+                    }
+                    xSemaphoreGive(s_radar_mutex);
+                }
+                /* 状态变化：事件驱动通知主循环立即上报（仅状态变化触发） */
+                bool state_changed = (sample.target_state != last_state);
+                if (state_changed) {
+                    last_state = sample.target_state;
+                    if (s_sensor_task_handle != NULL) {
+                        xTaskNotify(s_sensor_task_handle, SENSOR_NOTIFY_RADAR_BIT, eSetBits);
+                    }
+                }
+                /* [RADAR-DIAG] 状态变化时打印；每 20 帧打印 heartbeat 确认读取频率 */
+                if (state_changed || (read_ok_count % 20) == 0) {
+                    ESP_LOGW(TAG, "[RADAR-DIAG] ok=%u state=%u move=%u/%u static=%u/%u detect=%u",
+                             (unsigned)read_ok_count, sample.target_state,
+                             (unsigned)sample.moving_dist_cm, (unsigned)sample.moving_energy,
+                             (unsigned)sample.static_dist_cm, (unsigned)sample.static_energy,
+                             (unsigned)sample.detect_dist_cm);
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
 static void sensor_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(5000));
@@ -2631,10 +2677,12 @@ static void sensor_task(void *arg)
         .out_gpio = LD2410C_PRESENCE_GPIO_DEFAULT, .active_high = true,
     };
     /* LD2410C UART 驱动（IO14=RX, IO20=TX, 256000 8N1）。UART0 与雷达独占。 */
-    static bool radar_uart_ready = false;
-    if (!radar_uart_ready) {
+    if (s_radar_mutex == NULL) {
+        s_radar_mutex = xSemaphoreCreateMutex();
+    }
+    if (!s_radar_uart_ready) {
         if (ld2410c_uart_init(LD2410C_UART_TX_PIN_DEFAULT, LD2410C_UART_RX_PIN_DEFAULT) == ESP_OK) {
-            radar_uart_ready = true;
+            s_radar_uart_ready = true;
             ESP_LOGI(TAG, "LD2410C UART setup OK (TX=IO20 RX=IO14 baud=256000)");
         } else {
             ESP_LOGW(TAG, "LD2410C UART init failed; will retry");
@@ -2804,18 +2852,30 @@ static void sensor_task(void *arg)
             }
         }
 
-        /* LD2410C UART 雷达读取（解析目标状态/距离/能量） */
+        /* LD2410C UART 雷达读取：从高频采样缓存取最新值（radar_sample_task 每 500ms 刷新） */
         ld2410c_sample_t radar = {0};
         bool radar_ok = false;
-        if (radar_uart_ready) {
-            esp_err_t radar_err = ld2410c_uart_read(&radar, 200);
-            if (radar_err == ESP_OK) {
-                radar_ok = true;
-            } else {
-                ESP_LOGW(TAG, "LD2410C UART read failed: %s", esp_err_to_name(radar_err));
+        if (s_radar_uart_ready && s_radar_mutex != NULL) {
+            if (xSemaphoreTake(s_radar_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                radar = s_radar_cache;
+                xSemaphoreGive(s_radar_mutex);
+                radar_ok = radar.present;
             }
         }
         if (radar_ok) {
+            /* 若自上次上报以来检测到过运动，则本次上报运动状态（运动锁存） */
+            bool motion_latched = false;
+            if (s_radar_mutex != NULL) {
+                if (xSemaphoreTake(s_radar_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                    motion_latched = s_radar_motion_latched;
+                    s_radar_motion_latched = false;
+                    xSemaphoreGive(s_radar_mutex);
+                }
+            }
+            if (motion_latched) {
+                /* 锁存到过运动：若当前缓存是静止(2)，上报运动&静止(3)；否则上报运动(1) */
+                radar.target_state = (radar.target_state == 2) ? 3 : 1;
+            }
             s_last_sample.radar_target_state  = radar.target_state;
             s_last_sample.radar_moving_dist_cm = radar.moving_dist_cm;
             s_last_sample.radar_moving_energy = radar.moving_energy;
@@ -2902,6 +2962,11 @@ static void sensor_task(void *arg)
             if (!s_zigbee_connected || link_probe_blocks_reports()) {
                 ESP_LOGI(TAG, "REPORT_APS: stop repair while Zigbee link is changing");
                 report_window_close();
+                break;
+            }
+
+            /* 雷达状态变化：事件驱动，立即退出等待进入下一轮采样上报 */
+            if ((notify_value & SENSOR_NOTIFY_RADAR_BIT) != 0) {
                 break;
             }
 
@@ -3160,6 +3225,7 @@ void app_main(void)
     // Create the sensor task first so its notification handle exists before
     // the Zigbee task registers the APS confirm callback.
     xTaskCreate(sensor_task, "sensor", 4096, NULL, 5, &s_sensor_task_handle);
+    xTaskCreate(radar_sample_task, "radar-sample", 3072, NULL, 4, NULL);
     xTaskCreate(zigbee_task, "zigbee", 16384, NULL, 5, NULL);
     xTaskCreate(button_task, "button", 3072, NULL, 4, NULL);
     ESP_LOGI(TAG, "Creating OLED task...");

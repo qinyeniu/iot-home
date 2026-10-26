@@ -138,6 +138,42 @@ static void test_measurement_and_onoff_reports(void)
     assert(iot_zb_node_apply_onoff(&store, 0x82cb, 1, 500, &result));
     assert(nodes[0].onoff_valid && nodes[0].onoff_value == 1);
     assert(!iot_zb_node_apply_onoff(&store, 0x82cb, 2, 600, &result));
+
+    /* LD2410C radar sample is applied as one block. */
+    iot_zb_radar_sample_t radar = {
+        .state = 2,
+        .moving_dist_cm = 170,
+        .moving_energy = 142,
+        .static_dist_cm = 0,
+        .static_energy = 142,
+        .detect_dist_cm = 4608,
+    };
+    assert(iot_zb_node_apply_radar(&store, 0x82cb, &radar, 700, &result));
+    assert(result.found && result.updated);
+    assert(nodes[0].radar_state == 2);
+    assert(nodes[0].radar_move_dist_cm == 170);
+    assert(nodes[0].radar_move_energy == 142);
+    assert(nodes[0].radar_static_dist_cm == 0);
+    assert(nodes[0].radar_static_energy == 142);
+    assert(nodes[0].radar_detect_dist_cm == 4608);
+    assert(nodes[0].valid == (IOT_ZB_MASK_TEMP | IOT_ZB_MASK_HUM |
+                              IOT_ZB_MASK_LUX | IOT_ZB_MASK_PRESSURE |
+                              IOT_ZB_MASK_ECO2 | IOT_ZB_MASK_TVOC |
+                              IOT_ZB_MASK_OCCUPANCY | IOT_ZB_MASK_RADAR));
+    assert(nodes[0].dirty == (IOT_ZB_MASK_TEMP | IOT_ZB_MASK_HUM |
+                              IOT_ZB_MASK_LUX | IOT_ZB_MASK_PRESSURE |
+                              IOT_ZB_MASK_ECO2 | IOT_ZB_MASK_TVOC |
+                              IOT_ZB_MASK_OCCUPANCY | IOT_ZB_MASK_RADAR));
+
+    /* Invalid radar inputs are rejected. */
+    iot_zb_radar_sample_t bad = radar;
+    bad.state = 4;
+    assert(!iot_zb_node_apply_radar(&store, 0x82cb, &bad, 800, &result));
+    assert(!iot_zb_node_apply_radar(&store, 0x82cb, NULL, 800, &result));
+    /* An unknown address is provisioned by a radar report, like other reports. */
+    assert(iot_zb_node_apply_radar(&store, 0x1234, &radar, 800, &result));
+    assert(iot_zb_node_find(&store, 0x1234) == 1);
+    assert(nodes[1].active && nodes[1].radar_state == 2);
 }
 
 static void test_take_due_and_snapshots(void)
@@ -176,7 +212,7 @@ static void test_take_due_and_snapshots(void)
 static void test_telemetry_builder(void)
 {
     iot_zb_node_t node = {0};
-    char buffer[160];
+    char buffer[256];
     char small[16];
 
     node.addr = 0x82cb;
@@ -198,6 +234,23 @@ static void test_telemetry_builder(void)
         "{\"data\":{\"temperature\":25.0,\"humidity\":55.2,"
         "\"lux\":9.0,\"pressure\":1002.3,\"eco2\":870,"
         "\"tvoc\":0,\"occupancy\":1,\"on_off\":1}}") == 0);
+
+    /* Radar fields are emitted when the radar mask is set. */
+    node.radar_state = 2;
+    node.radar_move_dist_cm = 170;
+    node.radar_move_energy = 142;
+    node.radar_static_dist_cm = 0;
+    node.radar_static_energy = 142;
+    node.radar_detect_dist_cm = 4608;
+    node.valid |= IOT_ZB_MASK_RADAR;
+    assert(iot_zb_node_build_telemetry(&node, buffer, sizeof(buffer)));
+    assert(strcmp(buffer,
+        "{\"data\":{\"temperature\":25.0,\"humidity\":55.2,"
+        "\"lux\":9.0,\"pressure\":1002.3,\"eco2\":870,"
+        "\"tvoc\":0,\"occupancy\":1,"
+        "\"radar\":{\"state\":2,\"move_cm\":170,\"move_e\":142,"
+        "\"static_cm\":0,\"static_e\":142,\"detect_cm\":4608},"
+        "\"on_off\":1}}") == 0);
 
     assert(!iot_zb_node_build_telemetry(&node, small, sizeof(small)));
 }

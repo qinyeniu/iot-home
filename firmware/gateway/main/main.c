@@ -77,6 +77,15 @@
 /* Custom TVOC measurement cluster (node side uses the same 0xFC11). */
 #define TVOC_CLUSTER_ID         0xFC11
 
+/* Custom LD2410C radar cluster (node side uses the same 0xFC12). */
+#define RADAR_CLUSTER_ID                 0xFC12
+#define RADAR_ATTR_TARGET_STATE_ID  0x0000
+#define RADAR_ATTR_MOVING_DIST_ID     0x0001
+#define RADAR_ATTR_MOVING_ENERGY_ID   0x0002
+#define RADAR_ATTR_STATIC_DIST_ID      0x0003
+#define RADAR_ATTR_STATIC_ENERGY_ID    0x0004
+#define RADAR_ATTR_DETECT_DIST_ID      0x0005
+
 #define I2C_SDA_PIN             2
 #define I2C_SCL_PIN             3
 #define OLED_ADDR               0x3C
@@ -260,6 +269,7 @@ typedef struct {
     uint16_t addr;
     uint16_t cluster;
     uint16_t raw;
+    uint16_t attr_id;   /* ZCL attribute id for multi-attribute clusters */
     uint8_t ieee[8];
     uint8_t signal;
     uint8_t value;
@@ -271,6 +281,30 @@ _Static_assert((int)ESP_ZB_SIGNAL_END <= 0xff,
 
 #define ZB_APP_QUEUE_LEN            32
 #define ZB_SIGNAL_QUEUE_LEN         16
+
+/* Per-node accumulator for the six LD2410C radar attributes that arrive as
+ * separate ZCL reports.  A sample is complete when all six are seen. */
+typedef struct {
+    uint16_t addr;
+    uint8_t seen_mask;
+    iot_zb_radar_sample_t sample;
+} zb_radar_accum_t;
+
+#define RADAR_ACCUM_SEEN_STATE      (1u << 0)
+#define RADAR_ACCUM_SEEN_MOVE_DIST   (1u << 1)
+#define RADAR_ACCUM_SEEN_MOVE_ENERGY (1u << 2)
+#define RADAR_ACCUM_SEEN_STATIC_DIST  (1u << 3)
+#define RADAR_ACCUM_SEEN_STATIC_ENERGY (1u << 4)
+#define RADAR_ACCUM_SEEN_DETECT_DIST  (1u << 5)
+#define RADAR_ACCUM_SEEN_ALL          (RADAR_ACCUM_SEEN_STATE | \
+                                       RADAR_ACCUM_SEEN_MOVE_DIST | \
+                                       RADAR_ACCUM_SEEN_MOVE_ENERGY | \
+                                       RADAR_ACCUM_SEEN_STATIC_DIST | \
+                                       RADAR_ACCUM_SEEN_STATIC_ENERGY | \
+                                       RADAR_ACCUM_SEEN_DETECT_DIST)
+
+#define RADAR_ACCUM_MAX_NODES         8
+static zb_radar_accum_t s_radar_accum[RADAR_ACCUM_MAX_NODES];
 
 static QueueHandle_t s_zb_app_q;
 static QueueHandle_t s_zb_signal_q;
@@ -637,8 +671,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
 
     const esp_zb_zcl_report_attr_message_t *m =
         (const esp_zb_zcl_report_attr_message_t *)message;
-    if (m->status != ESP_ZB_ZCL_STATUS_SUCCESS || m->attribute.id != 0x0000 ||
-        m->attribute.data.value == NULL) {
+    if (m->status != ESP_ZB_ZCL_STATUS_SUCCESS || m->attribute.data.value == NULL) {
         return ESP_OK;
     }
 
@@ -646,6 +679,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
         .type = ZB_APP_EVENT_REPORT,
         .addr = m->src_address.u.short_addr,
         .cluster = m->cluster,
+        .attr_id = m->attribute.id,
     };
     const void *v = m->attribute.data.value;
 
@@ -723,6 +757,41 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
         event.raw = raw;
         break;
     }
+    case RADAR_CLUSTER_ID: {
+        /* LD2410C radar attributes arrive one at a time. Keep the raw value
+         * and attribute id; zb_handle_report_event assembles a full sample. */
+        switch (m->attribute.id) {
+        case RADAR_ATTR_TARGET_STATE_ID:
+            if (m->attribute.data.size != 1) {
+                return ESP_OK;
+            }
+            event.value = *(const uint8_t *)v;
+            event.raw = event.value;
+            break;
+        case RADAR_ATTR_MOVING_DIST_ID:
+        case RADAR_ATTR_STATIC_DIST_ID:
+        case RADAR_ATTR_DETECT_DIST_ID: {
+            if (m->attribute.data.size != 2) {
+                return ESP_OK;
+            }
+            uint16_t raw = *(const uint16_t *)v;
+            event.raw = raw;
+            break;
+        }
+        case RADAR_ATTR_MOVING_ENERGY_ID:
+        case RADAR_ATTR_STATIC_ENERGY_ID: {
+            if (m->attribute.data.size != 1) {
+                return ESP_OK;
+            }
+            event.value = *(const uint8_t *)v;
+            event.raw = event.value;
+            break;
+        }
+        default:
+            return ESP_OK;
+        }
+        break;
+    }
     default:
         return ESP_OK;
     }
@@ -759,6 +828,9 @@ static esp_zb_ep_list_t *create_gateway_ep(void)
         esp_zb_on_off_cluster_create(NULL), ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
     esp_zb_cluster_list_add_custom_cluster(clusters,
         esp_zb_zcl_attr_list_create(RF_POWER_CLUSTER_ID),
+        ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
+    esp_zb_cluster_list_add_custom_cluster(clusters,
+        esp_zb_zcl_attr_list_create(RADAR_CLUSTER_ID),
         ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
 
     esp_zb_endpoint_config_t ep_cfg = {
@@ -2197,6 +2269,79 @@ static void zb_publish_node_switch_state(const iot_zb_node_t *node)
     ESP_LOGI(TAG, "MQTT -> %s: %s", topic_suffix, payload);
 }
 
+static void zb_radar_accum_reset(zb_radar_accum_t *accum)
+{
+    accum->addr = 0U;
+    accum->seen_mask = 0U;
+    memset(&accum->sample, 0, sizeof(accum->sample));
+}
+
+/* Record one radar attribute report. Returns true when the full six-attribute
+ * sample has been collected for this node; on success the complete sample is
+ * written to *out and the accumulator slot is reset. */
+static bool zb_radar_accum_add(uint16_t addr, uint16_t attr_id, uint16_t raw,
+                               iot_zb_radar_sample_t *out)
+{
+    zb_radar_accum_t *slot = NULL;
+    zb_radar_accum_t *free_slot = NULL;
+
+    for (size_t i = 0; i < RADAR_ACCUM_MAX_NODES; i++) {
+        if (s_radar_accum[i].addr == addr && s_radar_accum[i].seen_mask != 0U) {
+            slot = &s_radar_accum[i];
+            break;
+        }
+        if (s_radar_accum[i].addr == 0U && free_slot == NULL) {
+            free_slot = &s_radar_accum[i];
+        }
+    }
+    if (slot == NULL) {
+        if (free_slot == NULL) {
+            return false;   // no room; drop this attribute
+        }
+        slot = free_slot;
+        zb_radar_accum_reset(slot);
+        slot->addr = addr;
+    }
+
+    switch (attr_id) {
+    case RADAR_ATTR_TARGET_STATE_ID:
+        slot->sample.state = (uint8_t)raw;
+        slot->seen_mask |= RADAR_ACCUM_SEEN_STATE;
+        break;
+    case RADAR_ATTR_MOVING_DIST_ID:
+        slot->sample.moving_dist_cm = raw;
+        slot->seen_mask |= RADAR_ACCUM_SEEN_MOVE_DIST;
+        break;
+    case RADAR_ATTR_MOVING_ENERGY_ID:
+        slot->sample.moving_energy = (uint8_t)raw;
+        slot->seen_mask |= RADAR_ACCUM_SEEN_MOVE_ENERGY;
+        break;
+    case RADAR_ATTR_STATIC_DIST_ID:
+        slot->sample.static_dist_cm = raw;
+        slot->seen_mask |= RADAR_ACCUM_SEEN_STATIC_DIST;
+        break;
+    case RADAR_ATTR_STATIC_ENERGY_ID:
+        slot->sample.static_energy = (uint8_t)raw;
+        slot->seen_mask |= RADAR_ACCUM_SEEN_STATIC_ENERGY;
+        break;
+    case RADAR_ATTR_DETECT_DIST_ID:
+        slot->sample.detect_dist_cm = raw;
+        slot->seen_mask |= RADAR_ACCUM_SEEN_DETECT_DIST;
+        break;
+    default:
+        return false;
+    }
+
+    if (slot->seen_mask != RADAR_ACCUM_SEEN_ALL) {
+        return false;
+    }
+    if (out != NULL) {
+        *out = slot->sample;
+    }
+    zb_radar_accum_reset(slot);
+    return true;
+}
+
 static void zb_handle_report_event(const zb_app_event_t *event)
 {
     iot_zb_node_result_t model_result = {0};
@@ -2226,6 +2371,26 @@ static void zb_handle_report_event(const zb_app_event_t *event)
         field_mask = IOT_ZB_MASK_TVOC;
     } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF) {
         onoff_event = true;
+    } else if (event->cluster == RADAR_CLUSTER_ID) {
+        /* Radar attributes arrive one at a time; accumulate until complete. */
+        iot_zb_radar_sample_t sample;
+        bool complete = zb_radar_accum_add(event->addr, event->attr_id,
+                                           event->raw, &sample);
+        if (!complete) {
+            return;
+        }
+        portENTER_CRITICAL(&s_zb_lock);
+        accepted = iot_zb_node_apply_radar(&s_zb_store, event->addr, &sample,
+                                          now_ms, &model_result);
+        portEXIT_CRITICAL(&s_zb_lock);
+        if (accepted) {
+            s_zb_report_events++;
+            ESP_LOGI(TAG, "Zigbee: radar node=0x%04x state=%u move=%ucm "
+                         "static=%ucm detect=%ucm",
+                     event->addr, sample.state, sample.moving_dist_cm,
+                     sample.static_dist_cm, sample.detect_dist_cm);
+        }
+        return;
     } else {
         return;
     }

@@ -30,6 +30,28 @@ from app.models.database import Device, Metric, ProcessedMessage
 
 logger = logging.getLogger(__name__)
 
+
+def flatten_radar_metrics(data: dict[str, Any]) -> None:
+    """将嵌套的 LD2410C radar 对象展开为扁平指标（原地修改）。
+
+    ``data`` 形如 {"radar": {"state": 2, "move_cm": 170, ...}}。展开后写入
+    ``data["radar_state"]``、``data["radar_move_cm"]`` 等键，供通用指标
+    入库循环使用；非数值/非法键名会被忽略。
+    """
+    radar = data.get("radar")
+    if not isinstance(radar, dict):
+        return
+    for radar_metric, radar_value in radar.items():
+        if (
+            isinstance(radar_metric, str)
+            and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", radar_metric) is not None
+            and isinstance(radar_value, (int, float))
+            and not isinstance(radar_value, bool)
+            and math.isfinite(radar_value)
+        ):
+            data[f"radar_{radar_metric}"] = radar_value
+
+
 # 已解码但尚未写入数据库的消息最大积压量。持续增长说明处理速度跟不上
 # （通常是数据库过载），监控应关注对应的积压告警。
 MESSAGE_QUEUE_MAXSIZE = 2000
@@ -357,6 +379,10 @@ class MQTTService:
         if not isinstance(data, dict):
             logger.warning("设备上报 data 不是对象: %s", device_id)
             raise BadMessageError("data not an object")
+
+        # LD2410C 雷达以嵌套对象上报（radar:{state,move_cm,move_e,static_cm,
+        # static_e,detect_cm}），展开为扁平指标以便入库。
+        flatten_radar_metrics(data)
 
         async with async_session_factory() as session:
             if message_id is not None:

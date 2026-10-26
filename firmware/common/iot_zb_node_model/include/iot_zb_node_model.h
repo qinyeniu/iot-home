@@ -15,6 +15,7 @@ extern "C" {
 #define IOT_ZB_MASK_ECO2              0x10
 #define IOT_ZB_MASK_TVOC              0x20
 #define IOT_ZB_MASK_OCCUPANCY         0x40
+#define IOT_ZB_MASK_RADAR             0x80
 // Legacy complete-sample mask stays at the basic three measurements so old
 // sleepy sensors still publish promptly; new fields ride along when present.
 #define IOT_ZB_MASK_ALL \
@@ -34,6 +35,12 @@ typedef struct {
     uint16_t eco2_ppm;
     uint16_t tvoc_ppb;
     uint8_t occupancy;      /* 0/1 */
+    uint8_t radar_state;            /* LD2410C: 0 none, 1 moving, 2 static, 3 both */
+    uint16_t radar_move_dist_cm;
+    uint8_t radar_move_energy;
+    uint16_t radar_static_dist_cm;
+    uint8_t radar_static_energy;
+    uint16_t radar_detect_dist_cm;
     uint8_t ieee[8];
     uint8_t valid;
     uint8_t dirty;
@@ -43,6 +50,16 @@ typedef struct {
     uint32_t first_dirty_ms;
     uint32_t last_seen_ms;
 } iot_zb_node_t;
+
+/** One LD2410C radar sample carried by a 0xFC12 report. */
+typedef struct {
+    uint8_t state;              /* 0 none, 1 moving, 2 static, 3 both */
+    uint16_t moving_dist_cm;
+    uint8_t moving_energy;
+    uint16_t static_dist_cm;
+    uint8_t static_energy;
+    uint16_t detect_dist_cm;
+} iot_zb_radar_sample_t;
 
 /** Caller-owned backing array. The model does not allocate memory. */
 typedef struct {
@@ -92,6 +109,9 @@ bool iot_zb_node_apply_measurement(const iot_zb_node_store_t *store,
                                    uint16_t addr, uint8_t field_mask,
                                    uint16_t raw, uint32_t now_ms,
                                    iot_zb_node_result_t *result);
+bool iot_zb_node_apply_radar(const iot_zb_node_store_t *store, uint16_t addr,
+                             const iot_zb_radar_sample_t *radar,
+                             uint32_t now_ms, iot_zb_node_result_t *result);
 bool iot_zb_node_apply_onoff(const iot_zb_node_store_t *store, uint16_t addr,
                              uint8_t value, uint32_t now_ms,
                              iot_zb_node_result_t *result);

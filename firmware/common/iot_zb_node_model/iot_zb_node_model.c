@@ -265,6 +265,49 @@ bool iot_zb_node_apply_measurement(const iot_zb_node_store_t *store,
     return true;
 }
 
+bool iot_zb_node_apply_radar(const iot_zb_node_store_t *store, uint16_t addr,
+                             const iot_zb_radar_sample_t *radar,
+                             uint32_t now_ms, iot_zb_node_result_t *result)
+{
+    uint8_t index;
+    iot_zb_node_t *node;
+
+    result_init(result, IOT_ZB_NODE_INVALID);
+    if (radar == NULL || radar->state > 3U) {
+        return false;
+    }
+
+    index = iot_zb_node_get_or_create(store, addr);
+    if (index == IOT_ZB_NODE_INVALID) {
+        return false;
+    }
+
+    node = &store->nodes[index];
+    result_init(result, index);
+    result->found = true;
+
+    if (!node->active) {
+        node->active = true;
+        result->became_active = true;
+    }
+    result->first_dirty = (node->dirty == 0U);
+
+    node->radar_state = radar->state;
+    node->radar_move_dist_cm = radar->moving_dist_cm;
+    node->radar_move_energy = radar->moving_energy;
+    node->radar_static_dist_cm = radar->static_dist_cm;
+    node->radar_static_energy = radar->static_energy;
+    node->radar_detect_dist_cm = radar->detect_dist_cm;
+    node->valid |= IOT_ZB_MASK_RADAR;
+    node->dirty |= IOT_ZB_MASK_RADAR;
+    if (result->first_dirty) {
+        node->first_dirty_ms = now_ms;
+    }
+    node->last_seen_ms = now_ms;
+    result->updated = true;
+    return true;
+}
+
 bool iot_zb_node_apply_onoff(const iot_zb_node_store_t *store, uint16_t addr,
                              uint8_t value, uint32_t now_ms,
                              iot_zb_node_result_t *result)
@@ -382,6 +425,17 @@ bool iot_zb_node_build_telemetry(const iot_zb_node_t *node,
     }
     if (node->valid & IOT_ZB_MASK_OCCUPANCY) {
         APPEND("\"occupancy\":%u,", (unsigned)node->occupancy);
+        field_written = true;
+    }
+    if (node->valid & IOT_ZB_MASK_RADAR) {
+        APPEND("\"radar\":{\"state\":%u,\"move_cm\":%u,\"move_e\":%u,"
+               "\"static_cm\":%u,\"static_e\":%u,\"detect_cm\":%u},",
+               (unsigned)node->radar_state,
+               (unsigned)node->radar_move_dist_cm,
+               (unsigned)node->radar_move_energy,
+               (unsigned)node->radar_static_dist_cm,
+               (unsigned)node->radar_static_energy,
+               (unsigned)node->radar_detect_dist_cm);
         field_written = true;
     }
     if (node->onoff_valid) {

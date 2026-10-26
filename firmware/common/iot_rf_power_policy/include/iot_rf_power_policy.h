@@ -31,6 +31,12 @@ typedef struct {
     /** Number of consecutive good windows required to reduce power. */
     uint8_t good_windows_needed;
 
+    /** LQI strictly below this value counts as one bad evaluation window. */
+    int lqi_bad_threshold;
+
+    /** Number of consecutive bad windows required to raise power. */
+    uint8_t bad_windows_needed;
+
     /** Number of link samples required before evaluating automatic power. */
     uint8_t samples_needed;
 } iot_rf_power_policy_config_t;
@@ -43,6 +49,9 @@ typedef struct {
 
     /** Good-window counter carried from the previous evaluation. */
     uint8_t good_windows;
+
+    /** Bad-window counter carried from the previous evaluation. */
+    uint8_t bad_windows;
 } iot_rf_power_policy_input_t;
 
 /** Result of one automatic-power evaluation. */
@@ -53,6 +62,9 @@ typedef struct {
 
     /** Counter that the caller should persist for the next evaluation. */
     uint8_t good_windows;
+
+    /** Bad-window counter that the caller should persist. */
+    uint8_t bad_windows;
 
     bool enough_samples;
     bool current_in_bounds;
@@ -77,7 +89,7 @@ bool iot_rf_power_policy_value_allowed(
  * Decide one automatic-power evaluation.
  *
  * The function is pure: it does not access hardware or global state. The
- * caller persists decision.good_windows and performs the requested SET.
+ * caller persists decision.good_windows/bad_windows and performs the SET.
  */
 bool iot_rf_power_policy_decide_auto(
     const iot_rf_power_policy_config_t *config,

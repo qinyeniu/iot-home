@@ -63,6 +63,8 @@ _Static_assert(RF_POWER_LEVEL_IS_SUPPORTED(RF_POWER_AUTO_MAX_DBM),
 #define RF_POWER_SAMPLES_NEEDED   6
 #define RF_LQI_LOWER              240
 #define RF_LQI_LOWER_WINDOWS      3
+#define RF_LQI_BAD_THRESHOLD     120
+#define RF_LQI_BAD_WINDOWS      3
 #define RF_POWER_SETTLE_MS        90000
 #define RF_POWER_RECONCILE_MS     300000
 #define RF_TX_BACKOFF_FIRST_MS   300000
@@ -95,7 +97,9 @@ static const iot_rf_power_policy_config_t s_rf_power_policy_config = {
     .min_power_dbm = RF_POWER_AUTO_MIN_DBM,
     .max_power_dbm = RF_POWER_AUTO_MAX_DBM,
     .lqi_good_threshold = RF_LQI_LOWER,
+    .lqi_bad_threshold = RF_LQI_BAD_THRESHOLD,
     .good_windows_needed = RF_LQI_LOWER_WINDOWS,
+    .bad_windows_needed = RF_LQI_BAD_WINDOWS,
     .samples_needed = RF_POWER_SAMPLES_NEEDED,
 };
 static const iot_rf_transaction_config_t s_rf_transaction_config = {
@@ -2489,6 +2493,7 @@ void rf_power_controller_periodic(void)
     int link_lqi = -1;
     uint8_t samples = 0;
     uint8_t high_windows = 0;
+    uint8_t low_windows = 0;
     int8_t current_power = 0;
     int8_t target_power = 0;
     uint8_t mode = IOT_RF_MODE_AUTO;
@@ -2518,6 +2523,7 @@ void rf_power_controller_periodic(void)
     link_lqi = s_rf_lqi_ema;
     samples = s_rf_lqi_samples;
     high_windows = s_rf_lqi_high_windows;
+    low_windows = s_rf_lqi_low_windows;
     current_power = s_rf_node_power_dbm;
     node_mode = s_rf_node_mode;
     mode = s_rf_mode;
@@ -2723,6 +2729,7 @@ void rf_power_controller_periodic(void)
         .lqi_ema = link_lqi,
         .current_power_dbm = current_power,
         .good_windows = high_windows,
+        .bad_windows = low_windows,
     };
     iot_rf_power_policy_decision_t policy_decision;
 
@@ -2739,14 +2746,14 @@ void rf_power_controller_periodic(void)
     }
 
     taskENTER_CRITICAL(&s_rf_power_lock);
-    s_rf_lqi_low_windows = 0;
+    s_rf_lqi_low_windows = policy_decision.bad_windows;
     s_rf_lqi_high_windows = policy_decision.good_windows;
     taskEXIT_CRITICAL(&s_rf_power_lock);
 
     if (policy_decision.action == IOT_RF_POWER_ACTION_NONE) {
         ESP_LOGI(TAG,
                  "RF power: keep %d dBm lqi_ema=%d low_windows=%u high_windows=%u",
-                 current_power, link_lqi, 0, policy_decision.good_windows);
+                 current_power, link_lqi, policy_decision.bad_windows, policy_decision.good_windows);
         return;
     }
 
@@ -2883,3 +2890,5 @@ esp_err_t rf_power_controller_local_console_start(void)
     return local_rf_console_start();
 }
 #endif
+
+

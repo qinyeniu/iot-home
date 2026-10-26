@@ -38,6 +38,7 @@ bool iot_rf_power_policy_config_valid(
     if (config == NULL || config->levels_dbm == NULL ||
         config->level_count < 2U ||
         config->good_windows_needed == 0U ||
+        config->bad_windows_needed == 0U ||
         config->samples_needed == 0U) {
         return false;
     }
@@ -95,6 +96,7 @@ bool iot_rf_power_policy_decide_auto(
     uint8_t max_index;
     uint8_t current_index;
     uint8_t good_windows;
+    uint8_t bad_windows;
 
     if (!iot_rf_power_policy_config_valid(config) || input == NULL ||
         decision == NULL) {
@@ -108,10 +110,12 @@ bool iot_rf_power_policy_decide_auto(
     }
 
     good_windows = input->good_windows;
+    bad_windows = input->bad_windows;
     decision->action = IOT_RF_POWER_ACTION_NONE;
     decision->target_power_dbm = input->current_power_dbm;
     decision->current_index = current_index;
     decision->good_windows = good_windows;
+    decision->bad_windows = bad_windows;
     decision->enough_samples =
         input->samples >= config->samples_needed;
     decision->current_in_bounds =
@@ -125,17 +129,38 @@ bool iot_rf_power_policy_decide_auto(
         if (good_windows < UINT8_MAX) {
             ++good_windows;
         }
-    } else {
+        bad_windows = 0U;
+    } else if (input->lqi_ema < config->lqi_bad_threshold) {
+        if (bad_windows < UINT8_MAX) {
+            ++bad_windows;
+        }
         good_windows = 0U;
+    } else {
+        /* Neutral zone: neither good enough to reduce nor bad enough to raise. */
+        good_windows = 0U;
+        bad_windows = 0U;
     }
 
     decision->good_windows = good_windows;
+    decision->bad_windows = bad_windows;
+
     if (good_windows >= config->good_windows_needed &&
         current_index > min_index) {
         decision->action = IOT_RF_POWER_ACTION_SET;
         decision->target_power_dbm =
             config->levels_dbm[current_index - 1U];
         decision->good_windows = 0U;
+        decision->bad_windows = 0U;
+        return true;
+    }
+
+    if (bad_windows >= config->bad_windows_needed &&
+        current_index < max_index) {
+        decision->action = IOT_RF_POWER_ACTION_SET;
+        decision->target_power_dbm =
+            config->levels_dbm[current_index + 1U];
+        decision->good_windows = 0U;
+        decision->bad_windows = 0U;
     }
 
     return true;

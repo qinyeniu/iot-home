@@ -102,10 +102,16 @@ public class CloudFastApiClient {
 
             List<CloudTelemetry> list = webClient.get()
                     .uri(uriBuilder -> {
-                        var b = uriBuilder.path("/api/devices/{deviceId}/telemetry")
-                                .queryParam("metric", params.get("metric"))
-                                .queryParam("from", params.get("from"))
-                                .queryParam("to", params.get("to"));
+                        var b = uriBuilder.path("/api/devices/{deviceId}/telemetry");
+                        if (params.get("metric") != null) {
+                            b = b.queryParam("metric", params.get("metric"));
+                        }
+                        if (params.get("from") != null) {
+                            b = b.queryParam("from", params.get("from"));
+                        }
+                        if (params.get("to") != null) {
+                            b = b.queryParam("to", params.get("to"));
+                        }
                         return b.build(deviceId);
                     })
                     .retrieve()

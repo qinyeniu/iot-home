@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     # FastAPI 配置
     API_PORT: int = 8000
 
+    # REST API 认证：逗号分隔的 API Key 列表（Spring Boot 调用云 API 使用）
+    # 留空表示开发模式不启用认证（本地测试/无 .env 时）。
+    API_KEYS: str = ""
+
     # 设备在线状态：调试期约 10 秒上报，3 分钟无心跳才判离线。
     DEVICE_OFFLINE_TIMEOUT_SECONDS: int = Field(default=180, gt=0)
     DEVICE_STATUS_CHECK_INTERVAL_SECONDS: int = Field(default=20, gt=0)

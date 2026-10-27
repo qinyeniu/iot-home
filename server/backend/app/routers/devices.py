@@ -163,6 +163,34 @@ async def get_device_metrics(
     return result.scalars().all()
 
 
+
+@router.get("/devices/{device_id}/telemetry")
+async def get_device_telemetry(
+    device_id: str,
+    from_: Optional[datetime] = Query(None, alias="from", description="开始时间（ISO 格式）"),
+    to: Optional[datetime] = Query(None, description="结束时间（ISO 格式）"),
+    metric: Optional[str] = Query(None, description="指标名称"),
+    limit: int = Query(1000, ge=1, le=10000, description="返回条数限制"),
+    session: AsyncSession = Depends(get_session),
+):
+    """获取设备历史遥测数据（按时间范围查询）。"""
+    device = await session.get(Device, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="设备不存在")
+
+    query = select(Metric).where(Metric.device_id == device_id)
+
+    if from_ is not None:
+        query = query.where(Metric.ts >= from_)
+    if to is not None:
+        query = query.where(Metric.ts <= to)
+    if metric:
+        query = query.where(Metric.metric == metric)
+
+    query = query.order_by(Metric.ts.asc()).limit(limit)
+    result = await session.execute(query)
+    return result.scalars().all()
+
 @router.get("/metrics/latest")
 async def get_latest_metrics(
     device_id: Optional[str] = Query(None, description="设备ID"),

@@ -6,7 +6,7 @@ MQTT 订阅 + 数据入库 + REST API
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.models.session import init_db, close_db
@@ -14,6 +14,7 @@ from app.services.mqtt import SHUTDOWN_DRAIN_TIMEOUT, mqtt_service
 from app.services.device_status import device_status_monitor
 from app.services.command_timeout import command_timeout_monitor
 from app.routers.devices import router as devices_router
+from app.services.auth import require_api_key
 
 # 配置日志
 logging.basicConfig(
@@ -92,7 +93,9 @@ app.add_middleware(
 )
 
 # 注册路由
-app.include_router(devices_router)
+
+# 所有 /api 端点需要 API Key 认证（未配置 API_KEYS 时自动放行）
+app.include_router(devices_router, dependencies=[Depends(require_api_key)])
 
 
 @app.get("/")

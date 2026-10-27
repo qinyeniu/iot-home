@@ -17,7 +17,7 @@ Vue3 + Vite + Pinia + Vue Router + Element Plus + ECharts 的智能家居管理�
 ```
 web/
 ├── index.html
-├── vite.config.js          # Vite 配置 + /api 代理到 localhost:8080
+├── vite.config.js          # Vite 配置 + /api 代理到 localhost:8081
 ├── package.json
 └── src/
     ├── main.js              # 入口：Element Plus + Pinia + Router
@@ -45,11 +45,11 @@ npm install
 npm run dev
 ```
 
-默认访问 http://localhost:5173，`/api` 请求由 Vite 代理到 `http://localhost:8080`（Spring Boot）。
+默认访问 http://localhost:5173，`/api` 请求由 Vite 代理到 `http://localhost:8081`（Spring Boot）。
 
 ## 与 Spring Boot 联调
 
-- Spring Boot 运行在 `http://localhost:8080`
+- Spring Boot 运行在 `http://localhost:8081`
 - 登录默认账号由 Spring Boot 初始化：`admin / admin123`
 - 命令下发链路：前端 → Spring Boot → 云 FastAPI → MQTT → 设备 → ACK 回执 → 前端展示
 

@@ -1,0 +1,36 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: iot-home-springboot
+  datasource:
+    url: jdbc:mysql://localhost:3307/iot_home?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: iot_home
+    password: ${MYSQL_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  global-config:
+    db-config:
+      id-type: auto
+
+# 云 FastAPI 配置（本地 Spring Boot 调用阿里云 ECS 上的 FastAPI）
+cloud:
+  fastapi:
+    base-url: ${CLOUD_FASTAPI_BASE_URL:http://8.163.110.27:8000}
+    api-key: ${CLOUD_FASTAPI_API_KEY:}
+    connect-timeout-ms: 5000
+    read-timeout-ms: 15000
+
+# JWT 配置
+jwt:
+  secret: ${JWT_SECRET:iot-home-dev-secret-key-please-change-in-production-2026}
+  expiration-ms: 86400000
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

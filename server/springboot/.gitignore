@@ -1,0 +1,18 @@
+# Maven 构建产物
+target/
+*.class
+
+# 本地 Maven 发行版（约 9MB，不提交）
+.mvn/apache-maven-*/
+.mvn/wrapper/maven-wrapper.jar
+
+# 下载的 zip 包
+*.zip
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 日志
+*.log

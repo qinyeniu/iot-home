@@ -86,6 +86,30 @@
 > **不需要额外电源**。模块典型待机 ~2mA、语音平均 0.1-0.3A、峰值 ~0.8A，ESP32-C6 SuperMini 的 5V 引脚（接 MT3608 OUT+）完全带得动。
 
 
+### 2.1.1 用户文档包核对（2026-10-27，本地 `F:\浏览器下载\MAX98357_TEST`）
+
+用户购买了 MAX98357A 模块并提供了官方文档包，已核对：**模块完全适合 ESP32-C6**。
+
+| 核对项 | 文档内容 | 结论 |
+|---|---|---|
+| 供电 | 单电源 **2.5V-5.5V**（datasheet P4），5V 直供 | ✅ 直接用 5V，无需额外电源 |
+| 输出功率 | **3.2W @ 4Ω @ 5V**（datasheet P1） | ✅ 配 3W/4Ω 喇叭正好 |
+| 待机电流 | **2.4mA**（datasheet P4，典型 2.75mA） | ✅ 几乎不耗电 |
+| 关断电流 | SD_MODE=0 时 **<0.6µA**（datasheet P17） | ✅ 可用 GPIO 关断省电 |
+| I2S 采样率 | **8kHz-96kHz**（datasheet P1），16/24/32-bit | ✅ 16kHz/22.05kHz/44.1kHz 都支持 |
+| 接口 | I2S/左对齐（MAX98357A 支持 I2S），**无需 MCLK** | ✅ C6 i2s_std 直驱 |
+| 引脚 | BCLK / LRCLK / DIN / SD_MODE / VDD / GND | ✅ 与我们的 BCLK=IO14, WS=IO20, DIN=IO5 对应 |
+
+**文档包内容**：
+- `MAX98357 datasheet.pdf`：官方数据手册（38页），关键参数已核对
+- `max98357播放接线图.jpg`：ESP32 DevKitC 接线图（BCLK=26/LRC=22/DOUT=25，经典 ESP32 引脚）
+- `原理图.png`：模块原理图
+- `esp32_MusicPlayer-master`：Arduino 示例（SD卡 WAV 播放，旧版 I2S API）
+- `esp32_nmmp441_soundRecorder`：录音示例（INMP441 麦克风 + 可选 MAX98357A）
+
+**注意**：示例代码用的是**经典 ESP32 引脚**（26/22/25）和**旧版 `driver/i2s.h` API**。ESP32-C6 需改用 **新版 `i2s_std` 驱动**和我们的引脚（IO14/IO20/IO5），但 I2S 协议完全一致，代码只需替换 API 调用和引脚号。
+
+
 ### 2.2 MAX98357A 功率评估（重点）
 
 MAX98357A 是 **D 类功放**，非持续大电流设备：

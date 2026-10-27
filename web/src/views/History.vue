@@ -5,7 +5,7 @@
         <span>历史曲线</span>
         <div class="filters">
           <el-select v-model="deviceId" placeholder="设备" style="width: 180px" @change="load">
-            <el-option v-for="d in devices" :key="d.deviceId" :label="d.name || d.deviceId" :value="d.deviceId" />
+          <el-option v-for="d in devices" :key="d.id" :label="d.name || d.id" :value="d.id" />
           </el-select>
           <el-date-picker
             v-model="range"
@@ -71,7 +71,7 @@ async function loadDevices() {
   if (fromQuery) {
     deviceId.value = fromQuery
   } else if (devices.value.length > 0) {
-    deviceId.value = devices.value[0].deviceId
+    deviceId.value = devices.value[0].id
   }
   if (deviceId.value) load()
 }

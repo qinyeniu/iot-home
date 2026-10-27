@@ -21,5 +21,7 @@ public class AlertLog {
     private String level;
     /** 告警内容 */
     private String message;
+    /** 是否已确认 */
+    private Boolean acknowledged;
     private LocalDateTime createdAt;
 }

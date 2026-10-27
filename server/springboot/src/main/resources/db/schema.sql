@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS local_alert_log (
     device_id VARCHAR(64) DEFAULT NULL,
     level VARCHAR(16) DEFAULT 'info',
     message VARCHAR(512) NOT NULL,
+    acknowledged TINYINT(1) DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='告警日志表';
 

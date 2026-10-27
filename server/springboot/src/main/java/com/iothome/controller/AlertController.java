@@ -1,6 +1,7 @@
 package com.iothome.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.iothome.common.BusinessException;
 import com.iothome.dto.Result;
 import com.iothome.entity.AlertLog;
 import com.iothome.mapper.AlertLogMapper;
@@ -36,6 +37,17 @@ public class AlertController {
     public Result<AlertLog> create(@RequestBody AlertLog log) {
         log.setCreatedAt(LocalDateTime.now());
         alertLogMapper.insert(log);
+        return Result.ok(log);
+    }
+
+    @PutMapping("/{id}/ack")
+    public Result<AlertLog> ack(@PathVariable Long id) {
+        AlertLog log = alertLogMapper.selectById(id);
+        if (log == null) {
+            throw BusinessException.notFound("告警不存在");
+        }
+        log.setAcknowledged(true);
+        alertLogMapper.updateById(log);
         return Result.ok(log);
     }
 }

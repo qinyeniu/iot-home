@@ -19,7 +19,7 @@
         </div>
       </template>
       <el-table :data="devices" v-loading="loading" stripe>
-        <el-table-column prop="deviceId" label="设备ID" min-width="120" />
+        <el-table-column prop="id" label="设备ID" min-width="120" />
         <el-table-column prop="name" label="名称" min-width="120" />
         <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
@@ -31,10 +31,10 @@
         <el-table-column prop="lastSeen" label="最后上报" min-width="160" />
         <el-table-column label="操作" width="160">
           <template #default="{ row }">
-            <el-button link type="primary" @click="$router.push(`/history?device=${row.deviceId}`)">
+          <el-button link type="primary" @click="$router.push(`/history?device=${row.id}`)">
               历史曲线
             </el-button>
-            <el-button link type="success" @click="$router.push(`/control?device=${row.deviceId}`)">
+          <el-button link type="success" @click="$router.push(`/control?device=${row.id}`)">
               控制
             </el-button>
           </template>

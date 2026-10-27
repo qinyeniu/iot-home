@@ -2,6 +2,7 @@ package com.iothome.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 
@@ -23,5 +24,11 @@ public class SceneRule {
     private String actionJson;
     /** 启用状态 */
     private Boolean enabled;
+    /** 触发条件（展示用，不落库） */
+    @TableField(exist = false)
+    private String trigger;
+    /** 执行动作（展示用，不落库） */
+    @TableField(exist = false)
+    private String action;
     private LocalDateTime createdAt;
 }

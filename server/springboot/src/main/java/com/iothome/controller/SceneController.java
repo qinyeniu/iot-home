@@ -22,24 +22,37 @@ public class SceneController {
 
     @GetMapping
     public Result<List<SceneRule>> list() {
-        return Result.ok(sceneRuleMapper.selectList(
-                new LambdaQueryWrapper<SceneRule>().orderByDesc(SceneRule::getCreatedAt)));
+        List<SceneRule> rules = sceneRuleMapper.selectList(
+                new LambdaQueryWrapper<SceneRule>().orderByDesc(SceneRule::getCreatedAt));
+        for (SceneRule rule : rules) {
+            rule.setTrigger(rule.getConditionJson());
+            rule.setAction(rule.getActionJson());
+        }
+        return Result.ok(rules);
     }
 
     @PostMapping
     public Result<SceneRule> create(@RequestBody SceneRule rule) {
         rule.setCreatedAt(LocalDateTime.now());
+        rule.setConditionJson(rule.getTrigger());
+        rule.setActionJson(rule.getAction());
         if (rule.getEnabled() == null) {
             rule.setEnabled(true);
         }
         sceneRuleMapper.insert(rule);
+        rule.setTrigger(rule.getConditionJson());
+        rule.setAction(rule.getActionJson());
         return Result.ok(rule);
     }
 
     @PutMapping("/{id}")
     public Result<SceneRule> update(@PathVariable Long id, @RequestBody SceneRule rule) {
         rule.setId(id);
+        rule.setConditionJson(rule.getTrigger());
+        rule.setActionJson(rule.getAction());
         sceneRuleMapper.updateById(rule);
+        rule.setTrigger(rule.getConditionJson());
+        rule.setAction(rule.getActionJson());
         return Result.ok(rule);
     }
 

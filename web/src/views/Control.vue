@@ -4,7 +4,7 @@
       <div class="card-header">
         <span>设备控制面板</span>
         <el-select v-model="deviceId" placeholder="选择设备" style="width: 220px" @change="loadStatus">
-          <el-option v-for="d in devices" :key="d.deviceId" :label="`${d.name || d.deviceId} (${d.deviceId})`" :value="d.deviceId" />
+          <el-option v-for="d in devices" :key="d.id" :label="`${d.name || d.id} (${d.id})`" :value="d.id" />
         </el-select>
       </div>
     </template>
@@ -83,13 +83,13 @@ async function loadDevices() {
   if (fromQuery) {
     deviceId.value = fromQuery
   } else if (devices.value.length > 0) {
-    deviceId.value = devices.value[0].deviceId
+    deviceId.value = devices.value[0].id
   }
   loadStatus()
 }
 
 async function loadStatus() {
-  const d = devices.value.find((x) => x.deviceId === deviceId.value)
+  const d = devices.value.find((x) => x.id === deviceId.value)
   status.value = d ? d.status : ''
 }
 

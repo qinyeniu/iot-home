@@ -21,6 +21,6 @@ public class AuthController {
     @PostMapping("/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         String token = userService.login(request.getUsername(), request.getPassword());
-        return Result.ok(new LoginResponse(token, "Bearer"));
+        return Result.ok(new LoginResponse(token, "Bearer", request.getUsername()));
     }
 }

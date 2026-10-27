@@ -5,7 +5,7 @@
         <span>实时数据</span>
         <div>
           <el-select v-model="deviceId" placeholder="选择设备" style="width: 200px; margin-right: 8px" @change="load">
-            <el-option v-for="d in devices" :key="d.deviceId" :label="`${d.name || d.deviceId} (${d.deviceId})`" :value="d.deviceId" />
+          <el-option v-for="d in devices" :key="d.id" :label="`${d.name || d.id} (${d.id})`" :value="d.id" />
           </el-select>
           <el-button type="primary" @click="load">刷新</el-button>
         </div>
@@ -53,7 +53,7 @@ const metricLabels = {
 async function loadDevices() {
   devices.value = await listDevices()
   if (devices.value.length > 0 && !deviceId.value) {
-    deviceId.value = devices.value[0].deviceId
+    deviceId.value = devices.value[0].id
     load()
   }
 }

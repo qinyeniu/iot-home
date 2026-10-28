@@ -337,18 +337,34 @@ class MQTTService:
 
         logger.debug("收到消息: %s -> %s", topic, payload)
 
-        # 主题：iot-home/{gateway_id}/nodes/{node_id}/{telemetry|status}
+        # 主题：iot-home/{gateway_id}/...
+        # 支持 5 段设备主题：  iot-home/{gw}/nodes/{node}/{telemetry|status|rf_policy|cmd_ack}
+        # 支持 3 段告警/发现： iot-home/{gw}/alert | iot-home/{gw}/discovery
+        # 支持 4 段规则回执： iot-home/{gw}/rule/ack
         parts = topic.split("/")
-        if len(parts) != 5:
+        if len(parts) < 3 or parts[0] != settings.MQTT_TOPIC_PREFIX:
             logger.warning("忽略主题结构不匹配的消息: %s", topic)
             raise BadMessageError("unexpected topic structure")
 
-        gateway_id, node_id, msg_type = parts[1], parts[3], parts[4]
-        device_id = f"{gateway_id}-{node_id}"
-        target = split_device_id(device_id)
-        if target is None or target[0] != gateway_id:
-            logger.warning("忽略无法识别的设备主题: %s", topic)
-            raise BadMessageError("unresolvable device topic")
+        gateway_id = parts[1]
+        node_id = None
+        msg_type = None
+
+        if len(parts) == 5 and parts[2] == "nodes":
+            node_id = parts[3]
+            msg_type = parts[4]
+            device_id = f"{gateway_id}-{node_id}"
+            target = split_device_id(device_id)
+            if target is None or target[0] != gateway_id:
+                logger.warning("忽略无法识别的设备主题: %s", topic)
+                raise BadMessageError("unresolvable device topic")
+        elif len(parts) == 3 and parts[2] in ("alert", "discovery"):
+            msg_type = parts[2]
+        elif len(parts) == 4 and parts[2] == "rule" and parts[3] == "ack":
+            msg_type = "rule_ack"
+        else:
+            logger.warning("忽略未知消息类型: %s", topic)
+            raise BadMessageError("unknown message type")
 
         if msg_type == "telemetry":
             await self._handle_telemetry(
@@ -808,6 +824,9 @@ class MQTTService:
         device_short = data.get("device")
         if isinstance(device_short, str) and device_short:
             node_id = device_short
+        if not node_id:
+            logger.warning("discovery 缺少设备标识: %s", gateway_id)
+            return
         device_id = f"{gateway_id}-{node_id}"
 
         event = data.get("event")

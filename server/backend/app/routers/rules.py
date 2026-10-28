@@ -140,8 +140,8 @@ def _rule_to_dict(rule: Rule) -> dict[str, Any]:
         "target": rule.target,
         "conditions": rule.conditions,
         "actions": rule.actions,
-        "created_at": rule.created_at,
-        "updated_at": rule.updated_at,
+        "created_at": rule.created_at.isoformat(),
+        "updated_at": rule.updated_at.isoformat(),
     }
 
 

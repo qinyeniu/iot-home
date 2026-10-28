@@ -43,7 +43,7 @@ def build_rule_set_payload(op: str, rule: dict[str, Any]) -> bytes:
             "rule": rule,
         },
     }
-    return json.dumps(envelope, ensure_ascii=False).encode("utf-8")
+    return json.dumps(envelope, ensure_ascii=False, default=str).encode("utf-8")
 
 
 async def publish_rule_set(

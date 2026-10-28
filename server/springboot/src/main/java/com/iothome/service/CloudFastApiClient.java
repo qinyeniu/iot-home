@@ -6,6 +6,7 @@ import com.iothome.dto.CloudCommand;
 import com.iothome.dto.CloudDevice;
 import com.iothome.dto.CloudTelemetry;
 import com.iothome.dto.CommandRequest;
+import com.iothome.dto.CloudRule;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
@@ -155,6 +156,150 @@ public class CloudFastApiClient {
             throw e;
         } catch (Exception e) {
             log.error("调用云 API 命令下发异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+    /**
+     * 获取规则列表（可指定网关过滤）。
+     */
+    public List<CloudRule> getRules(String gatewayId) {
+        try {
+            String uri = gatewayId != null && !gatewayId.isEmpty()
+                    ? "/api/rules?gateway_id=" + gatewayId
+                    : "/api/rules";
+            List<CloudRule> rules = webClient.get()
+                    .uri(uri)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 规则列表失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(new ParameterizedTypeReference<List<CloudRule>>() {
+                    })
+                    .block(Duration.ofMillis(15000));
+            return rules != null ? rules : Collections.emptyList();
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 规则列表异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 创建规则并触发云侧 MQTT 下发（op=upsert）。
+     */
+    public CloudRule createRule(Map<String, Object> request) {
+        try {
+            return webClient.post()
+                    .uri("/api/rules")
+                    .bodyValue(request)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 创建规则失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(CloudRule.class)
+                    .block(Duration.ofMillis(15000));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 创建规则异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 更新规则（云侧 version+1）并触发 MQTT 下发。
+     */
+    public CloudRule updateRule(String ruleId, Map<String, Object> request) {
+        try {
+            return webClient.put()
+                    .uri("/api/rules/{ruleId}", ruleId)
+                    .bodyValue(request)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 更新规则失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(CloudRule.class)
+                    .block(Duration.ofMillis(15000));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 更新规则异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 删除规则（云侧软删除）并触发 MQTT 删除下发。
+     */
+    public CloudRule deleteRule(String ruleId) {
+        try {
+            return webClient.delete()
+                    .uri("/api/rules/{ruleId}", ruleId)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 删除规则失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(CloudRule.class)
+                    .block(Duration.ofMillis(15000));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 删除规则异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 启用规则并触发 MQTT 下发（op=enable）。
+     */
+    public CloudRule enableRule(String ruleId) {
+        try {
+            return webClient.post()
+                    .uri("/api/rules/{ruleId}/enable", ruleId)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 启用规则失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(CloudRule.class)
+                    .block(Duration.ofMillis(15000));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 启用规则异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 停用规则并触发 MQTT 下发（op=disable）。
+     */
+    public CloudRule disableRule(String ruleId) {
+        try {
+            return webClient.post()
+                    .uri("/api/rules/{ruleId}/disable", ruleId)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 停用规则失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(CloudRule.class)
+                    .block(Duration.ofMillis(15000));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 停用规则异常", e);
             throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
         }
     }

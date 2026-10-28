@@ -58,6 +58,7 @@
 #include "local_control.h"
 #include "iot_zb_node_model.h"
 #include "iot_provisioning_wifi_owner.h"
+#include "iot_rule_engine.h"
 #include "cJSON.h"
 #include "zcl/esp_zigbee_zcl_on_off.h"
 
@@ -102,6 +103,8 @@ void mqtt_pub(const char *topic_suffix, const char *data);
 void mqtt_pub_retained(const char *topic_suffix, const char *data, bool retain);
 bool gateway_send_onoff_cmd(uint16_t short_addr, const char *command);
 bool gateway_get_node_info(uint16_t short_addr, local_control_node_info_t *out);
+static void gateway_publish_cmd_ack(uint16_t short_addr, const char *request_id,
+                                    const char *command, const char *status);
 uint8_t gateway_list_nodes(uint16_t *addrs, uint8_t max_count);
 
 // ==================== Globals ====================
@@ -1530,6 +1533,10 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
         cJSON_Delete(root);
         return;
     }
+    // Command accepted by the Zigbee stack: publish cmd_ack so the cloud can
+    // update the command lifecycle (pending -> sent -> acknowledged).
+    gateway_publish_cmd_ack(short_addr, request_id, command->valuestring,
+                            "success");
     cJSON_Delete(root);
 }
 
@@ -1581,6 +1588,97 @@ bool gateway_send_onoff_cmd(uint16_t short_addr, const char *command)
     return true;
 }
 
+
+// Publish a command acknowledgement (cmd_ack) for a node command. The cloud
+// matches it by request_id (see protocol §5.5). Payload uses the unified
+// envelope data object; mqtt_pub() adds message_id automatically.
+static void gateway_publish_cmd_ack(uint16_t short_addr, const char *request_id,
+                                    const char *command, const char *status)
+{
+    char topic_suffix[64];
+    char payload[192];
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return;
+    }
+    if (request_id != NULL) {
+        cJSON_AddStringToObject(root, "request_id", request_id);
+    }
+    snprintf(topic_suffix, sizeof(topic_suffix), "nodes/zb-%04x/cmd_ack", short_addr);
+    char device[16];
+    snprintf(device, sizeof(device), "zb-%04x", short_addr);
+    cJSON_AddStringToObject(root, "device", device);
+    if (command != NULL) {
+        cJSON_AddStringToObject(root, "command", command);
+    }
+    cJSON_AddStringToObject(root, "status", status);
+    char *data = cJSON_PrintUnformatted(root);
+    if (data != NULL) {
+        snprintf(payload, sizeof(payload), "{\"data\":%s}", data);
+        mqtt_pub(topic_suffix, payload);
+        cJSON_free(data);
+    }
+    cJSON_Delete(root);
+}
+
+// Rule engine callback: copy the latest metric snapshot for one node. This is
+// the rule-engine counterpart of gateway_get_node_info() and is called while
+// the Zigbee model is locked only briefly (copy then release).
+static bool gateway_rule_metric_get(uint16_t short_addr,
+                                    iot_rule_metric_snapshot_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+
+    iot_zb_node_t snap;
+    uint8_t index;
+    bool found = false;
+
+    portENTER_CRITICAL(&s_zb_lock);
+    index = iot_zb_node_find(&s_zb_store, short_addr);
+    if (index != IOT_ZB_NODE_INVALID && s_zb_store.nodes[index].active) {
+        snap = s_zb_store.nodes[index];
+        found = true;
+    }
+    portEXIT_CRITICAL(&s_zb_lock);
+
+    if (!found) {
+        return false;
+    }
+
+    out->addr = snap.addr;
+    if (snap.valid & IOT_ZB_MASK_TEMP) {
+        out->temperature = snap.temp_raw / 100.0f;
+    }
+    if (snap.valid & IOT_ZB_MASK_HUM) {
+        out->humidity = snap.hum_raw / 100.0f;
+    }
+    if (snap.valid & IOT_ZB_MASK_LUX) {
+        out->lux = powf(10.0f, (float)snap.lux_raw / 10000.0f) - 1.0f;
+    }
+    if (snap.valid & IOT_ZB_MASK_PRESSURE) {
+        out->pressure = (float)snap.pressure_raw / 10.0f;
+    }
+    if (snap.valid & IOT_ZB_MASK_ECO2) {
+        out->eco2_ppm = snap.eco2_ppm;
+    }
+    if (snap.valid & IOT_ZB_MASK_TVOC) {
+        out->tvoc_ppb = snap.tvoc_ppb;
+    }
+    if (snap.valid & IOT_ZB_MASK_OCCUPANCY) {
+        out->occupancy = snap.occupancy;
+    }
+    if (snap.valid & IOT_ZB_MASK_RADAR) {
+        out->radar_state = snap.radar_state;
+        out->radar_detect_cm = (uint8_t)snap.radar_detect_dist_cm;
+    }
+    out->valid_mask = snap.valid;
+    out->onoff_valid = snap.onoff_valid;
+    out->onoff = snap.onoff_value;
+    return true;
+}
 // Local-control bridge: copy the latest cached sensor values for a node into
 // the UI-facing snapshot struct. Returns false when the node is unknown.
 bool gateway_get_node_info(uint16_t short_addr, local_control_node_info_t *out)
@@ -1656,6 +1754,14 @@ static void mqtt_client_connected(void *arg)
         ESP_LOGW(TAG, "MQTT command subscription failed: %s",
                  esp_err_to_name(err));
     }
+
+    // Rule configuration channel (cloud -> gateway, QoS1, retained).
+    snprintf(sub, sizeof(sub), "%s/rule/set", MQTT_TOPIC_PREFIX);
+    err = iot_mqtt_client_subscribe(s_mqtt_client, sub, 1);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "MQTT rule/set subscription failed: %s",
+                 esp_err_to_name(err));
+    }
 }
 
 static void mqtt_client_data(const char *topic,
@@ -1663,6 +1769,10 @@ static void mqtt_client_data(const char *topic,
                              void *arg)
 {
     (void)arg;
+    if (strstr(topic, "/rule/set") != NULL) {
+        iot_rule_engine_handle_rule_set(data);
+        return;
+    }
     gateway_handle_node_cmd(topic, data);
 }
 
@@ -2455,6 +2565,8 @@ static void zb_handle_report_event(const zb_app_event_t *event)
         ESP_LOGI(TAG, "Zigbee: cached report node=0x%04x cluster=0x%04x value=%u total=%lu",
                  event->addr, event->cluster, event_value,
                  (unsigned long)s_zb_report_events);
+        // Evaluate local rules against the freshest node snapshot.
+        iot_rule_engine_on_telemetry(event->addr);
     }
 }
 static void zb_handle_signal_event(const zb_app_event_t *event)
@@ -2676,6 +2788,18 @@ void app_main(void)
     rf_power_controller_init();
     rf_power_controller_set_mqtt_publisher(mqtt_pub_retained);
     rf_power_controller_set_active_child_check(rf_power_known_active_child);
+
+    // Local rule engine (P2): evaluate cross-node rules locally so they keep
+    // working while Wi-Fi/MQTT is down. Callbacks reuse existing publishers.
+    const iot_rule_engine_callbacks_t rule_cb = {
+        .mqtt_publish = mqtt_pub_retained,
+        .command_exec = gateway_send_onoff_cmd,
+        .metric_get = gateway_rule_metric_get,
+    };
+    ret = iot_rule_engine_init(&rule_cb);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "Rule engine init failed: %s", esp_err_to_name(ret));
+    }
 
     {
         nvs_handle_t nvh;
@@ -2902,4 +3026,5 @@ void app_main(void)
         }
     }
 }
+
 

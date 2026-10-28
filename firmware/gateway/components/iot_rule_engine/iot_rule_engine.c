@@ -1,0 +1,662 @@
+/*
+ * IoT-Home gateway rule engine implementation.
+ *
+ * Storage: each cached rule is a JSON string stored under gwrules/rule_{i}.
+ * Evaluation: on every telemetry update, enabled rules are scanned and their
+ * conditions are matched against the latest node snapshot.
+ *
+ * The engine is single-threaded: all public functions are called from
+ * zb_forward_task(), so no locking is required.
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
+#include <stdbool.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "cJSON.h"
+
+#include "iot_rule_engine.h"
+
+#define IOT_RULE_TAG "rule-engine"
+
+/* NVS key prefix + index suffix. */
+#define IOT_RULE_NVS_KEY_PREFIX   "rule_"
+#define IOT_RULE_NVS_KEY_MAX_LEN  8
+
+/* Cooldown between identical rule firings (ms). */
+#define IOT_RULE_COOLDOWN_MS      30000
+
+/* Internal cached rule entry. */
+typedef struct {
+    bool used;
+    char json[IOT_RULE_MAX_JSON_LEN + 1];
+    /* Parsed scalar fields kept in sync with json for fast evaluation. */
+    char rule_id[64];
+    uint32_t version;
+    bool enabled;
+    int32_t priority;
+    char scope[16];
+    char target[64];
+    /* Cooldown tracking. */
+    uint32_t last_fired_ms;
+} iot_rule_entry_t;
+
+static const char *TAG = IOT_RULE_TAG;
+
+static bool s_ready = false;
+static iot_rule_engine_callbacks_t s_cb;
+static iot_rule_entry_t s_rules[IOT_RULE_MAX_RULES];
+
+/* ----------------------- NVS helpers ----------------------- */
+
+static void rule_nvs_key(uint8_t index, char *out, size_t size)
+{
+    snprintf(out, size, "%s%u", IOT_RULE_NVS_KEY_PREFIX, (unsigned)index);
+}
+
+static esp_err_t rule_nvs_save(const iot_rule_entry_t *rule, uint8_t index)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    char key[IOT_RULE_NVS_KEY_MAX_LEN];
+    rule_nvs_key(index, key, sizeof(key));
+    if (rule->used) {
+        err = nvs_set_str(handle, key, rule->json);
+    } else {
+        err = nvs_erase_key(handle, key);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+static void rule_nvs_load_all(void)
+{
+    nvs_handle_t handle;
+    if (nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) {
+        return;
+    }
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        char key[IOT_RULE_NVS_KEY_MAX_LEN];
+        rule_nvs_key(i, key, sizeof(key));
+        size_t len = 0;
+        if (nvs_get_str(handle, key, NULL, &len) == ESP_OK &&
+            len > 0 && len <= IOT_RULE_MAX_JSON_LEN) {
+            if (nvs_get_str(handle, key, s_rules[i].json, &len) == ESP_OK) {
+                s_rules[i].used = true;
+                s_rules[i].json[len] = '\0';
+            }
+        }
+    }
+    nvs_close(handle);
+}
+
+/* ----------------------- rule parsing ----------------------- */
+
+/* Parse a rule JSON object into scalar fields. Caller owns rule_obj. */
+static bool rule_parse_json(iot_rule_entry_t *entry, const cJSON *rule_obj)
+{
+    const cJSON *item;
+
+    memset(entry, 0, sizeof(*entry));
+
+    item = cJSON_GetObjectItem(rule_obj, "rule_id");
+    if (!cJSON_IsString(item) || item->valuestring == NULL ||
+        item->valuestring[0] == '\0') {
+        return false;
+    }
+    strlcpy(entry->rule_id, item->valuestring, sizeof(entry->rule_id));
+
+    item = cJSON_GetObjectItem(rule_obj, "version");
+    entry->version = cJSON_IsNumber(item) ? (uint32_t)item->valuedouble : 1;
+
+    item = cJSON_GetObjectItem(rule_obj, "enabled");
+    entry->enabled = cJSON_IsBool(item) ? cJSON_IsTrue(item) : true;
+
+    item = cJSON_GetObjectItem(rule_obj, "priority");
+    entry->priority = cJSON_IsNumber(item) ? (int32_t)item->valuedouble : 0;
+
+    item = cJSON_GetObjectItem(rule_obj, "scope");
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        strlcpy(entry->scope, item->valuestring, sizeof(entry->scope));
+    } else {
+        strlcpy(entry->scope, "gateway", sizeof(entry->scope));
+    }
+
+    item = cJSON_GetObjectItem(rule_obj, "target");
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        strlcpy(entry->target, item->valuestring, sizeof(entry->target));
+    }
+
+    const cJSON *conditions = cJSON_GetObjectItem(rule_obj, "conditions");
+    const cJSON *actions = cJSON_GetObjectItem(rule_obj, "actions");
+    if (!cJSON_IsObject(conditions) || !cJSON_IsArray(actions)) {
+        return false;
+    }
+
+    /* Store the original JSON for NVS persistence. */
+    char *printed = cJSON_PrintUnformatted(rule_obj);
+    if (printed == NULL) {
+        return false;
+    }
+    if (strlen(printed) > IOT_RULE_MAX_JSON_LEN) {
+        cJSON_free(printed);
+        return false;
+    }
+    strlcpy(entry->json, printed, sizeof(entry->json));
+    cJSON_free(printed);
+    return true;
+}
+
+/* ----------------------- condition evaluation ----------------------- */
+
+static bool rule_metric_get(const char *device, const char *metric,
+                            double *value)
+{
+    if (device == NULL || metric == NULL || value == NULL ||
+        s_cb.metric_get == NULL) {
+        return false;
+    }
+
+    /* device is a short node id like "zb-82cb". */
+    uint16_t addr = 0;
+    if (sscanf(device, "zb-%hx", &addr) != 1) {
+        return false;
+    }
+
+    iot_rule_metric_snapshot_t snap;
+    if (!s_cb.metric_get(addr, &snap)) {
+        return false;
+    }
+
+    if (strcmp(metric, IOT_RULE_METRIC_TEMP) == 0) {
+        *value = snap.temperature;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_HUM) == 0) {
+        *value = snap.humidity;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_LUX) == 0) {
+        *value = snap.lux;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_PRESSURE) == 0) {
+        *value = snap.pressure;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_ECO2) == 0) {
+        *value = snap.eco2_ppm;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_TVOC) == 0) {
+        *value = snap.tvoc_ppb;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_OCCUPANCY) == 0) {
+        *value = snap.occupancy;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_RADAR) == 0) {
+        *value = snap.radar_state != 0 ? 1.0 : 0.0;
+        return true;
+    }
+    if (strcmp(metric, IOT_RULE_METRIC_ONOFF) == 0) {
+        if (!snap.onoff_valid) {
+            return false;
+        }
+        *value = snap.onoff;
+        return true;
+    }
+    return false;
+}
+
+static bool rule_compare(double actual, const char *op, double expected)
+{
+    if (op == NULL) {
+        op = "eq";
+    }
+    if (strcmp(op, "eq") == 0) {
+        return fabs(actual - expected) < 0.0001;
+    }
+    if (strcmp(op, "ne") == 0) {
+        return fabs(actual - expected) >= 0.0001;
+    }
+    if (strcmp(op, "gt") == 0) {
+        return actual > expected;
+    }
+    if (strcmp(op, "ge") == 0) {
+        return actual >= expected;
+    }
+    if (strcmp(op, "lt") == 0) {
+        return actual < expected;
+    }
+    if (strcmp(op, "le") == 0) {
+        return actual <= expected;
+    }
+    return false;
+}
+
+static bool rule_eval_condition(const cJSON *cond)
+{
+    const cJSON *item;
+    const char *type = "metric";
+
+    item = cJSON_GetObjectItem(cond, "type");
+    if (cJSON_IsString(item) && item->valuestring != NULL) {
+        type = item->valuestring;
+    }
+
+    if (strcmp(type, "metric") == 0) {
+        const char *device = NULL;
+        const char *metric = NULL;
+        const char *operator = NULL;
+        double expected = 0.0;
+        double actual = 0.0;
+
+        item = cJSON_GetObjectItem(cond, "device");
+        if (cJSON_IsString(item)) { device = item->valuestring; }
+        item = cJSON_GetObjectItem(cond, "metric");
+        if (cJSON_IsString(item)) { metric = item->valuestring; }
+        item = cJSON_GetObjectItem(cond, "operator");
+        if (cJSON_IsString(item)) { operator = item->valuestring; }
+        item = cJSON_GetObjectItem(cond, "value");
+        if (cJSON_IsNumber(item)) { expected = item->valuedouble; }
+
+        if (metric == NULL) {
+            return false;
+        }
+        if (!rule_metric_get(device, metric, &actual)) {
+            return false;
+        }
+        return rule_compare(actual, operator, expected);
+    }
+
+    if (strcmp(type, "device_status") == 0) {
+        /* Simplified: treat as "online" when the node exists in the bus. */
+        const char *device = NULL;
+        item = cJSON_GetObjectItem(cond, "device");
+        if (cJSON_IsString(item)) { device = item->valuestring; }
+        if (device == NULL) {
+            return false;
+        }
+        uint16_t addr = 0;
+        if (sscanf(device, "zb-%hx", &addr) != 1) {
+            return false;
+        }
+        iot_rule_metric_snapshot_t snap;
+        return s_cb.metric_get != NULL && s_cb.metric_get(addr, &snap);
+    }
+
+    /* time_window / event: not yet supported -> never match. */
+    return false;
+}
+
+static bool rule_eval_conditions(const cJSON *conditions)
+{
+    const cJSON *all = cJSON_GetObjectItem(conditions, "all");
+    const cJSON *any = cJSON_GetObjectItem(conditions, "any");
+
+    if (cJSON_IsArray(all)) {
+        int count = cJSON_GetArraySize(all);
+        for (int i = 0; i < count; ++i) {
+            const cJSON *cond = cJSON_GetArrayItem(all, i);
+            if (!rule_eval_condition(cond)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (cJSON_IsArray(any)) {
+        int count = cJSON_GetArraySize(any);
+        for (int i = 0; i < count; ++i) {
+            const cJSON *cond = cJSON_GetArrayItem(any, i);
+            if (rule_eval_condition(cond)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    return false;
+}
+
+/* ----------------------- action execution ----------------------- */
+
+static void rule_publish_alert(const char *rule_id, const char *device,
+                               const char *level, const char *message)
+{
+    if (s_cb.mqtt_publish == NULL) {
+        return;
+    }
+
+    char alert_id[64];
+    snprintf(alert_id, sizeof(alert_id), "%s-alert-%04lx",
+             rule_id, (unsigned long)(esp_timer_get_time() / 1000000 % 10000));
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return;
+    }
+    cJSON_AddStringToObject(root, "alert_id", alert_id);
+    if (device != NULL) {
+        cJSON_AddStringToObject(root, "device", device);
+    }
+    cJSON_AddStringToObject(root, "rule_id", rule_id);
+    cJSON_AddStringToObject(root, "level", level);
+    if (message != NULL) {
+        cJSON_AddStringToObject(root, "message", message);
+    }
+    cJSON_AddItemToObject(root, "metrics_snapshot", cJSON_CreateObject());
+
+    char *payload = cJSON_PrintUnformatted(root);
+    if (payload != NULL) {
+        s_cb.mqtt_publish("alert", payload, false);
+    }
+    cJSON_free(payload);
+    cJSON_Delete(root);
+    ESP_LOGI(TAG, "alert: %s level=%s", alert_id, level);
+}
+
+static void rule_execute_actions(const char *rule_id, const cJSON *actions)
+{
+    int count = cJSON_GetArraySize(actions);
+
+    for (int i = 0; i < count; ++i) {
+        const cJSON *action = cJSON_GetArrayItem(actions, i);
+        const cJSON *type_item = cJSON_GetObjectItem(action, "type");
+        const char *type = cJSON_IsString(type_item) ? type_item->valuestring
+                                                     : "command";
+        if (strcmp(type, "command") == 0) {
+            const cJSON *device = cJSON_GetObjectItem(action, "device");
+            const cJSON *command = cJSON_GetObjectItem(action, "command");
+            if (cJSON_IsString(device) && cJSON_IsString(command) &&
+                s_cb.command_exec != NULL) {
+                uint16_t addr = 0;
+                if (sscanf(device->valuestring, "zb-%hx", &addr) == 1) {
+                    ESP_LOGI(TAG, "rule %s action command: %s -> %s",
+                             rule_id, device->valuestring,
+                             command->valuestring);
+                    s_cb.command_exec(addr, command->valuestring);
+                }
+            }
+        } else if (strcmp(type, "alert") == 0) {
+            const char *level = "warn";
+            const char *message = NULL;
+            const cJSON *level_item = cJSON_GetObjectItem(action, "level");
+            const cJSON *msg_item = cJSON_GetObjectItem(action, "message");
+            if (cJSON_IsString(level_item)) { level = level_item->valuestring; }
+            if (cJSON_IsString(msg_item)) { message = msg_item->valuestring; }
+            rule_publish_alert(rule_id, NULL, level, message);
+        } else if (strcmp(type, "delay") == 0) {
+            ESP_LOGW(TAG, "rule %s action delay not supported yet", rule_id);
+        }
+    }
+}
+
+/* ----------------------- rule/ack ----------------------- */
+
+static void rule_publish_ack(const char *rule_id, uint32_t version,
+                             const char *status, const char *message)
+{
+    if (s_cb.mqtt_publish == NULL) {
+        return;
+    }
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return;
+    }
+    cJSON_AddStringToObject(root, "rule_id", rule_id);
+    cJSON_AddNumberToObject(root, "version", (double)version);
+    cJSON_AddStringToObject(root, "status", status);
+    if (message != NULL) {
+        cJSON_AddStringToObject(root, "message", message);
+    }
+    char *payload = cJSON_PrintUnformatted(root);
+    if (payload != NULL) {
+        s_cb.mqtt_publish("rule/ack", payload, false);
+    }
+    cJSON_free(payload);
+    cJSON_Delete(root);
+}
+
+/* ----------------------- public API ----------------------- */
+
+esp_err_t iot_rule_engine_init(const iot_rule_engine_callbacks_t *callbacks)
+{
+    if (callbacks == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_cb = *callbacks;
+    memset(s_rules, 0, sizeof(s_rules));
+    rule_nvs_load_all();
+
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        if (!s_rules[i].used) {
+            continue;
+        }
+        cJSON *rule_obj = cJSON_Parse(s_rules[i].json);
+        if (rule_obj == NULL) {
+            ESP_LOGW(TAG, "NVS rule %u corrupted; erasing", (unsigned)i);
+            s_rules[i].used = false;
+            rule_nvs_save(&s_rules[i], i);
+            continue;
+        }
+        iot_rule_entry_t parsed;
+        if (!rule_parse_json(&parsed, rule_obj)) {
+            cJSON_Delete(rule_obj);
+            ESP_LOGW(TAG, "NVS rule %u invalid; erasing", (unsigned)i);
+            s_rules[i].used = false;
+            rule_nvs_save(&s_rules[i], i);
+            continue;
+        }
+        /* Copy parsed scalar fields, keep original json. */
+        strlcpy(s_rules[i].rule_id, parsed.rule_id,
+                sizeof(s_rules[i].rule_id));
+        s_rules[i].version = parsed.version;
+        s_rules[i].enabled = parsed.enabled;
+        s_rules[i].priority = parsed.priority;
+        strlcpy(s_rules[i].scope, parsed.scope, sizeof(s_rules[i].scope));
+        strlcpy(s_rules[i].target, parsed.target, sizeof(s_rules[i].target));
+        cJSON_Delete(rule_obj);
+        ESP_LOGI(TAG, "rule loaded: %s v%lu enabled=%d",
+                 s_rules[i].rule_id, (unsigned long)s_rules[i].version,
+                 (int)s_rules[i].enabled);
+    }
+
+    s_ready = true;
+    ESP_LOGI(TAG, "rule engine ready (%d cached rules)",
+             (int)iot_rule_engine_count());
+    return ESP_OK;
+}
+
+bool iot_rule_engine_ready(void)
+{
+    return s_ready;
+}
+
+void iot_rule_engine_handle_rule_set(const char *payload)
+{
+    if (payload == NULL || !s_ready) {
+        return;
+    }
+
+    cJSON *root = cJSON_Parse(payload);
+    if (root == NULL) {
+        ESP_LOGW(TAG, "rule_set: invalid JSON");
+        return;
+    }
+
+    const cJSON *data = cJSON_GetObjectItem(root, "data");
+    const cJSON *op_item = data != NULL ? cJSON_GetObjectItem(data, "op") : NULL;
+    const cJSON *rule_obj = data != NULL ? cJSON_GetObjectItem(data, "rule") : NULL;
+    const char *op = cJSON_IsString(op_item) ? op_item->valuestring : NULL;
+
+    if (op == NULL || !cJSON_IsObject(rule_obj)) {
+        ESP_LOGW(TAG, "rule_set: missing op or rule");
+        cJSON_Delete(root);
+        return;
+    }
+
+    iot_rule_entry_t parsed;
+    if (!rule_parse_json(&parsed, rule_obj)) {
+        ESP_LOGW(TAG, "rule_set: invalid rule object");
+        cJSON_Delete(root);
+        return;
+    }
+
+    /* Find existing slot by rule_id. */
+    int8_t slot = -1;
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        if (s_rules[i].used &&
+            strcmp(s_rules[i].rule_id, parsed.rule_id) == 0) {
+            slot = (int8_t)i;
+            break;
+        }
+    }
+
+    if (strcmp(op, IOT_RULE_OP_DELETE) == 0) {
+        if (slot >= 0) {
+            s_rules[slot].used = false;
+            rule_nvs_save(&s_rules[slot], (uint8_t)slot);
+            rule_publish_ack(parsed.rule_id, parsed.version,
+                             IOT_RULE_ACK_DELETED, "deleted");
+            ESP_LOGI(TAG, "rule deleted: %s", parsed.rule_id);
+        }
+        cJSON_Delete(root);
+        return;
+    }
+
+    /* upsert / enable / disable */
+    if (strcmp(op, IOT_RULE_OP_DISABLE) == 0) {
+        parsed.enabled = false;
+    } else if (strcmp(op, IOT_RULE_OP_ENABLE) == 0) {
+        parsed.enabled = true;
+    }
+
+    /* Version conflict: cloud version older than local -> conflict. */
+    if (slot >= 0 && parsed.version < s_rules[slot].version) {
+        rule_publish_ack(parsed.rule_id, parsed.version,
+                         IOT_RULE_ACK_CONFLICT, "version conflict");
+        ESP_LOGW(TAG, "rule %s conflict: cloud v%lu < local v%lu",
+                 parsed.rule_id, (unsigned long)parsed.version,
+                 (unsigned long)s_rules[slot].version);
+        cJSON_Delete(root);
+        return;
+    }
+
+    if (slot < 0) {
+        for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+            if (!s_rules[i].used) {
+                slot = (int8_t)i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            ESP_LOGW(TAG, "rule cache full; rejecting %s", parsed.rule_id);
+            rule_publish_ack(parsed.rule_id, parsed.version,
+                             IOT_RULE_ACK_ERROR, "cache full");
+            cJSON_Delete(root);
+            return;
+        }
+    }
+
+    /* Store the parsed rule. */
+    iot_rule_entry_t *entry = &s_rules[slot];
+    memset(entry, 0, sizeof(*entry));
+    strlcpy(entry->rule_id, parsed.rule_id, sizeof(entry->rule_id));
+    entry->version = parsed.version;
+    entry->enabled = parsed.enabled;
+    entry->priority = parsed.priority;
+    strlcpy(entry->scope, parsed.scope, sizeof(entry->scope));
+    strlcpy(entry->target, parsed.target, sizeof(entry->target));
+    strlcpy(entry->json, parsed.json, sizeof(entry->json));
+    entry->used = true;
+    entry->last_fired_ms = 0;
+
+    esp_err_t err = rule_nvs_save(entry, (uint8_t)slot);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "rule NVS save failed: %s", esp_err_to_name(err));
+        rule_publish_ack(entry->rule_id, entry->version,
+                         IOT_RULE_ACK_ERROR, "nvs error");
+        cJSON_Delete(root);
+        return;
+    }
+
+    const char *ack_status = entry->enabled ? IOT_RULE_ACK_ACTIVE
+                                        : "disabled";
+    rule_publish_ack(entry->rule_id, entry->version, ack_status, NULL);
+    ESP_LOGI(TAG, "rule %s op=%s v%lu stored",
+             entry->rule_id, op, (unsigned long)entry->version);
+
+    cJSON_Delete(root);
+}
+
+void iot_rule_engine_on_telemetry(uint16_t addr)
+{
+    if (!s_ready) {
+        return;
+    }
+
+    uint32_t now_ms = pdTICKS_TO_MS(xTaskGetTickCount());
+
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        iot_rule_entry_t *rule = &s_rules[i];
+        if (!rule->used || !rule->enabled) {
+            continue;
+        }
+        cJSON *rule_obj = cJSON_Parse(rule->json);
+        if (rule_obj == NULL) {
+            continue;
+        }
+        cJSON *conditions = cJSON_GetObjectItem(rule_obj, "conditions");
+        bool matched = cJSON_IsObject(conditions) &&
+                       rule_eval_conditions(conditions);
+        if (matched) {
+            if (now_ms - rule->last_fired_ms < IOT_RULE_COOLDOWN_MS) {
+                cJSON_Delete(rule_obj);
+                continue;
+            }
+            rule->last_fired_ms = now_ms;
+            cJSON *actions = cJSON_GetObjectItem(rule_obj, "actions");
+            if (cJSON_IsArray(actions)) {
+                rule_execute_actions(rule->rule_id, actions);
+            }
+        }
+        cJSON_Delete(rule_obj);
+    }
+}
+
+esp_err_t iot_rule_engine_clear_all(void)
+{
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        if (s_rules[i].used) {
+            s_rules[i].used = false;
+            rule_nvs_save(&s_rules[i], i);
+        }
+    }
+    return ESP_OK;
+}
+
+uint8_t iot_rule_engine_count(void)
+{
+    uint8_t count = 0;
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        if (s_rules[i].used) {
+            count++;
+        }
+    }
+    return count;
+}

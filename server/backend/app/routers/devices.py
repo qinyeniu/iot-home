@@ -419,6 +419,8 @@ async def send_command(
         command.status = "sent"
         command.sent_at = datetime.now()
         await session.commit()
+        # commit 后必须 refresh，否则访问 created_at 等数据库默认值字段会触发懒加载 MissingGreenlet
+        await session.refresh(command)
     else:
         await session.rollback()
 

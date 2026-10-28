@@ -43,6 +43,12 @@ const routes = [
         meta: { title: '场景规则' }
       },
       {
+        path: 'rules',
+        name: 'Rules',
+        component: () => import('../views/Rules.vue'),
+        meta: { title: '规则引擎' }
+      },
+      {
         path: 'alerts',
         name: 'Alerts',
         component: () => import('../views/Alerts.vue'),

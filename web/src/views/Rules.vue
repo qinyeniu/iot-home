@@ -1,0 +1,370 @@
+<template>
+  <el-card shadow="never">
+    <template #header>
+      <div class="card-header">
+        <span class="section-title">规则引擎</span>
+        <div class="header-actions">
+          <el-select
+            v-model="gatewayFilter"
+            placeholder="全部网关"
+            clearable
+            style="width: 180px; margin-right: 8px"
+            @change="load"
+          >
+            <el-option label="gw-001" value="gw-001" />
+          </el-select>
+          <el-button type="primary" @click="openDialog()">新增规则</el-button>
+        </div>
+      </div>
+    </template>
+
+    <el-table :data="rules" v-loading="loading" stripe>
+      <el-table-column prop="name" label="规则名称" min-width="130" />
+      <el-table-column prop="ruleId" label="规则ID" min-width="150" show-overflow-tooltip />
+      <el-table-column prop="priority" label="优先级" width="80" />
+      <el-table-column label="版本" width="70" align="center">
+        <template #default="{ row }">v{{ row.version }}</template>
+      </el-table-column>
+      <el-table-column prop="scope" label="范围" width="80" align="center" />
+      <el-table-column label="启用" width="90">
+        <template #default="{ row }">
+          <el-switch
+            :model-value="!!row.enabled"
+            :loading="row._toggling"
+            @change="(val) => toggle(row, val)"
+          />
+        </template>
+      </el-table-column>
+      <el-table-column label="下发状态" width="110">
+        <template #default="{ row }">
+          <el-tooltip
+            v-if="row.mqttOp"
+            :content="`${row.mqttOp}${row.mqttPublished ? ' 已发布' : ' 未发布'}`"
+            placement="top"
+          >
+            <el-tag :type="row.mqttPublished ? 'success' : 'warning'" size="small">
+              {{ row.mqttOp }}
+            </el-tag>
+          </el-tooltip>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="150">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openDialog(row)">编辑</el-button>
+          <el-button link type="danger" @click="remove(row)">删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑规则' : '新增规则'" width="680px" top="6vh">
+      <el-form :model="form" label-width="90px">
+        <el-row :gutter="12">
+          <el-col :span="12">
+            <el-form-item label="规则名称" required>
+              <el-input v-model="form.name" placeholder="例如：温度过高开风扇" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="目标网关" required>
+              <el-select v-model="form.gatewayId" style="width: 100%">
+                <el-option label="gw-001" value="gw-001" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="12">
+          <el-col :span="8">
+            <el-form-item label="优先级">
+              <el-input-number v-model="form.priority" :min="0" :max="100" style="width: 100%" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="范围">
+              <el-select v-model="form.scope" style="width: 100%">
+                <el-option label="网关级" value="gateway" />
+                <el-option label="节点级" value="node" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="目标">
+              <el-input v-model="form.target" placeholder="留空则默认网关" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+
+        <el-divider content-position="left">触发条件（conditions）</el-divider>
+        <el-form-item label="条件组合">
+          <el-radio-group v-model="form.conditionLogic" size="small">
+            <el-radio-button label="all">全部满足 (all)</el-radio-button>
+            <el-radio-button label="any">任一满足 (any)</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <div v-for="(cond, ci) in form.conditions" :key="ci" class="cond-row">
+          <el-select v-model="cond.device" placeholder="设备" style="width: 130px">
+            <el-option v-for="d in devices" :key="d.deviceId" :label="d.deviceId" :value="d.deviceId" />
+          </el-select>
+          <el-select v-model="cond.metric" placeholder="指标" style="width: 110px">
+            <el-option v-for="m in metricOptions" :key="m.value" :label="m.label" :value="m.value" />
+          </el-select>
+          <el-select v-model="cond.operator" style="width: 90px">
+            <el-option v-for="op in operatorOptions" :key="op" :label="op" :value="op" />
+          </el-select>
+          <el-input v-model.number="cond.value" placeholder="阈值" style="width: 100px" />
+          <el-button link type="danger" :disabled="form.conditions.length <= 1" @click="form.conditions.splice(ci, 1)">
+            删除
+          </el-button>
+        </div>
+        <el-button size="small" @click="addCondition">+ 添加条件</el-button>
+
+        <el-divider content-position="left">执行动作（actions）</el-divider>
+        <div v-for="(act, ai) in form.actions" :key="ai" class="cond-row">
+          <el-select v-model="act.device" placeholder="目标设备" style="width: 160px">
+            <el-option v-for="d in devices" :key="d.deviceId" :label="d.deviceId" :value="d.deviceId" />
+          </el-select>
+          <el-select v-model="act.command" style="width: 130px">
+            <el-option label="开" value="on" />
+            <el-option label="关" value="off" />
+            <el-option label="切换" value="toggle" />
+          </el-select>
+          <el-button link type="danger" :disabled="form.actions.length <= 1" @click="form.actions.splice(ai, 1)">
+            删除
+          </el-button>
+        </div>
+        <el-button size="small" @click="addAction">+ 添加动作</el-button>
+
+        <el-form-item label="是否启用" style="margin-top: 16px">
+          <el-switch v-model="form.enabled" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+  </el-card>
+</template>
+
+<script setup>
+import { ref, reactive, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  listRules, createRule, updateRule, deleteRule, enableRule, disableRule,
+  listDevices
+} from '../api'
+
+const rules = ref([])
+const devices = ref([])
+const loading = ref(false)
+const dialogVisible = ref(false)
+const editing = ref(null)
+const saving = ref(false)
+const gatewayFilter = ref('')
+
+const metricOptions = [
+  { label: '温度', value: 'temperature' },
+  { label: '湿度', value: 'humidity' },
+  { label: '光照', value: 'illuminance' },
+  { label: '气压', value: 'pressure' },
+  { label: 'CO2', value: 'eco2' },
+  { label: 'TVOC', value: 'tvoc' },
+  { label: '占用', value: 'occupancy' },
+  { label: '雷达', value: 'radar' },
+  { label: '开关', value: 'on_off' }
+]
+const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']
+
+const emptyCondition = () => ({ type: 'metric', device: '', metric: 'temperature', operator: 'gt', value: 0 })
+const emptyAction = () => ({ type: 'command', device: '', command: 'on', payload: {} })
+
+const form = reactive({
+  name: '',
+  gatewayId: 'gw-001',
+  priority: 0,
+  scope: 'gateway',
+  target: '',
+  conditionLogic: 'all',
+  conditions: [emptyCondition()],
+  actions: [emptyAction()],
+  enabled: true
+})
+
+async function load() {
+  loading.value = true
+  try {
+    const params = gatewayFilter.value ? { gatewayId: gatewayFilter.value } : undefined
+    rules.value = await listRules(params)
+  } catch (e) {
+    // 错误已由拦截器提示
+    rules.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadDevices() {
+  try {
+    devices.value = await listDevices()
+  } catch (e) {
+    devices.value = []
+  }
+}
+
+function resetForm() {
+  form.name = ''
+  form.gatewayId = 'gw-001'
+  form.priority = 0
+  form.scope = 'gateway'
+  form.target = ''
+  form.conditionLogic = 'all'
+  form.conditions = [emptyCondition()]
+  form.actions = [emptyAction()]
+  form.enabled = true
+}
+
+function openDialog(row) {
+  editing.value = row || null
+  if (row) {
+    const conds = (row.conditions && row.conditions.all) || []
+    form.name = row.name || ''
+    form.gatewayId = row.gatewayId || 'gw-001'
+    form.priority = row.priority ?? 0
+    form.scope = row.scope || 'gateway'
+    form.target = row.target || ''
+    form.conditionLogic = row.conditions && row.conditions.any ? 'any' : 'all'
+    form.conditions = conds.length ? conds.map((c) => ({ ...c })) : [emptyCondition()]
+    form.actions = (row.actions || []).map((a) => ({ ...a }))
+    if (!form.actions.length) form.actions = [emptyAction()]
+    form.enabled = !!row.enabled
+  } else {
+    resetForm()
+  }
+  dialogVisible.value = true
+}
+
+function addCondition() {
+  form.conditions.push(emptyCondition())
+}
+
+function addAction() {
+  form.actions.push(emptyAction())
+}
+
+function buildConditions() {
+  const items = form.conditions
+    .filter((c) => c.device && c.metric && c.operator && c.value !== '')
+    .map((c) => ({
+      type: 'metric',
+      device: c.device,
+      metric: c.metric,
+      operator: c.operator,
+      value: typeof c.value === 'number' ? c.value : Number(c.value)
+    }))
+  const key = form.conditionLogic === 'any' ? 'any' : 'all'
+  return { [key]: items }
+}
+
+function buildActions() {
+  return form.actions
+    .filter((a) => a.device && a.command)
+    .map((a) => ({ type: 'command', device: a.device, command: a.command, payload: {} }))
+}
+
+async function save() {
+  if (!form.name) {
+    ElMessage.warning('请填写规则名称')
+    return
+  }
+  if (!form.gatewayId) {
+    ElMessage.warning('请选择目标网关')
+    return
+  }
+  const conditions = buildConditions()
+  const condKey = form.conditionLogic === 'any' ? 'any' : 'all'
+  if (!conditions[condKey] || !conditions[condKey].length) {
+    ElMessage.warning('请至少填写一个有效条件')
+    return
+  }
+  const actions = buildActions()
+  if (!actions.length) {
+    ElMessage.warning('请至少填写一个有效动作')
+    return
+  }
+
+  const payload = {
+    gateway_id: form.gatewayId,
+    name: form.name,
+    priority: form.priority ?? 0,
+    scope: form.scope,
+    target: form.target || form.gatewayId,
+    conditions,
+    actions,
+    enabled: form.enabled
+  }
+
+  saving.value = true
+  try {
+    if (editing.value) {
+      await updateRule(editing.value.ruleId, payload)
+      ElMessage.success('规则已更新')
+    } else {
+      await createRule(payload)
+      ElMessage.success('规则已创建')
+    }
+    dialogVisible.value = false
+    load()
+  } finally {
+    saving.value = false
+  }
+}
+
+async function toggle(row, val) {
+  row._toggling = true
+  try {
+    if (val) {
+      await enableRule(row.ruleId)
+      ElMessage.success('规则已启用')
+    } else {
+      await disableRule(row.ruleId)
+      ElMessage.success('规则已停用')
+    }
+    load()
+  } catch (e) {
+    load()
+  } finally {
+    row._toggling = false
+  }
+}
+
+async function remove(row) {
+  await ElMessageBox.confirm(`确认删除规则「${row.name}」？`, '提示', { type: 'warning' })
+  await deleteRule(row.ruleId)
+  ElMessage.success('已删除')
+  load()
+}
+
+onMounted(() => {
+  load()
+  loadDevices()
+})
+</script>
+
+<style scoped>
+.card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
+}
+.cond-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+</style>

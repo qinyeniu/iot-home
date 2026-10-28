@@ -14,6 +14,7 @@ from app.services.mqtt import SHUTDOWN_DRAIN_TIMEOUT, mqtt_service
 from app.services.device_status import device_status_monitor
 from app.services.command_timeout import command_timeout_monitor
 from app.routers.devices import router as devices_router
+from app.routers.rules import router as rules_router
 from app.services.auth import require_api_key
 
 # 配置日志
@@ -96,6 +97,7 @@ app.add_middleware(
 
 # 所有 /api 端点需要 API Key 认证（未配置 API_KEYS 时自动放行）
 app.include_router(devices_router, dependencies=[Depends(require_api_key)])
+app.include_router(rules_router, dependencies=[Depends(require_api_key)])
 
 
 @app.get("/")

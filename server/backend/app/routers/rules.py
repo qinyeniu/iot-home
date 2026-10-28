@@ -1,0 +1,326 @@
+"""规则配置 REST API。
+
+职责（架构文档 §2.3）：
+- 规则唯一持久化权威存储（只存配置，不跑实时判断）；
+- 配置变更后通过 MQTT ``rule/set`` 下发给网关执行。
+"""
+
+import logging
+from datetime import datetime
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.database import Rule
+from app.models.session import get_session
+from app.services.mqtt import mqtt_service
+from app.services.rule_dispatch import (
+    RULE_OP_DELETE,
+    RULE_OP_DISABLE,
+    RULE_OP_ENABLE,
+    RULE_OP_UPSERT,
+    publish_rule_set,
+)
+
+router = APIRouter(prefix="/api/rules", tags=["规则管理"])
+
+logger = logging.getLogger(__name__)
+
+
+# ---------- Pydantic 模型 ----------
+
+class RuleCondition(BaseModel):
+    """单个条件（架构 §4.1 条件类型预留 metric/time_window/device_status/event）。"""
+
+    type: str = "metric"
+    device: Optional[str] = None
+    metric: Optional[str] = None
+    operator: Optional[str] = None
+    value: Any = None
+    duration_sec: Optional[int] = None
+    start: Optional[str] = None
+    end: Optional[str] = None
+    timezone: Optional[str] = None
+
+
+class RuleAction(BaseModel):
+    """单个动作（架构预留 command/delay/webhook/scene）。"""
+
+    type: str = "command"
+    device: Optional[str] = None
+    command: Optional[str] = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    delay_ms: Optional[int] = None
+
+
+class RuleConditions(BaseModel):
+    """条件组：all/any 嵌套。"""
+
+    all: Optional[List[RuleCondition]] = None
+    any: Optional[List[RuleCondition]] = None
+
+
+class RuleCreate(BaseModel):
+    """创建规则请求。"""
+
+    gateway_id: str = Field(..., description="目标网关ID，如 gw-001")
+    name: str = Field(..., min_length=1, max_length=128)
+    priority: int = Field(0, description="优先级，值越大越优先")
+    scope: str = Field("gateway", pattern="^(node|gateway)$")
+    target: Optional[str] = None
+    conditions: RuleConditions
+    actions: List[RuleAction] = Field(..., min_length=1)
+    enabled: bool = True
+
+
+class RuleUpdate(BaseModel):
+    """更新规则请求（version 由服务端自增）。"""
+
+    name: Optional[str] = Field(None, min_length=1, max_length=128)
+    priority: Optional[int] = None
+    scope: Optional[str] = Field(None, pattern="^(node|gateway)$")
+    target: Optional[str] = None
+    conditions: Optional[RuleConditions] = None
+    actions: Optional[List[RuleAction]] = Field(None, min_length=1)
+    enabled: Optional[bool] = None
+
+
+class RuleResponse(BaseModel):
+    """规则响应。"""
+
+    rule_id: str
+    gateway_id: str
+    name: str
+    version: int
+    enabled: bool
+    priority: int
+    scope: str
+    target: Optional[str]
+    conditions: dict[str, Any]
+    actions: List[dict[str, Any]]
+    created_at: datetime
+    updated_at: datetime
+    mqtt_published: bool = False
+    mqtt_op: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ---------- 辅助函数 ----------
+
+async def _load_rule(session: AsyncSession, rule_id: str) -> Rule:
+    rule = await session.get(Rule, rule_id)
+    if rule is None or rule.deleted:
+        raise HTTPException(status_code=404, detail="规则不存在")
+    return rule
+
+
+def _next_rule_id(gateway_id: str, existing_ids: set[str]) -> str:
+    """生成 ``{gateway_id}-rule-{4位}`` 规则ID。"""
+    n = 1
+    while True:
+        candidate = f"{gateway_id}-rule-{n:04d}"
+        if candidate not in existing_ids:
+            return candidate
+        n += 1
+
+
+def _rule_to_dict(rule: Rule) -> dict[str, Any]:
+    return {
+        "rule_id": rule.id,
+        "gateway_id": rule.gateway_id,
+        "name": rule.name,
+        "version": rule.version,
+        "enabled": rule.enabled,
+        "priority": rule.priority,
+        "scope": rule.scope,
+        "target": rule.target,
+        "conditions": rule.conditions,
+        "actions": rule.actions,
+        "created_at": rule.created_at,
+        "updated_at": rule.updated_at,
+    }
+
+
+def _response(rule: Rule, published: bool = False, op: Optional[str] = None) -> RuleResponse:
+    """从 Rule 构造响应对象（rule_id 映射自 id 字段）。"""
+    data = _rule_to_dict(rule)
+    resp = RuleResponse.model_validate(data)
+    resp.mqtt_published = published
+    resp.mqtt_op = op
+    return resp
+
+
+# ---------- REST 端点 ----------
+
+@router.get("", response_model=List[RuleResponse])
+async def list_rules(
+    gateway_id: Optional[str] = Query(None, description="按网关过滤"),
+    include_deleted: bool = Query(False, description="是否包含已删除规则"),
+    session: AsyncSession = Depends(get_session),
+):
+    """列出规则（默认排除软删除）。"""
+    query = select(Rule).order_by(Rule.created_at.desc())
+    if gateway_id:
+        query = query.where(Rule.gateway_id == gateway_id)
+    if not include_deleted:
+        query = query.where(Rule.deleted == False)  # noqa: E712
+    result = await session.execute(query)
+    rules = result.scalars().all()
+
+    return [_response(rule) for rule in rules]
+
+
+@router.post("", response_model=RuleResponse, status_code=201)
+async def create_rule(
+    request: RuleCreate,
+    session: AsyncSession = Depends(get_session),
+):
+    """创建规则并下发给网关（op=upsert）。"""
+    # 生成规则ID：同网关内递增
+    result = await session.execute(
+        select(Rule.id).where(Rule.gateway_id == request.gateway_id)
+    )
+    existing_ids = {row[0] for row in result.all()}
+    rule_id = _next_rule_id(request.gateway_id, existing_ids)
+
+    rule = Rule(
+        id=rule_id,
+        gateway_id=request.gateway_id,
+        name=request.name,
+        version=1,
+        enabled=request.enabled,
+        priority=request.priority,
+        scope=request.scope,
+        target=request.target or request.gateway_id,
+        conditions=request.conditions.model_dump(),
+        actions=[a.model_dump() for a in request.actions],
+    )
+    session.add(rule)
+    await session.commit()
+    await session.refresh(rule)
+
+    rule_dict = _rule_to_dict(rule)
+    published = await publish_rule_set(
+        request.gateway_id, RULE_OP_UPSERT, rule_dict, client=mqtt_service.client
+    )
+
+    return _response(rule, published=published, op=RULE_OP_UPSERT)
+
+
+@router.get("/{rule_id}", response_model=RuleResponse)
+async def get_rule(
+    rule_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """获取单条规则。"""
+    rule = await _load_rule(session, rule_id)
+    return _response(rule)
+
+
+@router.put("/{rule_id}", response_model=RuleResponse)
+async def update_rule(
+    rule_id: str,
+    request: RuleUpdate,
+    session: AsyncSession = Depends(get_session),
+):
+    """更新规则（version+1）并下发给网关（op=upsert）。"""
+    rule = await _load_rule(session, rule_id)
+
+    if request.name is not None:
+        rule.name = request.name
+    if request.priority is not None:
+        rule.priority = request.priority
+    if request.scope is not None:
+        rule.scope = request.scope
+    if request.target is not None:
+        rule.target = request.target
+    if request.conditions is not None:
+        rule.conditions = request.conditions.model_dump()
+    if request.actions is not None:
+        rule.actions = [a.model_dump() for a in request.actions]
+    if request.enabled is not None:
+        rule.enabled = request.enabled
+    rule.version += 1
+    rule.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(rule)
+
+    rule_dict = _rule_to_dict(rule)
+    published = await publish_rule_set(
+        rule.gateway_id, RULE_OP_UPSERT, rule_dict, client=mqtt_service.client
+    )
+
+    return _response(rule, published=published, op=RULE_OP_UPSERT)
+
+
+@router.delete("/{rule_id}", response_model=RuleResponse)
+async def delete_rule(
+    rule_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """软删除规则并下发删除（op=delete）。"""
+    rule = await _load_rule(session, rule_id)
+    rule.deleted = True
+    rule.enabled = False
+    rule.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(rule)
+
+    rule_dict = _rule_to_dict(rule)
+    published = await publish_rule_set(
+        rule.gateway_id, RULE_OP_DELETE, rule_dict, client=mqtt_service.client
+    )
+
+    return _response(rule, published=published, op=RULE_OP_DELETE)
+
+
+@router.post("/{rule_id}/enable", response_model=RuleResponse)
+async def enable_rule(
+    rule_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """启用规则并下发（op=enable）。"""
+    rule = await _load_rule(session, rule_id)
+    if rule.enabled:
+        return _response(rule)
+
+    rule.enabled = True
+    rule.version += 1
+    rule.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(rule)
+
+    rule_dict = _rule_to_dict(rule)
+    published = await publish_rule_set(
+        rule.gateway_id, RULE_OP_ENABLE, rule_dict, client=mqtt_service.client
+    )
+
+    return _response(rule, published=published, op=RULE_OP_ENABLE)
+
+
+@router.post("/{rule_id}/disable", response_model=RuleResponse)
+async def disable_rule(
+    rule_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """停用规则并下发（op=disable）。"""
+    rule = await _load_rule(session, rule_id)
+    if not rule.enabled:
+        return _response(rule)
+
+    rule.enabled = False
+    rule.version += 1
+    rule.updated_at = datetime.now()
+    await session.commit()
+    await session.refresh(rule)
+
+    rule_dict = _rule_to_dict(rule)
+    published = await publish_rule_set(
+        rule.gateway_id, RULE_OP_DISABLE, rule_dict, client=mqtt_service.client
+    )
+
+    return _response(rule, published=published, op=RULE_OP_DISABLE)

@@ -5,7 +5,7 @@
 
 from datetime import datetime
 from typing import Optional
-from sqlalchemy import Column, String, DateTime, Enum, BigInteger, Float, Integer, JSON, ForeignKey, Index
+from sqlalchemy import Boolean, Column, String, DateTime, Enum, BigInteger, Float, Integer, JSON, ForeignKey, Index
 from sqlalchemy.orm import declarative_base
 from sqlalchemy.sql import func
 
@@ -87,4 +87,56 @@ class ProcessedMessage(Base):
     __table_args__ = (
         Index("idx_pm_device_time", "device_id", "processed_at"),
         {"comment": "message idempotency table"},
+    )
+
+
+class Rule(Base):
+    """规则配置表（云端权威存储，网关只缓存执行）。"""
+
+    __tablename__ = "rules"
+
+    id = Column(String(80), primary_key=True, comment="规则ID，如 gw-001-rule-0001")
+    gateway_id = Column(String(64), nullable=False, comment="目标网关ID")
+    name = Column(String(128), nullable=False, comment="规则名称")
+    version = Column(Integer, nullable=False, default=1, comment="规则版本（乐观锁）")
+    enabled = Column(Boolean, nullable=False, default=True, comment="启停开关")
+    priority = Column(Integer, nullable=False, default=0, comment="优先级，值越大越优先")
+    scope = Column(String(16), nullable=False, default="gateway", comment="node/gateway")
+    target = Column(String(64), nullable=True, comment="执行所在网关或节点ID")
+    conditions = Column(JSON, nullable=False, comment="条件组（all/any 嵌套）")
+    actions = Column(JSON, nullable=False, comment="动作列表")
+    deleted = Column(Boolean, nullable=False, default=False, comment="软删除标记")
+    created_at = Column(DateTime, default=func.now(), comment="创建时间")
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), comment="更新时间")
+
+    __table_args__ = (
+        Index("idx_rule_gateway", "gateway_id"),
+        Index("idx_rule_enabled", "enabled"),
+        {"comment": "规则配置表"}
+    )
+
+
+class Alert(Base):
+    """告警事件表（网关上报，云端汇聚）。"""
+
+    __tablename__ = "alerts"
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    alert_id = Column(String(80), nullable=False, comment="告警ID，如 gw-001-alert-0001")
+    gateway_id = Column(String(64), nullable=False, comment="来源网关ID")
+    device_id = Column(String(64), nullable=True, comment="关联设备ID")
+    rule_id = Column(String(80), nullable=True, comment="触发规则ID")
+    level = Column(Enum("info", "warn", "critical"), nullable=False, default="warn", comment="告警级别")
+    message = Column(String(512), nullable=True, comment="告警内容")
+    metrics_snapshot = Column(JSON, nullable=True, comment="触发时指标快照")
+    acknowledged = Column(Boolean, nullable=False, default=False, comment="是否已确认")
+    event_ts = Column(DateTime(3), nullable=True, comment="设备侧事件时间")
+    received_at = Column(DateTime(3), nullable=False, comment="服务端接收时间")
+    created_at = Column(DateTime, default=func.now(), comment="记录创建时间")
+
+    __table_args__ = (
+        Index("idx_alert_gateway", "gateway_id"),
+        Index("idx_alert_rule", "rule_id"),
+        Index("idx_alert_received", "received_at"),
+        {"comment": "告警事件表"}
     )

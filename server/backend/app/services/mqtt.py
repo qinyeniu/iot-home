@@ -25,8 +25,15 @@ from app.config import settings
 from app.services.topics import device_command_topic, split_device_id
 from app.services.command_ack import acknowledge_switch_command
 from app.services.rf_policy import rf_policy_states, SUPPORTED_POWERS
+from app.services.envelope import parse_envelope, validate_message_id
 from app.models.session import async_session_factory
-from app.models.database import Device, Metric, ProcessedMessage
+from app.models.database import (
+    Alert,
+    Device,
+    Metric,
+    ProcessedMessage,
+    Rule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,9 +134,17 @@ class MQTTService:
                     await client.subscribe(settings.mqtt_topic_telemetry, qos=1)
                     await client.subscribe(settings.mqtt_topic_status, qos=1)
                     await client.subscribe(settings.mqtt_topic_rf_policy, qos=1)
+                    await client.subscribe(settings.mqtt_topic_cmd_ack, qos=1)
+                    await client.subscribe(settings.mqtt_topic_alert, qos=1)
+                    await client.subscribe(settings.mqtt_topic_discovery, qos=1)
+                    await client.subscribe(settings.mqtt_topic_rule_ack, qos=1)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_telemetry)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_status)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_rf_policy)
+                    logger.info("已订阅(QoS1): %s", settings.mqtt_topic_cmd_ack)
+                    logger.info("已订阅(QoS1): %s", settings.mqtt_topic_alert)
+                    logger.info("已订阅(QoS1): %s", settings.mqtt_topic_discovery)
+                    logger.info("已订阅(QoS1): %s", settings.mqtt_topic_rule_ack)
 
                     # 网络循环只负责快速排空；数据库写入由独立 worker
                     # 串行完成，保持同一设备的消息顺序。
@@ -346,6 +361,22 @@ class MQTTService:
         elif msg_type == "rf_policy":
             await self._handle_rf_policy(
                 gateway_id, node_id, payload, message.retain
+            )
+        elif msg_type == "cmd_ack":
+            await self._handle_cmd_ack(
+                gateway_id, node_id, payload, message.retain
+            )
+        elif msg_type == "alert":
+            await self._handle_alert(
+                gateway_id, payload, message.retain
+            )
+        elif msg_type == "discovery":
+            await self._handle_discovery(
+                gateway_id, node_id, payload, message.retain
+            )
+        elif msg_type == "rule_ack":
+            await self._handle_rule_ack(
+                gateway_id, payload, message.retain
             )
         else:
             logger.warning("忽略未知消息类型 %s: %s", msg_type, topic)
@@ -627,6 +658,225 @@ class MQTTService:
             "射频功率策略已保存: %s -> %s/%d dBm",
             device_id, mode, power,
         )
+
+    async def _handle_cmd_ack(
+        self,
+        gateway_id: str,
+        node_id: str,
+        payload: dict[str, Any],
+        retained: bool = False,
+    ) -> None:
+        """处理命令回执 cmd_ack。
+
+        统一信封：data 内携带 request_id / command / status / detail。
+        旧固件可能直接顶层字段。云端 Command 表以 request_id 关联更新。
+        """
+        msg_type, data, message_id, ts = parse_envelope(
+            payload, fallback_type="cmd_ack"
+        )
+        _ = (msg_type, message_id, ts, retained)
+        request_id = data.get("request_id")
+        status = data.get("status")
+        if not isinstance(request_id, str) or not request_id:
+            logger.warning("cmd_ack 缺少 request_id: %s/%s", gateway_id, node_id)
+            return
+        if not isinstance(status, str) or not status:
+            logger.warning("cmd_ack 缺少 status: %s/%s", gateway_id, node_id)
+            return
+
+        from sqlalchemy import select, update
+        from app.models.database import Command
+
+        device_id = f"{gateway_id}-{node_id}"
+        # 云端命令表暂未持久化 request_id 列，回执以 device_id + sent 窗口
+        # 关联最近一条未完成命令；开关命令走状态确认，其余命令按 status 覆盖。
+        async with async_session_factory() as session:
+            command = await acknowledge_switch_command(
+                session,
+                device_id,
+                1 if status in ("success", "acknowledged") else 0,
+                datetime.now(),
+            )
+            if command is None:
+                result = await session.execute(
+                    update(Command)
+                    .where(
+                        Command.device_id == device_id,
+                        Command.status == "sent",
+                    )
+                    .values(
+                        status={
+                            "success": "acknowledged",
+                            "failed": "failed",
+                            "timeout": "timeout",
+                            "unsupported": "failed",
+                            "node_offline": "failed",
+                        }.get(status, "sent"),
+                        acknowledged_at=datetime.now(),
+                    )
+                )
+                if result.rowcount:
+                    logger.info("命令回执已更新: %s -> %s", request_id, status)
+                else:
+                    logger.info("cmd_ack 无匹配命令: request_id=%s status=%s",
+                                request_id, status)
+            else:
+                logger.info("命令回执已更新: %s -> %s", request_id, status)
+
+    async def _handle_alert(
+        self,
+        gateway_id: str,
+        payload: dict[str, Any],
+        retained: bool = False,
+    ) -> None:
+        """处理告警事件并落库。"""
+        msg_type, data, message_id, ts = parse_envelope(
+            payload, fallback_type="alert"
+        )
+        _ = (msg_type, retained)
+        received_at = datetime.now()
+
+        alert_id = data.get("alert_id")
+        if not isinstance(alert_id, str) or not alert_id:
+            logger.warning("alert 缺少 alert_id: %s", gateway_id)
+            return
+
+        device_id = data.get("device")
+        if isinstance(device_id, str) and device_id:
+            device_id = f"{gateway_id}-{device_id}"
+        else:
+            device_id = None
+
+        level = data.get("level")
+        if level not in ("info", "warn", "critical"):
+            level = "warn"
+
+        rule_id = data.get("rule_id")
+        message = data.get("message")
+        metrics_snapshot = data.get("metrics_snapshot")
+        if not isinstance(metrics_snapshot, dict):
+            metrics_snapshot = None
+
+        event_ts = ts or received_at
+
+        async with async_session_factory() as session:
+            if message_id is not None:
+                processed = await session.get(ProcessedMessage, message_id)
+                if processed is not None:
+                    logger.info("忽略重复告警: %s", message_id)
+                    return
+
+            session.add(Alert(
+                alert_id=alert_id,
+                gateway_id=gateway_id,
+                device_id=device_id,
+                rule_id=rule_id if isinstance(rule_id, str) else None,
+                level=level,
+                message=str(message) if message is not None else None,
+                metrics_snapshot=metrics_snapshot,
+                event_ts=event_ts,
+                received_at=received_at,
+            ))
+            if message_id is not None:
+                session.add(ProcessedMessage(
+                    message_id=message_id,
+                    device_id=gateway_id,
+                    processed_at=received_at,
+                ))
+            await session.commit()
+            logger.info("告警已保存: %s level=%s", alert_id, level)
+
+    async def _handle_discovery(
+        self,
+        gateway_id: str,
+        node_id: str,
+        payload: dict[str, Any],
+        retained: bool = False,
+    ) -> None:
+        """处理设备发现/能力上报。
+
+        统一信封 data：device / event / capabilities / fw_version / zb_addr。
+        目前能力由 capabilities.py 从指标动态推导，这里主要做设备注册与
+        日志记录；``capabilities`` 字段作为余量预留。
+        """
+        msg_type, data, message_id, ts = parse_envelope(
+            payload, fallback_type="discovery"
+        )
+        _ = (msg_type, message_id, ts, retained)
+
+        # data 里可能带完整 device（短标识），否则用 topic 的 node_id
+        device_short = data.get("device")
+        if isinstance(device_short, str) and device_short:
+            node_id = device_short
+        device_id = f"{gateway_id}-{node_id}"
+
+        event = data.get("event")
+        if event not in ("joined", "left", "capability_changed"):
+            event = "joined"
+
+        capabilities = data.get("capabilities")
+        fw_version = data.get("fw_version")
+
+        async with async_session_factory() as session:
+            device = await session.get(Device, device_id)
+            if device is None:
+                await self._ensure_device(
+                    session, device_id, node_id, "sensor", gateway_id
+                )
+                device = await session.get(Device, device_id)
+
+            if event == "left":
+                device.status = "offline"
+            else:
+                device.status = "online"
+                if not retained:
+                    device.last_seen = datetime.now()
+            await session.commit()
+
+        logger.info(
+            "设备发现: %s event=%s capabilities=%s fw=%s",
+            device_id, event, capabilities, fw_version or "",
+        )
+
+    async def _handle_rule_ack(
+        self,
+        gateway_id: str,
+        payload: dict[str, Any],
+        retained: bool = False,
+    ) -> None:
+        """处理规则回执 rule_ack，更新 Rule 状态。"""
+        msg_type, data, message_id, ts = parse_envelope(
+            payload, fallback_type="rule_ack"
+        )
+        _ = (msg_type, message_id, ts, retained)
+
+        rule_id = data.get("rule_id")
+        version = data.get("version")
+        status = data.get("status")
+        message = data.get("message")
+
+        if not isinstance(rule_id, str) or not rule_id:
+            logger.warning("rule_ack 缺少 rule_id: %s", gateway_id)
+            return
+
+        async with async_session_factory() as session:
+            rule = await session.get(Rule, rule_id)
+            if rule is None:
+                logger.info("rule_ack 无对应规则: %s", rule_id)
+                return
+            if isinstance(version, int):
+                rule.version = version
+            # status 枚举：active/conflict/error/deleted
+            if status == "deleted":
+                rule.deleted = True
+                rule.enabled = False
+            elif status == "error" or status == "conflict":
+                logger.warning("规则回执异常: %s status=%s message=%s",
+                               rule_id, status, message)
+            else:
+                rule.enabled = True
+            await session.commit()
+            logger.info("规则回执已更新: %s status=%s", rule_id, status)
 
     async def publish_command(
         self,

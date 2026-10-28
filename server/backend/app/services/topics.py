@@ -33,3 +33,27 @@ def device_command_topic(topic_prefix: str, device_id: str) -> Optional[str]:
         return None
     gateway_id, node_id = target
     return f"{topic_prefix}/{gateway_id}/nodes/{node_id}/cmd"
+
+
+def gateway_rule_set_topic(topic_prefix: str, gateway_id: str) -> Optional[str]:
+    """Build the ``rule/set`` topic for a gateway (cloud -> gateway).
+
+    Returns ``None`` when the gateway id does not follow the ``gw-{NNN}``
+    convention.
+    """
+    if not isinstance(gateway_id, str) or not gateway_id:
+        return None
+    parts = gateway_id.split("-")
+    if len(parts) != 2 or parts[0] != "gw" or not parts[1].isdigit():
+        return None
+    return f"{topic_prefix}/{gateway_id}/rule/set"
+
+
+def gateway_rule_ack_topic(topic_prefix: str, gateway_id: str) -> Optional[str]:
+    """Build the ``rule/ack`` topic for a gateway (gateway -> cloud)."""
+    if not isinstance(gateway_id, str) or not gateway_id:
+        return None
+    parts = gateway_id.split("-")
+    if len(parts) != 2 or parts[0] != "gw" or not parts[1].isdigit():
+        return None
+    return f"{topic_prefix}/{gateway_id}/rule/ack"

@@ -1,0 +1,154 @@
+"""规则 REST API 测试（使用 sqlite 内存 + mock MQTT 下发）。"""
+
+import unittest
+from unittest import mock
+
+import httpx
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.models.database import Base
+from app.models.session import get_session
+from app.routers.rules import router as rules_router
+import app.routers.rules as rules_module
+
+
+def make_app():
+    app = FastAPI()
+    app.include_router(rules_router)
+    return app
+
+
+class RulesApiTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.engine = create_async_engine(
+            "sqlite+aiosqlite:///:memory:",
+            poolclass=StaticPool,
+        )
+        async with self.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        self.factory = async_sessionmaker(self.engine, expire_on_commit=False)
+
+        self.app = make_app()
+
+        async def override_session():
+            async with AsyncSession(self.engine) as session:
+                yield session
+
+        self.app.dependency_overrides[get_session] = override_session
+
+        # mock MQTT 下发，避免真实连接
+        self.publish_patch = mock.patch.object(
+            rules_module, "publish_rule_set", new=mock.AsyncMock(return_value=True)
+        )
+        self.publish_patch.start()
+
+        transport = httpx.ASGITransport(app=self.app)
+        self.client = httpx.AsyncClient(
+            transport=transport, base_url="http://test"
+        )
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        self.publish_patch.stop()
+        await self.engine.dispose()
+
+    def _rule_payload(self, **overrides):
+        payload = {
+            "gateway_id": "gw-001",
+            "name": "客厅无人关灯",
+            "priority": 100,
+            "scope": "gateway",
+            "target": "gw-001",
+            "conditions": {
+                "all": [
+                    {
+                        "type": "metric",
+                        "device": "zb-82cb",
+                        "metric": "radar_presence",
+                        "operator": "eq",
+                        "value": 0,
+                        "duration_sec": 300,
+                    }
+                ]
+            },
+            "actions": [
+                {
+                    "type": "command",
+                    "device": "zb-2b6a",
+                    "command": "off",
+                    "payload": {},
+                }
+            ],
+            "enabled": True,
+        }
+        payload.update(overrides)
+        return payload
+
+    async def test_create_rule(self):
+        resp = await self.client.post("/api/rules", json=self._rule_payload())
+        self.assertEqual(resp.status_code, 201, resp.text)
+        data = resp.json()
+        self.assertEqual(data["rule_id"], "gw-001-rule-0001")
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(data["enabled"], True)
+        self.assertEqual(data["priority"], 100)
+        self.assertTrue(data["mqtt_published"])
+
+    async def test_create_second_rule_increments_id(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.post("/api/rules", json=self._rule_payload(name="规则2"))
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(resp.json()["rule_id"], "gw-001-rule-0002")
+
+    async def test_list_rules(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.get("/api/rules")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.json()), 1)
+        self.assertEqual(resp.json()[0]["rule_id"], "gw-001-rule-0001")
+
+    async def test_get_rule_404(self):
+        resp = await self.client.get("/api/rules/no-such-rule")
+        self.assertEqual(resp.status_code, 404)
+
+    async def test_update_rule_increments_version(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={"name": "改名", "priority": 200},
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["version"], 2)
+        self.assertEqual(data["name"], "改名")
+        self.assertEqual(data["priority"], 200)
+        self.assertTrue(data["mqtt_published"])
+
+    async def test_delete_rule_soft_delete(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.delete("/api/rules/gw-001-rule-0001")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["mqtt_published"])
+        # 列表默认排除已删除
+        resp = await self.client.get("/api/rules")
+        self.assertEqual(len(resp.json()), 0)
+        # 包含已删除
+        resp = await self.client.get("/api/rules?include_deleted=true")
+        self.assertEqual(len(resp.json()), 1)
+
+    async def test_enable_disable(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.post("/api/rules/gw-001-rule-0001/disable")
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(resp.json()["enabled"])
+        self.assertEqual(resp.json()["version"], 2)
+        resp = await self.client.post("/api/rules/gw-001-rule-0001/enable")
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["enabled"])
+        self.assertEqual(resp.json()["version"], 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

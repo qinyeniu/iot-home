@@ -98,7 +98,32 @@ class Settings(BaseSettings):
     def mqtt_topic_rf_policy(self) -> str:
         """射频功率策略主题"""
         return f"{self.MQTT_TOPIC_PREFIX}/+/nodes/+/rf_policy"
-    
+
+    @property
+    def mqtt_topic_cmd_ack(self) -> str:
+        """命令回执主题"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/nodes/+/cmd_ack"
+
+    @property
+    def mqtt_topic_alert(self) -> str:
+        """告警事件主题"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/alert"
+
+    @property
+    def mqtt_topic_discovery(self) -> str:
+        """设备发现/能力主题"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/discovery"
+
+    @property
+    def mqtt_topic_rule_ack(self) -> str:
+        """规则回执主题"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/rule/ack"
+
+    @property
+    def mqtt_topic_rule_set(self) -> str:
+        """规则下发主题（云 -> 网关）"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/rule/set"
+
     model_config = ConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -107,3 +132,4 @@ class Settings(BaseSettings):
 
 # 全局配置实例
 settings = Settings()
+

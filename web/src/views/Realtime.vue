@@ -2,10 +2,10 @@
   <el-card shadow="never">
     <template #header>
       <div class="card-header">
-        <span>实时数据</span>
+        <span class="section-title">实时数据</span>
         <div>
           <el-select v-model="deviceId" placeholder="选择设备" style="width: 200px; margin-right: 8px" @change="load">
-          <el-option v-for="d in devices" :key="d.id" :label="`${d.name || d.id} (${d.id})`" :value="d.id" />
+          <el-option v-for="d in devices" :key="d.id" :label="`${displayName(d)} (${d.id})`" :value="d.id" />
           </el-select>
           <el-button type="primary" @click="load">刷新</el-button>
         </div>
@@ -30,6 +30,7 @@
 import { ref, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { listDevices, getTelemetry } from '../api'
+import { displayName } from '../utils/device'
 
 const devices = ref([])
 const deviceId = ref('')
@@ -104,6 +105,7 @@ function renderChart(list) {
     unit: ''
   }))
   chart.setOption({
+    color: ['#3b5bdb', '#12b886', '#f59f00', '#7048e8', '#fa5252', '#15aabf'],
     tooltip: { trigger: 'axis' },
     legend: { data: legend },
     grid: { left: 50, right: 30, top: 40, bottom: 40 },
@@ -130,6 +132,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .card-header {
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
+}
   display: flex;
   justify-content: space-between;
   align-items: center;

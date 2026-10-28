@@ -2,7 +2,7 @@
   <el-card shadow="never">
     <template #header>
       <div class="card-header">
-        <span>告警日志</span>
+        <span class="section-title">告警日志</span>
         <el-button type="primary" size="small" @click="load">刷新</el-button>
       </div>
     </template>
@@ -71,6 +71,11 @@ onMounted(load)
 
 <style scoped>
 .card-header {
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
+}
   display: flex;
   justify-content: space-between;
   align-items: center;

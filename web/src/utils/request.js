@@ -16,7 +16,7 @@ http.interceptors.request.use((config) => {
   return config
 })
 
-// 响应拦截：统一处理业务码和 401
+// 响应拦截：统一处理业务码和 401/403
 http.interceptors.response.use(
   (response) => {
     const res = response.data
@@ -30,7 +30,7 @@ http.interceptors.response.use(
     return res
   },
   (error) => {
-    if (error.response && error.response.status === 401) {
+    if (error.response && (error.response.status === 401 || error.response.status === 403)) {
       localStorage.removeItem('token')
       router.push('/login')
       ElMessage.error('登录已过期，请重新登录')

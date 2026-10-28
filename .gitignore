@@ -56,3 +56,6 @@ firmware/gateway/main/main_v2.c
 # Generated Mosquitto credentials (create locally from server/.env)
 server/mosquitto/config/password.txt
 server/mosquitto/config/acl.conf
+
+# ===== 临时截图 =====.shots/
+

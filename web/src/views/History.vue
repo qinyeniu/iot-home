@@ -2,10 +2,10 @@
   <el-card shadow="never">
     <template #header>
       <div class="card-header">
-        <span>历史曲线</span>
+        <span class="section-title">历史曲线</span>
         <div class="filters">
           <el-select v-model="deviceId" placeholder="设备" style="width: 180px" @change="load">
-          <el-option v-for="d in devices" :key="d.id" :label="d.name || d.id" :value="d.id" />
+          <el-option v-for="d in devices" :key="d.id" :label="displayName(d)" :value="d.id" />
           </el-select>
           <el-date-picker
             v-model="range"
@@ -40,6 +40,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
 import { listDevices, getTelemetry } from '../api'
+import { displayName } from '../utils/device'
 
 const devices = ref([])
 const deviceId = ref('')
@@ -118,6 +119,7 @@ function renderChart(metricSet) {
     })
   }
   chart.setOption({
+    color: ['#3b5bdb', '#12b886', '#f59f00', '#7048e8', '#fa5252', '#15aabf'],
     tooltip: { trigger: 'axis' },
     legend: { data: legend },
     grid: { left: 60, right: 30, top: 40, bottom: 40 },
@@ -145,6 +147,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .card-header {
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
+}
   display: flex;
   justify-content: space-between;
   align-items: center;

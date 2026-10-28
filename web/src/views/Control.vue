@@ -2,9 +2,9 @@
   <el-card shadow="never">
     <template #header>
       <div class="card-header">
-        <span>设备控制面板</span>
+        <span class="section-title">设备控制面板</span>
         <el-select v-model="deviceId" placeholder="选择设备" style="width: 220px" @change="loadStatus">
-          <el-option v-for="d in devices" :key="d.id" :label="`${d.name || d.id} (${d.id})`" :value="d.id" />
+          <el-option v-for="d in devices" :key="d.id" :label="`${displayName(d)} (${d.id})`" :value="d.id" />
         </el-select>
       </div>
     </template>
@@ -61,6 +61,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listDevices, sendCommand } from '../api'
+import { displayName } from '../utils/device'
 
 const devices = ref([])
 const deviceId = ref('')
@@ -134,6 +135,11 @@ onMounted(loadDevices)
 
 <style scoped>
 .card-header {
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
+}
   display: flex;
   justify-content: space-between;
   align-items: center;

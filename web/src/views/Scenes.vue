@@ -2,7 +2,7 @@
   <el-card shadow="never">
     <template #header>
       <div class="card-header">
-        <span>场景联动规则</span>
+        <span class="section-title">场景联动规则</span>
         <el-button type="primary" @click="openDialog()">新增规则</el-button>
       </div>
     </template>
@@ -111,6 +111,11 @@ onMounted(load)
 
 <style scoped>
 .card-header {
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
+}
   display: flex;
   justify-content: space-between;
   align-items: center;

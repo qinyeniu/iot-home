@@ -2785,6 +2785,20 @@ void app_main(void)
         nvs_flash_init();
     }
 
+
+    // Board WS2812 (GPIO8) is lit green by default on the C6 SuperMini.
+    // Drive it low (RESET) so the bright green LED stays off.
+    gpio_config_t ws2812_off = {
+        .pin_bit_mask = 1ULL << GPIO_NUM_8,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_ENABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&ws2812_off));
+    gpio_set_level(GPIO_NUM_8, 0);
+    ESP_LOGI(TAG, "Board WS2812 (GPIO8) set to OFF");
+
     rf_power_controller_init();
     rf_power_controller_set_mqtt_publisher(mqtt_pub_retained);
     rf_power_controller_set_active_child_check(rf_power_known_active_child);

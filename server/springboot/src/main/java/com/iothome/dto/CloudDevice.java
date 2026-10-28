@@ -15,6 +15,7 @@ public class CloudDevice {
     private String id;
     private String name;
     private String type;
+    @com.fasterxml.jackson.annotation.JsonAlias("parent_id")
     private String parentId;
     private String status;
     private String lastSeen;

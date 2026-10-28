@@ -12,6 +12,7 @@ import java.util.Map;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class CloudCommand {
     private Long id;
+    @com.fasterxml.jackson.annotation.JsonAlias("device_id")
     private String deviceId;
     private String command;
     private Map<String, Object> payload;

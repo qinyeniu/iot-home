@@ -4,8 +4,8 @@
       <div class="card-header">
         <span class="section-title">历史曲线</span>
         <div class="filters">
-          <el-select v-model="deviceId" placeholder="设备" style="width: 180px" @change="load">
-          <el-option v-for="d in devices" :key="d.id" :label="displayName(d)" :value="d.id" />
+          <el-select v-model="deviceId" placeholder="选择节点" style="width: 220px" @change="load">
+            <el-option v-for="d in validDevices" :key="d.id" :label="`${displayName(d)} (${d.id})`" :value="d.id" />
           </el-select>
           <el-date-picker
             v-model="range"
@@ -24,7 +24,7 @@
     <el-empty v-if="!deviceId" description="请先选择设备" />
 
     <template v-else>
-      <div class="metric-checkboxes">
+      <div class="metric-checkboxes" v-if="availableMetrics.length">
         <el-checkbox-group v-model="selectedMetrics">
           <el-checkbox v-for="m in availableMetrics" :key="m" :label="m">
             {{ metricLabels[m] || m }}
@@ -32,25 +32,27 @@
         </el-checkbox-group>
       </div>
       <div ref="chartRef" class="chart" v-loading="loading"></div>
+      <el-empty v-if="!loading && !hasData" description="所选时间范围内暂无数据（设备可能离线）" />
     </template>
   </el-card>
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import * as echarts from 'echarts'
 import { listDevices, getTelemetry } from '../api'
-import { displayName } from '../utils/device'
+import { displayName, isValidDevice } from '../utils/device'
 
 const devices = ref([])
 const deviceId = ref('')
 const range = ref([
-  new Date(Date.now() - 60 * 60 * 1000),
+  new Date(Date.now() - 7 * 24 * 60 * 60 * 1000),
   new Date()
 ])
 const availableMetrics = ref([])
 const selectedMetrics = ref([])
 const loading = ref(false)
+const hasData = ref(false)
 const chartRef = ref()
 let chart = null
 
@@ -65,14 +67,18 @@ const metricLabels = {
   presence: '人体存在'
 }
 
+const validDevices = computed(() => devices.value.filter(isValidDevice))
+
 async function loadDevices() {
   devices.value = await listDevices()
   const query = new URLSearchParams(location.search)
   const fromQuery = query.get('device')
   if (fromQuery) {
     deviceId.value = fromQuery
-  } else if (devices.value.length > 0) {
-    deviceId.value = devices.value[0].id
+  } else if (validDevices.value.length > 0) {
+    // 优先选择有数据的最新节点（zb-82cb）
+    const preferred = validDevices.value.find((d) => d.id.includes('zb-82cb'))
+    deviceId.value = (preferred || validDevices.value[0]).id
   }
   if (deviceId.value) load()
 }
@@ -80,8 +86,9 @@ async function loadDevices() {
 async function load() {
   if (!deviceId.value) return
   loading.value = true
+  hasData.value = false
   try {
-    const [from, to] = range.value || [new Date(Date.now() - 3600000), new Date()]
+    const [from, to] = range.value || [new Date(Date.now() - 7 * 86400000), new Date()]
     const list = await getTelemetry(deviceId.value, {
       from: from.toISOString(),
       to: to.toISOString(),
@@ -92,6 +99,7 @@ async function load() {
       if (!metricSet.has(item.metric)) metricSet.set(item.metric, [])
       metricSet.get(item.metric).push([new Date(item.ts).getTime(), item.value])
     }
+    hasData.value = list.length > 0
     availableMetrics.value = [...metricSet.keys()]
     if (selectedMetrics.value.length === 0) {
       selectedMetrics.value = [...metricSet.keys()].slice(0, 4)
@@ -147,16 +155,16 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .card-header {
-.section-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--iot-text);
-}
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+.section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--iot-text);
 }
 .filters {
   display: flex;

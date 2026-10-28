@@ -4,7 +4,7 @@
       <div class="card-header">
         <span class="section-title">设备控制面板</span>
         <el-select v-model="deviceId" placeholder="选择设备" style="width: 220px" @change="loadStatus">
-          <el-option v-for="d in devices" :key="d.id" :label="`${displayName(d)} (${d.id})`" :value="d.id" />
+          <el-option v-for="d in validDevices" :key="d.id" :label="`${displayName(d)} (${d.id})`" :value="d.id" />
         </el-select>
       </div>
     </template>
@@ -61,9 +61,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listDevices, sendCommand } from '../api'
-import { displayName } from '../utils/device'
+import { displayName, isValidDevice } from '../utils/device'
 
 const devices = ref([])
+
+const validDevices = computed(() => devices.value.filter(isValidDevice))
 const deviceId = ref('')
 const commandType = ref('switch')
 const switchOn = ref(true)
@@ -83,8 +85,9 @@ async function loadDevices() {
   const fromQuery = query.get('device')
   if (fromQuery) {
     deviceId.value = fromQuery
-  } else if (devices.value.length > 0) {
-    deviceId.value = devices.value[0].id
+  } else if (validDevices.value.length > 0) {
+    const preferred = validDevices.value.find((d) => d.type !== 'gateway') || validDevices.value[0]
+    deviceId.value = preferred.id
   }
   loadStatus()
 }

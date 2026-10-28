@@ -9,6 +9,7 @@ import lombok.Data;
 @Data
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class CloudTelemetry {
+    @com.fasterxml.jackson.annotation.JsonAlias("device_id")
     private String deviceId;
     private String metric;
     private Double value;

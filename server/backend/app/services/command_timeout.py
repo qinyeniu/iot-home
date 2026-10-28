@@ -33,7 +33,7 @@ async def mark_overdue_commands_timeout(
         .where(Command.status == "sent")
         .where(Command.sent_at.is_not(None))
         .where(Command.sent_at <= cutoff)
-        .values(status="timeout")
+        .values(status="failed")
     )
 
     async def execute_with(active_session: "AsyncSession") -> int:
@@ -66,7 +66,7 @@ async def command_timeout_monitor() -> None:
         try:
             changed = await mark_overdue_commands_timeout()
             if changed:
-                logger.warning("命令超时收敛：%d 条命令已标记为 timeout", changed)
+                logger.warning("命令超时收敛：%d 条命令已标记为 failed（超时）", changed)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

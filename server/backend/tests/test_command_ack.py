@@ -274,7 +274,7 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changed, 1)
         await self.session.commit()
         self.assertEqual(
-            await self.get_command_status(old_id), "timeout"
+            await self.get_command_status(old_id), "failed"
         )
         self.assertEqual(
             await self.get_command_status(recent_id), "sent"
@@ -293,7 +293,7 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(changed, 1)
         await self.session.commit()
         self.assertEqual(
-            await self.get_command_status(command_id), "timeout"
+            await self.get_command_status(command_id), "failed"
         )
 
     async def test_timeout_owned_session_commits(self):
@@ -312,7 +312,7 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(changed, 1)
         self.assertEqual(
-            await self.get_command_status(old_id), "timeout"
+            await self.get_command_status(old_id), "failed"
         )
 
 

@@ -432,7 +432,17 @@ async def send_command(
         await session.commit()
         raise HTTPException(status_code=500, detail="命令发送失败")
 
-    return command
+    # 显式构造响应对象，避免 ORM 懒加载字段在序列化时触发 MissingGreenlet
+    return CommandResponse(
+        id=command.id,
+        device_id=command.device_id,
+        command=command.command,
+        payload=command.payload,
+        status=command.status,
+        created_at=command.created_at,
+        sent_at=command.sent_at,
+        acknowledged_at=command.acknowledged_at,
+    )
 
 
 @router.get("/commands", response_model=List[CommandResponse])

@@ -201,7 +201,6 @@ static volatile bool s_debug_mode = false;
 
 #define SENSOR_NOTIFY_APS_FAIL_BIT  (1u << 0)
 #define SENSOR_NOTIFY_LINK_PROBE_BIT (1u << 1)
-#define SENSOR_NOTIFY_RADAR_BIT      (1u << 2)
 #define SENSOR_NOTIFY_INTERVAL_BIT   (1u << 3)
 
 // A single ZDO unavailable signal can refer to one failed NWK/MAC/APS packet.
@@ -2710,12 +2709,9 @@ static void radar_sample_task(void *arg)
                     }
                     xSemaphoreGive(s_radar_mutex);
                 }
-                /* 状态变化：事件驱动通知主循环立即上报（仅状态变化触发） */
+                /* 仅跟踪状态变化用于去重；雷达数据只更新缓存，不打断传感器上报周期 */
                 if (sample.target_state != last_state) {
                     last_state = sample.target_state;
-                    if (s_sensor_task_handle != NULL) {
-                        xTaskNotify(s_sensor_task_handle, SENSOR_NOTIFY_RADAR_BIT, eSetBits);
-                    }
                 }
             }
         }
@@ -3042,11 +3038,6 @@ static void sensor_task(void *arg)
             if (!s_zigbee_connected || link_probe_blocks_reports()) {
                 ESP_LOGI(TAG, "REPORT_APS: stop repair while Zigbee link is changing");
                 report_window_close();
-                break;
-            }
-
-            /* 雷达状态变化：事件驱动，立即退出等待进入下一轮采样上报 */
-            if ((notify_value & SENSOR_NOTIFY_RADAR_BIT) != 0) {
                 break;
             }
 

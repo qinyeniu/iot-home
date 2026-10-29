@@ -2740,6 +2740,15 @@ static void zb_forward_task(void *arg)
         }
         zb_forward_pending();
         rf_power_controller_periodic();
+
+        // WS2812 OFF hold: keep GPIO8 low and verify it stays low.
+        gpio_set_level(GPIO_NUM_8, 0);
+        uint32_t now_s = esp_timer_get_time() / 1000000U;
+        static uint32_t s_last_gpio8_log_s = 0;
+        if (now_s - s_last_gpio8_log_s >= 30) {
+            s_last_gpio8_log_s = now_s;
+            ESP_LOGI(TAG, "WS2812 GPIO8 level=%d (0=OFF)", gpio_get_level(GPIO_NUM_8));
+        }
         mqtt_outbox_flush();
 
         uint32_t app_drops = s_zb_app_drops_task + s_zb_app_drops_isr;

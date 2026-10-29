@@ -31,6 +31,8 @@
 #include "ld2410c.h"
 #include "ld2410c_uart.h"
 #include "ssd1306.h"
+#include "esp_pm.h"
+#include "esp_sleep.h"
 
 // ==================== Configuration ====================
 
@@ -58,7 +60,8 @@
 #define AHT20_HUM_MAX_PCT       100.0f
 #define BH1750_LUX_MAX          60000.0f
 
-#define SENSOR_INTERVAL_MS      10000   // debug period; deep-sleep phase will change this
+#define SENSOR_INTERVAL_MS      180000  // 3 min (P1 low-power); radar stays 500ms continuous
+#define LIGHT_SLEEP_MAX_MS      500     // P1: active light sleep cap; kept short so radar 500ms polling tolerates it
 #define REPORT_GAP_MS           200     // gap between the 3 ZCL reports
 #define REPORT_SEND_ATTEMPTS    3       // immediate retries if the ZCL stack refuses a report
 #define REPORT_RETRY_DELAY_MS   200
@@ -125,9 +128,6 @@
 
 #define EP_SENSOR               10      // endpoint on both node and gateway
 #define RELAY_GPIO              GPIO_NUM_4  // co-located relay (LOW=energize)
-#define BUTTON_GPIO             GPIO_NUM_5  // local manual button (LOW=pressed)
-#define BUTTON_POLL_MS          20
-#define BUTTON_DEBOUNCE_MS      300
 #define COORDINATOR_SHORT_ADDR  0x0000
 
 #define INSTALLCODE_POLICY      false
@@ -2641,6 +2641,8 @@ static void radar_sample_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
+
+static void low_power_light_sleep(uint32_t max_sleep_ms);
 static void sensor_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(5000));
@@ -2950,7 +2952,10 @@ static void sensor_task(void *arg)
             }
 
             if (xTaskNotifyWait(0, UINT32_MAX, &notify_value, remaining) != pdTRUE) {
-                break;  // Normal 10-second reporting period elapsed.
+                // Normal reporting period elapsed (3 min). Enter a short active
+                // light sleep so the CPU stays low-power between sampling rounds.
+                low_power_light_sleep(LIGHT_SLEEP_MAX_MS);
+                break;
             }
 
             if (!s_zigbee_connected || link_probe_blocks_reports()) {
@@ -3013,40 +3018,12 @@ static void sensor_task(void *arg)
     }
 }
 
-// Local button: one press toggles the co-located relay and the new state is
-// reported to the cloud through the same path as a cloud-driven change.
-static void button_task(void *arg)
-{
-    bool was_pressed = false;
-    uint32_t last_toggle_ms = 0;
-
-    for (;;) {
-        bool pressed = gpio_get_level(BUTTON_GPIO) == 0;
-
-        if (pressed && !was_pressed) {
-            uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
-            if (now - last_toggle_ms >= BUTTON_DEBOUNCE_MS) {
-                last_toggle_ms = now;
-                bool on = !s_relay_on;
-                // Reuse the exact cloud-command path: drive GPIO, then let the
-                // timer publish the raw ZCL OnOff report with finite retries.
-                relay_set(on);
-                relay_report_reset();
-                esp_zb_scheduler_alarm_cancel(relay_state_report_timer_cb, 0);
-                esp_zb_scheduler_alarm(relay_state_report_timer_cb, 0, 100);
-            }
-        }
-        was_pressed = pressed;
-        vTaskDelay(pdMS_TO_TICKS(BUTTON_POLL_MS));
-    }
-}
-
 // ==================== OLED display ====================
 // Local SSD1306 (128x64, I2C addr 0x3C) shares the sensor I2C bus (SDA=GPIO2,
 // SCL=GPIO3). It is purely cosmetic: a failure must never disturb sensor reads
 // or Zigbee reporting, so the task retries init with a long backoff and the
 // sensor bus rebuild path deliberately does not know about the panel.
-#define OLED_REFRESH_MS        2000
+#define OLED_REFRESH_MS        5000   // P1 low-power: 5s refresh (was 2s)
 #define OLED_INIT_RETRY_MS     5000
 #define OLED_TAG "oled"
 
@@ -3157,6 +3134,38 @@ static void oled_task(void *arg)
 
 // ==================== Main ====================
 
+
+// ==================== P1 low power ====================
+
+static esp_err_t power_management_init(void)
+{
+    esp_pm_config_t pm_config = {
+        .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        .light_sleep_enable = true,
+    };
+    return esp_pm_configure(&pm_config);
+}
+
+// Active light sleep helper: called in sensor sampling gaps. Keeps Zigbee
+// stack, I2C and UART peripheral state intact (peripheral power-down is NOT
+// enabled), so wake-up needs no re-init. Logs sleep duration, wake cause and
+// RTC time for power verification.
+static void low_power_light_sleep(uint32_t max_sleep_ms)
+{
+    if (max_sleep_ms == 0) {
+        return;
+    }
+    int64_t t_before = esp_timer_get_time();
+    // Wake up after max_sleep_ms if nothing else wakes us earlier.
+    esp_sleep_enable_timer_wakeup((uint64_t)max_sleep_ms * 1000ULL);
+    esp_light_sleep_start();
+    int64_t t_after = esp_timer_get_time();
+    esp_sleep_wakeup_cause_t cause = esp_sleep_get_wakeup_cause();
+    ESP_LOGI(TAG, "LIGHT_SLEEP: slept=%lld ms wake_cause=%d rtc=%lld",
+             (long long)((t_after - t_before) / 1000), (int)cause,
+             (long long)esp_timer_get_time());
+}
 void app_main(void)
 {
     // Hold the low-level-triggered relay input high before anything else.
@@ -3172,15 +3181,6 @@ void app_main(void)
     ESP_ERROR_CHECK(gpio_config(&relay_io));
     gpio_set_level(RELAY_GPIO, 1);
 
-    // Local manual button on GPIO5 (active low), internal pull-up enabled.
-    gpio_config_t button_io = {
-        .pin_bit_mask = 1ULL << BUTTON_GPIO,
-        .mode = GPIO_MODE_INPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    ESP_ERROR_CHECK(gpio_config(&button_io));
 
     ESP_LOGI(TAG, "=============================");
     ESP_LOGI(TAG, "Combined Sensor + Switch Node v3.1 (ZCL)");
@@ -3192,6 +3192,7 @@ void app_main(void)
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    ESP_ERROR_CHECK(power_management_init());
     rf_power_init();
 
     // GPIO4 was configured and held high at the very start of app_main.
@@ -3221,7 +3222,6 @@ void app_main(void)
     xTaskCreate(sensor_task, "sensor", 4096, NULL, 5, &s_sensor_task_handle);
     xTaskCreate(radar_sample_task, "radar-sample", 3072, NULL, 4, NULL);
     xTaskCreate(zigbee_task, "zigbee", 16384, NULL, 5, NULL);
-    xTaskCreate(button_task, "button", 3072, NULL, 4, NULL);
     ESP_LOGI(TAG, "Creating OLED task...");
     BaseType_t oled_rc = xTaskCreate(oled_task, "oled", 6144, NULL, 3, NULL);
     ESP_LOGI(TAG, "OLED task rc=%d", (int)oled_rc);

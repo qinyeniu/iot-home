@@ -331,3 +331,57 @@ CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP=n
 3. 编译节点 + 网关，app-flash 烧录节点（当前是调试模式固件，正好可验证远程切回低功耗）；
 4. 测试：网关下发 debug_on/debug_off，串口观察 POWER: debug mode ON/OFF (remote) 日志 + 功耗行为变化；
 5. 更新交接文档。
+## 12. 上报间隔远程控制（网关可调，2026-10-29 追加）
+
+### 12.1 需求
+- 用户希望除了切换调试/正常模式外，**传感器上报间隔也能由网关远程控制**，无需重新编译烧录。
+- 目标：网关/云端下发命令即可调整节点 A 的传感器周期上报频率（如 10s、30s、60s、3min、5min、10min 等）。
+
+### 12.2 设计
+- 复用与第 11 节相同的自定义 APS 帧通道（RF_POWER_CLUSTER_ID=0xFC10，V2 帧 8 字节）。
+- 新增命令码：`RF_CMD_SET_REPORT_INTERVAL = 0x12`。
+- 帧内容（V2 8 字节）：
+  - [0]=0x52 'R'，[1]=0x46 'F'，[2]=2（版本），[3]=0x12（命令码）；
+  - [4]=sequence；
+  - [5] 和 [6] 组合成 `uint16_t interval_seconds`（大端：高 8 位在 [5]，低 8 位在 [6]）；
+  - [7]=0（保留）。
+- 节点 A 收到后：
+  - 将全局运行时变量 `s_sensor_interval_ms` 更新为 `interval_seconds * 1000`（限制范围，如 5s ~ 3600s，防误设）；
+  - 给 sensor_task 发送新通知位 `SENSOR_NOTIFY_INTERVAL_BIT`（bit3），使其立即重算 deadline 并用新间隔继续等待；
+  - 打印日志 `REPORT_INTERVAL: set=%u s (from gateway)`。
+- 默认值：`s_sensor_interval_ms` 初始化为编译期默认 `SENSOR_INTERVAL_MS`（180000 = 3min），保持现有行为。
+
+### 12.3 节点侧改动（main.c）
+1. 将 `#define SENSOR_INTERVAL_MS 180000` 保留为「默认值」，新增 `static uint32_t s_sensor_interval_ms = SENSOR_INTERVAL_MS;`
+2. `sensor_task` 第 2943 行：`deadline = xTaskGetTickCount() + pdMS_TO_TICKS(s_sensor_interval_ms);`
+3. 新增 `SENSOR_NOTIFY_INTERVAL_BIT (1u << 3)`；
+4. 等待循环中增加分支：若 `notify_value & SENSOR_NOTIFY_INTERVAL_BIT`，则 `deadline = xTaskGetTickCount() + pdMS_TO_TICKS(s_sensor_interval_ms); continue;`
+5. `rf_power_aps_indication_cb` 中增加 `command == RF_CMD_SET_REPORT_INTERVAL` 分支，解析 `interval_seconds` 并更新变量 + 发送通知。
+6. 注意：`rf_power_aps_indication_cb` 运行在 Zigbee 回调上下文，更新变量用临界区或直接原子写（uint32 对齐读写），发送通知用 `xTaskNotify`。
+
+### 12.4 网关侧改动
+- `rf_power_controller.c/.h` 新增 `rf_power_controller_send_report_interval(uint16_t addr, uint16_t interval_seconds, const char *request_id)`；
+- MQTT 命令解析新增命令名 `set_report_interval`，payload 需带 `interval_seconds` 字段；
+- 发送后发布 cmd_ack。
+
+### 12.5 协议/云端
+- 命令名：`set_report_interval`，payload 示例：`{"command":"set_report_interval","interval_seconds":60}`。
+- 云端/上位机只需按现有命令桥接格式下发即可，无需改协议版本。
+
+### 12.6 与低功耗的关系
+- 上报间隔增大（如 3min → 10min）可进一步降低平均功耗（采样次数减少、浅睡眠占比更高）；
+- 上报间隔减小（如 3min → 10s）会增加功耗，适合调试/需要高频率数据时临时使用；
+- 雷达监控不受影响（仍 500ms 持续检测）。
+
+### 12.7 风险与缓解
+- 间隔值越界：节点侧 clamp 到 [5s, 3600s]；
+- 浅睡眠下收不到命令：与第 11 节相同，接收器常开，下行可唤醒；
+- 与 RF 功率命令冲突：命令码 0x12 与 0x10/0x11/1/2/3 均不冲突；
+- 掉电丢失：`s_sensor_interval_ms` 为 RAM 变量，复位后恢复默认 3min；如需持久化后续可存 NVS。
+
+### 12.8 实施顺序（并入第 11.7 节整体实施）
+1. 节点侧：s_sensor_interval_ms 变量 + 通知位 + 回调分支 + sensor_task deadline 逻辑；
+2. 网关侧：发送函数 + MQTT 命令解析；
+3. 编译烧录验证；
+4. 测试：下发 set_report_interval 60 → 观察上报节奏变为 60s；下发 180 → 恢复 3min；
+5. 更新交接文档。

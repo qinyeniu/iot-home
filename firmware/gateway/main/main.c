@@ -38,6 +38,7 @@
 #include "iot_mqtt_client.h"
 #include "driver/i2c.h"
 #include "driver/gpio.h"
+#include "driver/rmt_tx.h"
 #include "esp_zigbee_core.h"
 #include "esp_zigbee_attribute.h"
 #include "nwk/esp_zigbee_nwk.h"
@@ -56,6 +57,7 @@
 #include "iot_rf_transaction.h"
 #include "rf_power_controller.h"
 #include "local_control.h"
+#include "led_strip_encoder.h"
 #include "iot_zb_node_model.h"
 #include "iot_provisioning_wifi_owner.h"
 #include "iot_rule_engine.h"
@@ -2796,17 +2798,35 @@ void app_main(void)
 
 
     // Board WS2812 (GPIO8) is lit green by default on the C6 SuperMini.
-    // Drive it low (RESET) so the bright green LED stays off.
-    gpio_config_t ws2812_off = {
-        .pin_bit_mask = 1ULL << GPIO_NUM_8,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_ENABLE,
-        .intr_type = GPIO_INTR_DISABLE,
+    // A plain GPIO low cannot clear a latched WS2812, so send a full WS2812
+    // protocol frame (24 zero bits + 50us RESET) over RMT to turn it off.
+    const uint32_t ws2812_resolution_hz = 10000000; // 10MHz, 1 tick = 0.1us
+    rmt_channel_handle_t ws2812_chan = NULL;
+    rmt_tx_channel_config_t ws2812_tx_chan = {
+        .clk_src = RMT_CLK_SRC_DEFAULT,
+        .gpio_num = GPIO_NUM_8,
+        .mem_block_symbols = 64,
+        .resolution_hz = ws2812_resolution_hz,
+        .trans_queue_depth = 4,
     };
-    ESP_ERROR_CHECK(gpio_config(&ws2812_off));
-    gpio_set_level(GPIO_NUM_8, 0);
-    ESP_LOGI(TAG, "Board WS2812 (GPIO8) set to OFF");
+    ESP_ERROR_CHECK(rmt_new_tx_channel(&ws2812_tx_chan, &ws2812_chan));
+
+    rmt_encoder_handle_t ws2812_encoder = NULL;
+    led_strip_encoder_config_t ws2812_enc_cfg = {
+        .resolution = ws2812_resolution_hz,
+    };
+    ESP_ERROR_CHECK(rmt_new_led_strip_encoder(&ws2812_enc_cfg, &ws2812_encoder));
+
+    ESP_ERROR_CHECK(rmt_enable(ws2812_chan));
+
+    const uint8_t ws2812_off_pixels[3] = { 0, 0, 0 }; // GRB all zero = off
+    rmt_transmit_config_t ws2812_tx_cfg = {
+        .loop_count = 0,
+    };
+    ESP_ERROR_CHECK(rmt_transmit(ws2812_chan, ws2812_encoder, ws2812_off_pixels,
+                                 sizeof(ws2812_off_pixels), &ws2812_tx_cfg));
+    ESP_ERROR_CHECK(rmt_tx_wait_all_done(ws2812_chan, portMAX_DELAY));
+    ESP_LOGI(TAG, "Board WS2812 (GPIO8) RMT all-zero frame sent -> OFF");
 
     rf_power_controller_init();
     rf_power_controller_set_mqtt_publisher(mqtt_pub_retained);

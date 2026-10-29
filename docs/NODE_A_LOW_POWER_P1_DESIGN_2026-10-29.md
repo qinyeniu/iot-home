@@ -271,63 +271,63 @@ CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP=n
 ## 11. 网关远程切换调试/正常模式（方案 A，2026-10-29 追加）
 
 ### 11.1 需求
-- 用户希望**不需要重新编译/烧录**，直接在网关（或经网关的云端/上位机）切换节点 A 的「调试模式」与「正常低功耗模式」。
+- 用户希望不需要重新编译/烧录，直接在网关（或经网关的云端/上位机）切换节点 A 的「调试模式」与「正常低功耗模式」。
 - 调试模式：禁用浅睡眠（CPU 保持最大频率，串口持续可用，方便抓日志）；
 - 正常模式：恢复浅睡眠 + tickless idle（低功耗，串口大部分静默）。
 
 ### 11.2 可行性结论
-- **完全可行**。ESP-IDF 支持运行时多次调用 sp_pm_configure() 切换 PM 配置（官方测试 	est_pm.c 明确演示运行时切换频率/light_sleep_enable）。
+- 完全可行。ESP-IDF 支持运行时多次调用 esp_pm_configure() 切换 PM 配置（官方测试 test_pm.c 明确演示运行时切换频率/light_sleep_enable）。
 - 节点 A 已有「网关→节点」自定义 APS 帧双向安全通道（RF_POWER_CLUSTER_ID=0xFC10），带源地址/安全校验，可直接复用。
 
 ### 11.3 方案设计（复用 RF APS 帧通道，零协议破坏）
-- **通道**：复用 0xFC10 cluster 的自定义 APS 帧（V2 格式：magic 'R''F' + version=2 + command + seq + power + mode + reserved）。
-- **新增命令码**（不占用现有 1/2/3）：
-  - RF_CMD_DEBUG_ON  = 0x10：切换为调试模式（禁用浅睡眠）；
+- 通道：复用 0xFC10 cluster 的自定义 APS 帧（V2 格式：magic R/F + version=2 + command + seq + power + mode + reserved）。
+- 新增命令码（不占用现有 1/2/3）：
+  - RF_CMD_DEBUG_ON = 0x10：切换为调试模式（禁用浅睡眠）；
   - RF_CMD_DEBUG_OFF = 0x11：切换为正常低功耗模式（启用浅睡眠）。
-- **帧内容**：command=0x10/0x11，power_dbm 字段填 0，mode=RF_MODE_AUTO(0)，reserved=0。保持 RF_PACKET_LEN=8，不改变帧长。
-- **节点 A 处理**：在 f_power_aps_indication_cb 中，先检查 ind.asdu[3]：
-  - 若为 0x10/0x11 → 调用新的 debug_mode_set(bool on)，**不交给 RF 功率处理**；
+- 帧内容：command=0x10/0x11，power_dbm 填 0，mode=RF_MODE_AUTO(0)，reserved=0。保持 RF_PACKET_LEN=8，不改变帧长。
+- 节点 A 处理：在 rf_power_aps_indication_cb 中，先检查 ind.asdu[3]：
+  - 若为 0x10/0x11 → 调用新的 debug_mode_set(bool on)，不交给 RF 功率处理；
   - 否则 → 维持现有 RF_CMD_SET/QUERY 逻辑。
-- **debug_mode_set(bool on)**：
+- debug_mode_set(bool on)：
   - 设置全局 s_debug_mode = on（volatile，由 Zigbee 回调上下文写，任务读）；
-  - 重新调用 sp_pm_configure()：
+  - 重新调用 esp_pm_configure()：
     - on → .light_sleep_enable = false（仅降频/不浅睡眠，串口可用）；
     - off → .light_sleep_enable = true（恢复浅睡眠）；
   - low_power_light_sleep() 每次检查 s_debug_mode，为 true 时直接 return（不主动浅睡眠）；
   - 打印 POWER: debug mode ON/OFF (remote) 日志。
-- **网关发送**：在 f_power_controller.c 新增 f_power_controller_send_debug_mode(uint16_t addr, bool on)，复用现有 sp_zb_apsde_data_req 发送函数（仅命令码不同）；或在 MQTT 命令解析中直接构造发送。
-- **网关 MQTT 命令**：在现有命令解析中新增两个命令名：
+- 网关发送：在 rf_power_controller.c 新增 rf_power_controller_send_debug_mode(uint16_t addr, bool on)，复用现有 esp_zb_apsde_data_req 发送函数（仅命令码不同）。
+- 网关 MQTT 命令：在现有命令解析中新增两个命令名：
   - debug_on → 发送 0x10；
   - debug_off → 发送 0x11；
   - 同样发布 cmd_ack（success/failed）。
-- **协议/云端**：无需改协议版本（命令名是字符串，MQTT payload 里加字段即可）；上位机/云端只需下发 {"command":"debug_on"} / {"command":"debug_off"}。
+- 协议/云端：无需改协议版本（命令名是字符串，MQTT payload 加字段即可）；上位机/云端只需下发 {"command":"debug_on"} / {"command":"debug_off"}。
 
 ### 11.4 不需要改动的文件
-- irmware/common/iot_rf_packet/*：**不动**（调试帧不经过 iot_rf_packet 编解码，节点直接解析原始 ASDU）。
-- irmware/node_zigbee/main/Kconfig.projbuild：保留编译期默认开关（默认低功耗），远程命令作为运行时覆盖。
+- firmware/common/iot_rf_packet/*：不动（调试帧不经过 iot_rf_packet 编解码，节点直接解析原始 ASDU）。
+- firmware/node_zigbee/main/Kconfig.projbuild：保留编译期默认开关（默认低功耗），远程命令作为运行时覆盖。
 - sdkconfig.defaults：不动。
 
 ### 11.5 需要改动的文件
-1. irmware/node_zigbee/main/main.c：
+1. firmware/node_zigbee/main/main.c：
    - 新增 RF_CMD_DEBUG_ON=0x10、RF_CMD_DEBUG_OFF=0x11 宏；
    - 新增 static volatile bool s_debug_mode 与 debug_mode_set(bool on)；
-   - f_power_aps_indication_cb 增加命令码分支；
+   - rf_power_aps_indication_cb 增加命令码分支；
    - low_power_light_sleep() 增加 s_debug_mode 检查；
    - power_management_init() 初始化 s_debug_mode 为编译期默认值。
-2. irmware/gateway/main/rf_power_controller.c/.h：
-   - 新增 f_power_controller_send_debug_mode(uint16_t addr, bool on)。
-3. irmware/gateway/main/main.c：
+2. firmware/gateway/main/rf_power_controller.c/.h：
+   - 新增 rf_power_controller_send_debug_mode(uint16_t addr, bool on)。
+3. firmware/gateway/main/main.c：
    - MQTT 命令解析新增 debug_on/debug_off 分支。
 
 ### 11.6 风险与缓解
-- **Zigbee 回调上下文调用 sp_pm_configure()**：f_power_aps_indication_cb 运行在 ZBOSS 回调中，sp_pm_configure 可能耗时。缓解：用 sp_zb_lock_acquire 保护，或把命令放入队列由 f_power_task 处理（推荐，rf_power_task 已有 60s 等待循环，可复用 RF_TASK_REMOTE_BIT 通知机制）。
-- **浅睡眠下收不到下行命令**：正常低功耗模式下，节点浅睡眠 500ms + tickless idle，Zigbee 无线接收器仍开启（rx_on_when_idle=true），网关下行命令可唤醒节点（Zigbee 栈会中断浅睡眠）。风险低。
-- **调试/正常模式状态掉电丢失**：s_debug_mode 是 RAM 变量，复位后恢复编译期默认（低功耗）。如需持久化可后续存 NVS（P2 再说）。
-- **与 RF 功率命令冲突**：命令码 0x10/0x11 与 1/2/3 不冲突，且节点先识别调试码再走 RF 逻辑，安全。
+- Zigbee 回调上下文调用 esp_pm_configure()：rf_power_aps_indication_cb 运行在 ZBOSS 回调中，esp_pm_configure 可能耗时。缓解：用 esp_zb_lock_acquire 保护，或把命令放入队列由 rf_power_task 处理（推荐，rf_power_task 已有 60s 等待循环，可复用 RF_TASK_REMOTE_BIT 通知机制）。
+- 浅睡眠下收不到下行命令：正常低功耗模式下，节点浅睡眠 500ms + tickless idle，Zigbee 无线接收器仍开启（rx_on_when_idle=true），网关下行命令可唤醒节点（Zigbee 栈会中断浅睡眠）。风险低。
+- 调试/正常模式状态掉电丢失：s_debug_mode 是 RAM 变量，复位后恢复编译期默认（低功耗）。如需持久化可后续存 NVS（P2 再说）。
+- 与 RF 功率命令冲突：命令码 0x10/0x11 与 1/2/3 不冲突，且节点先识别调试码再走 RF 逻辑，安全。
 
 ### 11.7 实施步骤（待用户确认后执行）
-1. 节点侧：新增命令宏 + debug_mode_set() + f_power_aps_indication_cb 分支 + low_power_light_sleep 检查；
+1. 节点侧：新增命令宏 + debug_mode_set() + rf_power_aps_indication_cb 分支 + low_power_light_sleep 检查；
 2. 网关侧：新增发送函数 + MQTT 命令解析 debug_on/debug_off；
-3. 编译节点 + 网关，pp-flash 烧录节点（当前是调试模式固件，正好可验证远程切回低功耗）；
+3. 编译节点 + 网关，app-flash 烧录节点（当前是调试模式固件，正好可验证远程切回低功耗）；
 4. 测试：网关下发 debug_on/debug_off，串口观察 POWER: debug mode ON/OFF (remote) 日志 + 功耗行为变化；
 5. 更新交接文档。

@@ -15,3 +15,10 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 # (light sleep keeps peripheral registers, so I2C/UART/Zigbee survive wake)
 CONFIG_PM_ENABLE=y
 CONFIG_FREERTOS_USE_TICKLESS_IDLE=y
+
+# P1 debug mode (default OFF = low-power mode).
+# When enabled (menuconfig: Node A Low Power -> Debug mode), light sleep is
+# disabled so the USB Serial/JTAG console stays always responsive for debugging.
+# This is a transition aid; once firmware is stable, remove this and switch to
+# a short wake-up log flush delay (plan B in docs/HANDOFF_2026-10-29.md).
+# CONFIG_NODE_A_DEBUG_MODE is not set

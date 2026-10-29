@@ -230,3 +230,41 @@ CONFIG_PM_POWER_DOWN_PERIPHERAL_IN_LIGHT_SLEEP=n
 - `LIGHT_SLEEP_MAX_MS` 最终定为 **500ms**（原设计 5000ms）：因 `radar_sample_task` 每 500ms 唤醒 CPU，主动浅睡眠上限取 500ms 可被雷达 tick 容忍；更长的空闲由 FreeRTOS tickless idle 在 `xTaskNotifyWait` 剩余约 179.5s 内自动补足。
 - 编译验证：`idf.py build` 通过，`iot-home-zigbee-node.bin` = 0xe93d0（app 分区 37% 空闲）；唯一警告为既有的 `esp_zb_main_loop_iteration is deprecated`，与本次改动无关。
 - 未烧录、未部署、未改密码文件、未 `git add -A`。
+
+## 10. 调试模式（方案 1，2026-10-29 追加）
+
+### 10.1 背景
+- ESP32-C6 的 USB-Serial/JTAG 在 light sleep 期间不可用（C6 无 USB 唤醒 API），导致：
+  - 串口大部分时间静默，LIGHT_SLEEP 日志和传感器上报日志难以捕获；
+  - 打开串口可能触发复位，且浅睡眠下 esptool 无法稳定连接。
+- 用户决定：**当前先配置「方案 1 调试模式开关」**；**后续版本稳定后切换为「方案 2（唤醒后加短暂日志冲刷延迟）」**。
+
+### 10.2 实现
+- 新增 irmware/node_zigbee/main/Kconfig.projbuild：
+  - CONFIG_NODE_A_DEBUG_MODE（bool，默认 n = 低功耗模式）。
+- main.c power_management_init()：
+  - #ifdef CONFIG_NODE_A_DEBUG_MODE → .light_sleep_enable = false（仅降频，不浅睡眠，串口持续可用）；
+  - #else → .light_sleep_enable = true（低功耗浅睡眠）。
+  - 启动日志打印当前模式：POWER: debug mode ON / low-power mode。
+- main.c low_power_light_sleep()：
+  - #ifdef CONFIG_NODE_A_DEBUG_MODE → 直接返回（不主动浅睡眠）；
+  - #else → 原有 500ms 浅睡眠逻辑。
+- sdkconfig.defaults：追加 # CONFIG_NODE_A_DEBUG_MODE is not set（默认低功耗）。
+
+### 10.3 使用方式
+- 默认编译 = 低功耗模式（浅睡眠 + tickless idle，串口大部分静默）。
+- 需要串口调试时：idf.py menuconfig → Node A Low Power → Debug mode → y，重新编译烧录。
+  - 调试模式下 CPU 保持最大频率、不浅睡眠，串口始终可读。
+
+### 10.4 后续切换方案 2（稳定后）
+- 待低功耗固件稳定、不再需要频繁串口调试后：
+  1. 移除 CONFIG_NODE_A_DEBUG_MODE 调试模式开关（删除 Kconfig.projbuild 及相关 #ifdef）；
+  2. 在 low_power_light_sleep() 唤醒后加短暂 TaskDelay(pdMS_TO_TICKS(50))，让 LIGHT_SLEEP 日志和传感器上报日志可靠冲刷到 USB 串口；
+  3. 功耗影响：每 180s 多 50ms 活跃 ≈ 0.03% 占空比，可忽略。
+- 切换时机：以本项目交接文档 docs/HANDOFF_2026-10-29.md 中的验证记录为准（连续多轮 3 分钟上报稳定、无 I2C/UART/Zigbee 异常）。
+
+### 10.5 编译验证（2026-10-29 22:10）
+- idf.py build 通过（IDF_SKIP_CHECK_SUBMODULES=1 跳过 ESP-IDF git submodule 检查）。
+- 产物：iot-home-zigbee-node.bin = 0xe9450（955472 B），app 分区 37% 空闲。
+- CONFIG_NODE_A_DEBUG_MODE 默认未设置（低功耗模式）。
+- 注意：ESP-IDF 5.5.4 在 bootloader 子项目 CMake 时可能因 git submodule 结构报 fatal；设置 IDF_SKIP_CHECK_SUBMODULES=1 可跳过。

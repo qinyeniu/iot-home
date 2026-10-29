@@ -3142,9 +3142,22 @@ static esp_err_t power_management_init(void)
     esp_pm_config_t pm_config = {
         .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
         .min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+        // P1 debug mode (CONFIG_NODE_A_DEBUG_MODE=y): disable light sleep so the
+        // USB Serial/JTAG console stays responsive for debugging. Default low-power
+        // mode keeps light sleep enabled.
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+        .light_sleep_enable = false,
+#else
         .light_sleep_enable = true,
+#endif
     };
-    return esp_pm_configure(&pm_config);
+    esp_err_t err = esp_pm_configure(&pm_config);
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+    ESP_LOGI(TAG, "POWER: debug mode ON (light sleep disabled, serial always on)");
+#else
+    ESP_LOGI(TAG, "POWER: low-power mode (light sleep enabled, serial mostly silent)");
+#endif
+    return err;
 }
 
 // Active light sleep helper: called in sensor sampling gaps. Keeps Zigbee
@@ -3153,6 +3166,11 @@ static esp_err_t power_management_init(void)
 // RTC time for power verification.
 static void low_power_light_sleep(uint32_t max_sleep_ms)
 {
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+    // Debug mode: keep CPU awake so the serial console stays responsive.
+    (void)max_sleep_ms;
+    return;
+#else
     if (max_sleep_ms == 0) {
         return;
     }
@@ -3165,6 +3183,7 @@ static void low_power_light_sleep(uint32_t max_sleep_ms)
     ESP_LOGI(TAG, "LIGHT_SLEEP: slept=%lld ms wake_cause=%d rtc=%lld",
              (long long)((t_after - t_before) / 1000), (int)cause,
              (long long)esp_timer_get_time());
+#endif /* CONFIG_NODE_A_DEBUG_MODE */
 }
 void app_main(void)
 {

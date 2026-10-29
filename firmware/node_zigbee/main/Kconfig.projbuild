@@ -1,0 +1,20 @@
+menu "Node A Low Power"
+
+config NODE_A_DEBUG_MODE
+    bool "Debug mode: disable light sleep for serial console"
+    default n
+    help
+        P1 transition mode. When enabled, light sleep is disabled
+        (both active low_power_light_sleep() and PM light sleep),
+        keeping the USB Serial/JTAG console always responsive for
+        debugging. CPU stays at max frequency; power saving is reduced.
+
+        Default (n) = low-power mode: light sleep enabled, sensor task
+        sleeps 500ms between 3-min sampling rounds, tickless idle fills
+        the remaining idle time. USB serial is mostly silent in sleep.
+
+        NOTE: once the firmware is stable, this debug mode should be
+        removed and replaced by a short wake-up log flush delay
+        (see docs/HANDOFF_2026-10-29.md, "P1 low power").
+
+endmenu

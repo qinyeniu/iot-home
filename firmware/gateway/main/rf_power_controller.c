@@ -1232,6 +1232,106 @@ static esp_err_t rf_power_send_to_node(uint8_t command, int8_t power_dbm,
     return err;
 }
 
+// Gateway remote control (P1 extension, 2026-10-29). These commands reuse the
+// same private APS channel (RF_POWER_CLUSTER_ID, 8-byte V2 frame) but carry
+// node-A management payloads that do not fit the legacy RF policy packet, so
+// the ASDU is built directly (magic 'R','F', version=2, command, seq, ...).
+//
+// Frame layout used by both node and gateway:
+//   [0]='R' [1]='F' [2]=2 [3]=command [4]=seq [5..6]=payload [7]=0
+// Commands: 0x10 debug ON, 0x11 debug OFF, 0x12 set report interval (x10s).
+static esp_err_t rf_power_send_remote_control(uint16_t addr, uint8_t command,
+                                              uint16_t payload,
+                                              uint8_t *sent_seq)
+{
+    if (addr == 0) {
+        ESP_LOGW(TAG, "RF remote: cmd=0x%02x skipped: no active node", command);
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    uint8_t seq = 0;
+    taskENTER_CRITICAL(&s_rf_power_lock);
+    seq = ++s_rf_packet_sequence;
+    if (seq == 0 || seq >= 0x80) {
+        seq = 1;
+        s_rf_packet_sequence = 1;
+    }
+    taskEXIT_CRITICAL(&s_rf_power_lock);
+
+    uint8_t asdu[IOT_RF_PACKET_V2_LEN] = {
+        IOT_RF_PACKET_MAGIC0,
+        IOT_RF_PACKET_MAGIC1,
+        IOT_RF_PACKET_V2_VERSION,
+        command,
+        seq,
+        (uint8_t)((payload >> 8) & 0xFF),
+        (uint8_t)(payload & 0xFF),
+        0,
+    };
+
+    esp_zb_apsde_data_req_t req = {
+        .dst_addr_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
+        .dst_addr.addr_short = addr,
+        .dst_endpoint = RF_ZB_ENDPOINT,
+        .profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .cluster_id = RF_POWER_CLUSTER_ID,
+        .src_endpoint = RF_ZB_ENDPOINT,
+        .asdu_length = sizeof(asdu),
+        .asdu = asdu,
+        .tx_options = ESP_ZB_APSDE_TX_OPT_SECURITY_ENABLED |
+                       ESP_ZB_APSDE_TX_OPT_ACK_TX,
+        .use_alias = false,
+        .alias_src_addr = 0,
+        .alias_seq_num = 0,
+        .radius = 10,
+    };
+
+    if (!esp_zb_is_started()) {
+        ESP_LOGW(TAG, "RF remote -> node=0x%04x cmd=0x%02x skipped: stack not started",
+                 (unsigned)addr, command);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!esp_zb_lock_acquire(portMAX_DELAY)) {
+        ESP_LOGW(TAG, "RF remote -> node=0x%04x cmd=0x%02x skipped: lock unavailable",
+                 (unsigned)addr, command);
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = esp_zb_aps_data_request(&req);
+    esp_zb_lock_release();
+
+    ESP_LOGI(TAG, "RF remote -> node=0x%04x cmd=0x%02x payload=%u seq=%u: %s",
+             (unsigned)addr, command, (unsigned)payload, seq,
+             esp_err_to_name(err));
+
+    if (err == ESP_OK && sent_seq != NULL) {
+        *sent_seq = seq;
+    }
+    return err;
+}
+
+void rf_power_controller_send_debug_mode(uint16_t addr, bool on)
+{
+    uint8_t sent_seq = 0;
+    esp_err_t err = rf_power_send_remote_control(
+        addr, on ? RF_REMOTE_CMD_DEBUG_ON : RF_REMOTE_CMD_DEBUG_OFF, 0,
+        &sent_seq);
+    ESP_LOGI(TAG, "RF remote: debug_mode=%s -> node=0x%04x seq=%u: %s",
+             on ? "ON" : "OFF", (unsigned)addr, sent_seq, esp_err_to_name(err));
+}
+
+void rf_power_controller_send_report_interval(uint16_t addr,
+                                               uint16_t interval_x10s,
+                                               const char *request_id)
+{
+    (void)request_id;  // ack is published by the MQTT layer
+    uint8_t sent_seq = 0;
+    esp_err_t err = rf_power_send_remote_control(
+        addr, RF_REMOTE_CMD_SET_REPORT_INTERVAL, interval_x10s, &sent_seq);
+    ESP_LOGI(TAG, "RF remote: set_report_interval=%u (x10s) -> node=0x%04x seq=%u: %s",
+             (unsigned)interval_x10s, (unsigned)addr, sent_seq,
+             esp_err_to_name(err));
+}
+
 #if !defined(RF_COMMAND_QUEUE_ENABLED) || !RF_COMMAND_QUEUE_ENABLED
 
 void rf_power_controller_mqtt_query(const char *request_id)

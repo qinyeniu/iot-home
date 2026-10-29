@@ -113,6 +113,13 @@
 #define RF_CMD_QUERY           1
 #define RF_CMD_SET             2
 #define RF_CMD_REPORT          3
+// Gateway remote control (P1 extension, 2026-10-29): reuse the same private
+// APS channel (0xFC10, V2 8-byte frame). Command codes 0x10/0x11 toggle the
+// debug/low-power mode at runtime; 0x12 sets the sensor report interval in
+// units of 10 seconds. They are handled before the legacy RF power commands.
+#define RF_CMD_DEBUG_ON        0x10
+#define RF_CMD_DEBUG_OFF       0x11
+#define RF_CMD_SET_REPORT_INTERVAL 0x12
 #define RF_MODE_AUTO           0
 #define RF_MODE_MANUAL         1
 #define RF_MODE_UNKNOWN        0xFF
@@ -184,9 +191,18 @@ static uint32_t s_rejoin_candidate_ms = 0;
 static uint16_t s_short_addr = 0;
 static TaskHandle_t s_sensor_task_handle = NULL;
 
+// P1: runtime report interval (ms). Defaults to SENSOR_INTERVAL_MS (3 min);
+// the gateway can change it at runtime via RF_CMD_SET_REPORT_INTERVAL (unit:
+// 10 s). RAM variable, resets to default after reboot.
+static uint32_t s_sensor_interval_ms = SENSOR_INTERVAL_MS;
+// P1: runtime debug/low-power mode. Written from the Zigbee callback context
+// (via rf_power_task), read by sensor/power paths.
+static volatile bool s_debug_mode = false;
+
 #define SENSOR_NOTIFY_APS_FAIL_BIT  (1u << 0)
 #define SENSOR_NOTIFY_LINK_PROBE_BIT (1u << 1)
 #define SENSOR_NOTIFY_RADAR_BIT      (1u << 2)
+#define SENSOR_NOTIFY_INTERVAL_BIT   (1u << 3)
 
 // A single ZDO unavailable signal can refer to one failed NWK/MAC/APS packet.
 // It does not by itself prove the parent relationship is gone. The signal
@@ -1256,6 +1272,43 @@ static esp_err_t rf_power_send_command(uint8_t command, int8_t power_dbm,
     return err;
 }
 
+// Gateway remote control helpers (P1 extension, 2026-10-29).
+// These run in the Zigbee APS indication callback context, so they only store
+// the request and defer heavier PM work to rf_power_task via the existing
+// RF_TASK_REMOTE_BIT mechanism.
+
+static void rf_power_debug_mode_set(bool on)
+{
+    taskENTER_CRITICAL(&s_rf_power_lock);
+    s_debug_mode = on;
+    s_rf_remote_cmd = on ? RF_CMD_DEBUG_ON : RF_CMD_DEBUG_OFF;
+    taskEXIT_CRITICAL(&s_rf_power_lock);
+    rf_power_task_notify(RF_TASK_REMOTE_BIT);
+}
+
+static void rf_power_set_report_interval(uint16_t interval_x10s)
+{
+    if (interval_x10s == 0) {
+        ESP_LOGI(TAG, "REPORT_INTERVAL: ignore 0 from gateway");
+        return;
+    }
+    if (interval_x10s > 3600) {
+        interval_x10s = 3600;
+    }
+    uint32_t new_interval_ms = (uint32_t)interval_x10s * 10000u;
+
+    taskENTER_CRITICAL(&s_rf_power_lock);
+    s_sensor_interval_ms = new_interval_ms;
+    taskEXIT_CRITICAL(&s_rf_power_lock);
+
+    if (s_sensor_task_handle != NULL) {
+        xTaskNotify(s_sensor_task_handle, SENSOR_NOTIFY_INTERVAL_BIT, eSetBits);
+    }
+
+    ESP_LOGI(TAG, "REPORT_INTERVAL: set=%u x10s (%u ms) from gateway",
+             (unsigned)interval_x10s, (unsigned)new_interval_ms);
+}
+
 static void rf_power_handle_remote(uint8_t command, int8_t power_dbm,
                                    uint8_t mode, uint8_t sequence)
 {
@@ -1297,7 +1350,14 @@ static bool rf_power_aps_indication_cb(esp_zb_apsde_data_ind_t ind)
         ind.asdu[1] == RF_PACKET_MAGIC1) {
         uint8_t command = ind.asdu[3];
         uint8_t remote_mode = RF_MODE_UNKNOWN;
-        if (packet_v2) {
+        // Gateway remote-control commands (debug toggle, report interval) use
+        // bytes [5..6] as a free-form payload, so they must skip the legacy V2
+        // policy/mode validation (which would reject interval values as an
+        // invalid AUTO/MANUAL mode byte).
+        bool remote_control_cmd =
+            command == RF_CMD_DEBUG_ON || command == RF_CMD_DEBUG_OFF ||
+            command == RF_CMD_SET_REPORT_INTERVAL;
+        if (packet_v2 && !remote_control_cmd) {
             remote_mode = ind.asdu[6];
             if ((remote_mode != RF_MODE_AUTO &&
                  remote_mode != RF_MODE_MANUAL) ||
@@ -1306,7 +1366,18 @@ static bool rf_power_aps_indication_cb(esp_zb_apsde_data_ind_t ind)
                 return true;
             }
         }
-        if (command == RF_CMD_SET || command == RF_CMD_QUERY) {
+        if (command == RF_CMD_DEBUG_ON || command == RF_CMD_DEBUG_OFF) {
+            bool on = (command == RF_CMD_DEBUG_ON);
+            ESP_LOGI(TAG, "RF power: gateway debug_mode command=%s",
+                     on ? "ON" : "OFF");
+            rf_power_debug_mode_set(on);
+        } else if (command == RF_CMD_SET_REPORT_INTERVAL) {
+            uint16_t interval_x10s =
+                ((uint16_t)ind.asdu[5] << 8) | (uint16_t)ind.asdu[6];
+            ESP_LOGI(TAG, "RF power: gateway set_report_interval x10s=%u",
+                     (unsigned)interval_x10s);
+            rf_power_set_report_interval(interval_x10s);
+        } else if (command == RF_CMD_SET || command == RF_CMD_QUERY) {
             rf_power_handle_remote(command, (int8_t)ind.asdu[5],
                                    remote_mode, ind.asdu[4]);
         } else {
@@ -1456,7 +1527,17 @@ static void rf_power_task(void *arg)
             s_rf_remote_mode = RF_MODE_UNKNOWN;
             taskEXIT_CRITICAL(&s_rf_power_lock);
 
-            if (command == RF_CMD_SET) {
+            if (command == RF_CMD_DEBUG_ON || command == RF_CMD_DEBUG_OFF) {
+                bool on = (command == RF_CMD_DEBUG_ON);
+                esp_pm_config_t pm_config = {
+                    .max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+                    .min_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ,
+                    .light_sleep_enable = !on,
+                };
+                esp_err_t pm_err = esp_pm_configure(&pm_config);
+                ESP_LOGI(TAG, "POWER: debug mode %s (remote) -> %s",
+                         on ? "ON" : "OFF", esp_err_to_name(pm_err));
+            } else if (command == RF_CMD_SET) {
                 uint8_t index = rf_power_clamp_index(
                     rf_power_nearest_index(power_dbm));
                 int8_t requested_power = s_rf_power_table[index];
@@ -2940,7 +3021,7 @@ static void sensor_task(void *arg)
             continue;
         }
 
-        TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(SENSOR_INTERVAL_MS);
+        TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(s_sensor_interval_ms);
         uint32_t repairs_this_round = 0;
 
         while (repairs_this_round < REPORT_APS_REPAIRS) {
@@ -2967,6 +3048,15 @@ static void sensor_task(void *arg)
             /* 雷达状态变化：事件驱动，立即退出等待进入下一轮采样上报 */
             if ((notify_value & SENSOR_NOTIFY_RADAR_BIT) != 0) {
                 break;
+            }
+
+            /* 网关远程修改上报间隔：重算 deadline，用新间隔继续等待 */
+            if ((notify_value & SENSOR_NOTIFY_INTERVAL_BIT) != 0) {
+                ESP_LOGI(TAG, "REPORT_INTERVAL: gateway changed interval to %u ms; "
+                         "recomputing deadline",
+                         (unsigned)s_sensor_interval_ms);
+                deadline = xTaskGetTickCount() + pdMS_TO_TICKS(s_sensor_interval_ms);
+                continue;
             }
 
             if ((notify_value & SENSOR_NOTIFY_APS_FAIL_BIT) == 0) {
@@ -3152,6 +3242,13 @@ static esp_err_t power_management_init(void)
 #endif
     };
     esp_err_t err = esp_pm_configure(&pm_config);
+    // The compile-time default is mirrored into the runtime variable so the
+    // gateway can later override it (RF_CMD_DEBUG_ON/OFF) without a rebuild.
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+    s_debug_mode = true;
+#else
+    s_debug_mode = false;
+#endif
 #ifdef CONFIG_NODE_A_DEBUG_MODE
     ESP_LOGI(TAG, "POWER: debug mode ON (light sleep disabled, serial always on)");
 #else
@@ -3166,8 +3263,15 @@ static esp_err_t power_management_init(void)
 // RTC time for power verification.
 static void low_power_light_sleep(uint32_t max_sleep_ms)
 {
+    // Runtime debug mode (gateway remote switch): keep CPU awake so the serial
+    // console stays responsive, regardless of the compile-time default.
+    if (s_debug_mode) {
+        (void)max_sleep_ms;
+        return;
+    }
 #ifdef CONFIG_NODE_A_DEBUG_MODE
-    // Debug mode: keep CPU awake so the serial console stays responsive.
+    // Compile-time debug mode: keep CPU awake so the serial console stays
+    // responsive.
     (void)max_sleep_ms;
     return;
 #else

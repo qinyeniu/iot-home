@@ -46,6 +46,21 @@ void rf_power_controller_mqtt_query(const char *request_id);
 void rf_power_controller_mqtt_set_manual(int8_t power_dbm, const char *request_id);
 void rf_power_controller_mqtt_set_auto(const char *request_id);
 
+/*
+ * Gateway remote control for node A (P1 extension, 2026-10-29).
+ * Reuses the private RF APS channel with an 8-byte V2 frame.
+ * Command codes: 0x10 = debug ON, 0x11 = debug OFF,
+ * 0x12 = set report interval (interval_x10s, big-endian in bytes [5..6]).
+ */
+#define RF_REMOTE_CMD_DEBUG_ON            0x10
+#define RF_REMOTE_CMD_DEBUG_OFF           0x11
+#define RF_REMOTE_CMD_SET_REPORT_INTERVAL 0x12
+
+void rf_power_controller_send_debug_mode(uint16_t addr, bool on);
+void rf_power_controller_send_report_interval(uint16_t addr,
+                                               uint16_t interval_x10s,
+                                               const char *request_id);
+
 #if defined(RF_COMMAND_QUEUE_ENABLED) && RF_COMMAND_QUEUE_ENABLED
 esp_err_t rf_power_controller_local_console_start(void);
 #endif

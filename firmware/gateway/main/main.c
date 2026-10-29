@@ -1477,7 +1477,10 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
             strcmp(command_name, "rf_query_power") == 0 ||
             strcmp(command_name, "rf_set_auto") == 0 ||
             strcmp(command_name, "rf_set_power") == 0 ||
-            strcmp(command_name, "rf_manual_power") == 0;
+            strcmp(command_name, "rf_manual_power") == 0 ||
+            strcmp(command_name, "debug_on") == 0 ||
+            strcmp(command_name, "debug_off") == 0 ||
+            strcmp(command_name, "set_report_interval") == 0;
         uint16_t selected_rf_addr = rf_power_controller_get_active_addr();
         if (is_rf_command && !rf_power_known_active_child(short_addr)) {
             ESP_LOGW(TAG, "CMD rf: node=0x%04x skipped: not an active child",
@@ -1514,6 +1517,36 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
                 rf_power_controller_mqtt_set_manual(target_power_dbm, request_id);
             } else {
                 ESP_LOGW(TAG, "CMD rf: missing/invalid power_dbm");
+            }
+            cJSON_Delete(root);
+            return;
+        }
+        if (strcmp(command_name, "debug_on") == 0 ||
+            strcmp(command_name, "debug_off") == 0) {
+            bool on = (strcmp(command_name, "debug_on") == 0);
+            ESP_LOGI(TAG, "CMD rf: node=0x%04x debug %s",
+                     (unsigned)short_addr, on ? "ON" : "OFF");
+            rf_power_controller_send_debug_mode(short_addr, on);
+            gateway_publish_cmd_ack(short_addr, request_id, command_name,
+                                    "success");
+            cJSON_Delete(root);
+            return;
+        }
+        if (strcmp(command_name, "set_report_interval") == 0) {
+            cJSON *holder = rf_command_payload_holder(root);
+            cJSON *item = cJSON_GetObjectItem(holder, "interval_x10s");
+            if (cJSON_IsNumber(item) && item->valuedouble >= 1.0 &&
+                item->valuedouble <= 3600.0 &&
+                item->valuedouble == (double)(uint16_t)item->valuedouble) {
+                uint16_t interval_x10s = (uint16_t)item->valuedouble;
+                ESP_LOGI(TAG, "CMD rf: node=0x%04x set_report_interval %u (x10s)",
+                         (unsigned)short_addr, (unsigned)interval_x10s);
+                rf_power_controller_send_report_interval(
+                    short_addr, interval_x10s, request_id);
+                gateway_publish_cmd_ack(short_addr, request_id, command_name,
+                                        "success");
+            } else {
+                ESP_LOGW(TAG, "CMD rf: missing/invalid interval_x10s");
             }
             cJSON_Delete(root);
             return;

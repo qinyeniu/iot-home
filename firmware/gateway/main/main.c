@@ -267,6 +267,7 @@ typedef enum {
     ZB_APP_EVENT_REPORT,
     ZB_APP_EVENT_LEAVE,
     ZB_APP_EVENT_SIGNAL,
+    ZB_APP_EVENT_OPEN_NETWORK,
 } zb_app_event_type_t;
 
 typedef struct {
@@ -390,6 +391,17 @@ static void zb_app_signal_event_send(esp_zb_app_signal_type_t signal,
         .value = value,
     };
     (void)zb_signal_event_send(&event);
+}
+
+// permit_join MQTT command: ask the coordinator to open the network for a
+// fixed duration. Like signal events this must run in the Zigbee task
+// context (esp_zb_bdb_open_network() touches ZBOSS internals).
+static void zb_app_open_network_event_send(void)
+{
+    zb_app_event_t event = {
+        .type = ZB_APP_EVENT_OPEN_NETWORK,
+    };
+    (void)zb_app_event_send(&event);
 }
 
 // Minimal ABI-compatible view of the private ZBOSS NLME payload for the
@@ -1452,6 +1464,33 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
     memcpy(node, node_start, node_len);
     node[node_len] = '\0';
 
+    // Gateway self-command topic: {prefix}/gw-001/nodes/gw-001/cmd.
+    // Currently supports only permit_join; all other commands are ignored.
+    if (strcmp(node, "gw-001") == 0) {
+        cJSON *root = cJSON_Parse(payload);
+        if (root == NULL) {
+            ESP_LOGW(TAG, "CMD: non-JSON payload on %s", topic);
+            return;
+        }
+        cJSON *command = cJSON_GetObjectItem(root, "command");
+        cJSON *request_id_item = cJSON_GetObjectItem(root, "request_id");
+        const char *request_id = cJSON_IsString(request_id_item)
+                               ? request_id_item->valuestring : NULL;
+        if (cJSON_IsString(command) &&
+            strcmp(command->valuestring, "permit_join") == 0) {
+            ESP_LOGI(TAG, "CMD: gw-001 permit_join (180s)");
+            zb_app_open_network_event_send();
+            // Publish a gw-001 cmd_ack. Cloud ignores it (no request_id),
+            // but it gives operators a visible confirmation on the broker.
+            mqtt_pub("nodes/gw-001/cmd_ack",
+                     "{\"data\":{\"command\":\"permit_join\",\"status\":\"success\"}}");
+        } else {
+            ESP_LOGW(TAG, "CMD: unsupported gw-001 command");
+        }
+        cJSON_Delete(root);
+        return;
+    }
+
     if (strncmp(node, "zb-", 3) != 0) {
         return;
     }
@@ -1547,6 +1586,114 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
                                         "success");
             } else {
                 ESP_LOGW(TAG, "CMD rf: missing/invalid interval_x10s");
+            }
+            cJSON_Delete(root);
+            return;
+        }
+        if (strcmp(command_name, "relay") == 0 ||
+            strcmp(command_name, "buzzer") == 0 ||
+            strcmp(command_name, "fan") == 0 ||
+            strcmp(command_name, "servo") == 0 ||
+            strcmp(command_name, "ws2812") == 0) {
+            if (!rf_power_known_active_child(short_addr)) {
+                ESP_LOGW(TAG, "CMD nodeb: node=0x%04x skipped: not an active child",
+                         (unsigned)short_addr);
+                cJSON_Delete(root);
+                return;
+            }
+            cJSON *holder = rf_command_payload_holder(root);
+            uint8_t nodeb_payload[3] = {0, 0, 0};
+            size_t nodeb_payload_len = 0;
+            if (strcmp(command_name, "relay") == 0) {
+                int8_t value = 0;
+                if (rf_command_get_i8(holder, "value", &value)) {
+                    nodeb_payload[0] = (uint8_t)(value != 0 ? 1 : 0);
+                    nodeb_payload_len = 1;
+                } else if (cJSON_IsString(cJSON_GetObjectItem(holder, "state"))) {
+                    const char *state = cJSON_GetObjectItem(holder, "state")->valuestring;
+                    nodeb_payload[0] = (strcmp(state, "on") == 0) ? 1 : 0;
+                    nodeb_payload_len = 1;
+                }
+            } else if (strcmp(command_name, "buzzer") == 0) {
+                int8_t value = 0;
+                if (rf_command_get_i8(holder, "value", &value)) {
+                    nodeb_payload[0] = (uint8_t)(value != 0 ? 1 : 0);
+                    nodeb_payload_len = 1;
+                }
+            } else if (strcmp(command_name, "fan") == 0) {
+                int8_t mode = 0;
+                if (rf_command_get_i8(holder, "mode", &mode) && mode >= 0 && mode <= 2) {
+                    nodeb_payload[0] = (uint8_t)mode;
+                    nodeb_payload_len = 1;
+                }
+            } else if (strcmp(command_name, "servo") == 0) {
+                cJSON *item = cJSON_GetObjectItem(holder, "pulse_us");
+                if (cJSON_IsNumber(item) && item->valuedouble >= 500.0 &&
+                    item->valuedouble <= 2500.0 &&
+                    item->valuedouble == (double)(uint16_t)item->valuedouble) {
+                    uint16_t pulse = (uint16_t)item->valuedouble;
+                    nodeb_payload[0] = (uint8_t)((pulse >> 8) & 0xFF);
+                    nodeb_payload[1] = (uint8_t)(pulse & 0xFF);
+                    nodeb_payload_len = 2;
+                }
+            } else if (strcmp(command_name, "ws2812") == 0) {
+                cJSON *rgb_item = cJSON_GetObjectItem(holder, "rgb");
+                if (cJSON_IsNumber(rgb_item) && rgb_item->valuedouble >= 0.0 &&
+                    rgb_item->valuedouble <= 0xFFFFFF &&
+                    rgb_item->valuedouble == (double)(uint32_t)rgb_item->valuedouble) {
+                    uint32_t rgb = (uint32_t)rgb_item->valuedouble;
+                    nodeb_payload[0] = (uint8_t)((rgb >> 16) & 0xFF);
+                    nodeb_payload[1] = (uint8_t)((rgb >> 8) & 0xFF);
+                    nodeb_payload[2] = (uint8_t)(rgb & 0xFF);
+                    nodeb_payload_len = 3;
+                } else {
+                    cJSON *r_item = cJSON_GetObjectItem(holder, "r");
+                    cJSON *g_item = cJSON_GetObjectItem(holder, "g");
+                    cJSON *b_item = cJSON_GetObjectItem(holder, "b");
+                    if (cJSON_IsNumber(r_item) && cJSON_IsNumber(g_item) && cJSON_IsNumber(b_item) &&
+                        r_item->valuedouble >= 0.0 && r_item->valuedouble <= 255.0 &&
+                        g_item->valuedouble >= 0.0 && g_item->valuedouble <= 255.0 &&
+                        b_item->valuedouble >= 0.0 && b_item->valuedouble <= 255.0 &&
+                        r_item->valuedouble == (double)(uint8_t)r_item->valuedouble &&
+                        g_item->valuedouble == (double)(uint8_t)g_item->valuedouble &&
+                        b_item->valuedouble == (double)(uint8_t)b_item->valuedouble) {
+                        nodeb_payload[0] = (uint8_t)r_item->valuedouble;
+                        nodeb_payload[1] = (uint8_t)g_item->valuedouble;
+                        nodeb_payload[2] = (uint8_t)b_item->valuedouble;
+                        nodeb_payload_len = 3;
+                    }
+                }
+            }
+            if (nodeb_payload_len == 0) {
+                ESP_LOGW(TAG, "CMD nodeb: node=0x%04x %s skipped: missing/invalid payload",
+                         (unsigned)short_addr, command_name);
+                cJSON_Delete(root);
+                return;
+            }
+            uint8_t nodeb_cmd = 0xFF;
+            if (strcmp(command_name, "relay") == 0) {
+                nodeb_cmd = RF_NODEB_CMD_RELAY;
+            } else if (strcmp(command_name, "buzzer") == 0) {
+                nodeb_cmd = RF_NODEB_CMD_BUZZER;
+            } else if (strcmp(command_name, "fan") == 0) {
+                nodeb_cmd = RF_NODEB_CMD_FAN;
+            } else if (strcmp(command_name, "servo") == 0) {
+                nodeb_cmd = RF_NODEB_CMD_SERVO;
+            } else if (strcmp(command_name, "ws2812") == 0) {
+                nodeb_cmd = RF_NODEB_CMD_WS2812;
+            }
+            ESP_LOGI(TAG, "CMD nodeb: node=0x%04x %s cmd=0x%02x payload=%u,%u,%u len=%u",
+                     (unsigned)short_addr, command_name, nodeb_cmd,
+                     (unsigned)nodeb_payload[0], (unsigned)nodeb_payload[1],
+                     (unsigned)nodeb_payload[2], (unsigned)nodeb_payload_len);
+            esp_err_t err = rf_power_controller_send_nodeb_cmd(
+                short_addr, nodeb_cmd, nodeb_payload, nodeb_payload_len);
+            if (err == ESP_OK) {
+                gateway_publish_cmd_ack(short_addr, request_id, command_name,
+                                        "success");
+            } else {
+                gateway_publish_cmd_ack(short_addr, request_id, command_name,
+                                        "failed");
             }
             cJSON_Delete(root);
             return;
@@ -2740,6 +2887,12 @@ static void zb_handle_app_event(const zb_app_event_t *event)
         zb_handle_report_event(event);
     } else if (event->type == ZB_APP_EVENT_LEAVE) {
         zb_handle_leave_event(event);
+    } else if (event->type == ZB_APP_EVENT_OPEN_NETWORK) {
+        if (esp_zb_bdb_open_network(180) == ESP_OK) {
+            ESP_LOGI(TAG, "Zigbee: permit join opened for 180s");
+        } else {
+            ESP_LOGE(TAG, "Zigbee: permit join open failed");
+        }
     } else {
         ESP_LOGW(TAG, "Zigbee: unexpected business event type=%d",
                  (int)event->type);

@@ -61,6 +61,22 @@ void rf_power_controller_send_report_interval(uint16_t addr,
                                                uint16_t interval_x10s,
                                                const char *request_id);
 
+/* Node-B actuator forwarding (2026-11-01).
+ * Command codes: 0x20 relay, 0x21 buzzer, 0x22 fan, 0x23 servo,
+ * 0x24 WS2812 (R,G,B), 0x25 audio (reserved).
+ * Payload bytes are copied verbatim into frame bytes [5..7].
+ */
+#define RF_NODEB_CMD_RELAY   0x20
+#define RF_NODEB_CMD_BUZZER  0x21
+#define RF_NODEB_CMD_FAN     0x22
+#define RF_NODEB_CMD_SERVO   0x23
+#define RF_NODEB_CMD_WS2812 0x24
+#define RF_NODEB_CMD_AUDIO  0x25
+
+esp_err_t rf_power_controller_send_nodeb_cmd(uint16_t addr, uint8_t cmd,
+                                             const uint8_t *payload,
+                                             size_t payload_len);
+
 #if defined(RF_COMMAND_QUEUE_ENABLED) && RF_COMMAND_QUEUE_ENABLED
 esp_err_t rf_power_controller_local_console_start(void);
 #endif

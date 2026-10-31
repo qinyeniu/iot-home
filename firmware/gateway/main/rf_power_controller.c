@@ -1332,6 +1332,86 @@ void rf_power_controller_send_report_interval(uint16_t addr,
              esp_err_to_name(err));
 }
 
+// Node-B actuator forwarding (2026-11-01). Node-B (iot-home-switch-node)
+// uses private cluster 0xFC10 / endpoint 10 with an 8-byte V2 frame:
+//   [0]=R [1]=F [2]=2 [3]=cmd [4]=seq [5..7]=payload
+// Command codes: 0x20 relay, 0x21 buzzer, 0x22 fan, 0x23 servo, 0x24 WS2812.
+esp_err_t rf_power_controller_send_nodeb_cmd(uint16_t addr, uint8_t cmd,
+                                             const uint8_t *payload,
+                                             size_t payload_len)
+{
+    if (addr == 0) {
+        ESP_LOGW(TAG, "RF nodeb: cmd=0x%02x skipped: no active node", cmd);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (payload == NULL && payload_len > 0) {
+        ESP_LOGW(TAG, "RF nodeb: cmd=0x%02x skipped: null payload", cmd);
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (payload_len > 3) {
+        ESP_LOGW(TAG, "RF nodeb: cmd=0x%02x skipped: payload_len=%u > 3",
+                 cmd, (unsigned)payload_len);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t seq = 0;
+    taskENTER_CRITICAL(&s_rf_power_lock);
+    seq = ++s_rf_packet_sequence;
+    if (seq == 0 || seq >= 0x80) {
+        seq = 1;
+        s_rf_packet_sequence = 1;
+    }
+    taskEXIT_CRITICAL(&s_rf_power_lock);
+
+    uint8_t asdu[IOT_RF_PACKET_V2_LEN] = {
+        IOT_RF_PACKET_MAGIC0,
+        IOT_RF_PACKET_MAGIC1,
+        IOT_RF_PACKET_V2_VERSION,
+        cmd,
+        seq,
+        0, 0, 0,
+    };
+    for (size_t i = 0; i < payload_len && i < 3; i++) {
+        asdu[5 + i] = payload[i];
+    }
+
+    esp_zb_apsde_data_req_t req = {
+        .dst_addr_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
+        .dst_addr.addr_short = addr,
+        .dst_endpoint = RF_ZB_ENDPOINT,
+        .profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .cluster_id = RF_POWER_CLUSTER_ID,
+        .src_endpoint = RF_ZB_ENDPOINT,
+        .asdu_length = sizeof(asdu),
+        .asdu = asdu,
+        .tx_options = ESP_ZB_APSDE_TX_OPT_SECURITY_ENABLED |
+                       ESP_ZB_APSDE_TX_OPT_ACK_TX,
+        .use_alias = false,
+        .alias_src_addr = 0,
+        .alias_seq_num = 0,
+        .radius = 10,
+    };
+
+    if (!esp_zb_is_started()) {
+        ESP_LOGW(TAG, "RF nodeb -> node=0x%04x cmd=0x%02x skipped: stack not started",
+                 (unsigned)addr, cmd);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!esp_zb_lock_acquire(portMAX_DELAY)) {
+        ESP_LOGW(TAG, "RF nodeb -> node=0x%04x cmd=0x%02x skipped: lock unavailable",
+                 (unsigned)addr, cmd);
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t err = esp_zb_aps_data_request(&req);
+    esp_zb_lock_release();
+
+    ESP_LOGI(TAG, "RF nodeb -> node=0x%04x cmd=0x%02x payload=%u,%u,%u seq=%u: %s",
+             (unsigned)addr, cmd,
+             (unsigned)asdu[5], (unsigned)asdu[6], (unsigned)asdu[7], seq,
+             esp_err_to_name(err));
+    return err;
+}
+
 #if !defined(RF_COMMAND_QUEUE_ENABLED) || !RF_COMMAND_QUEUE_ENABLED
 
 void rf_power_controller_mqtt_query(const char *request_id)

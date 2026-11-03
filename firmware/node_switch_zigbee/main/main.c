@@ -422,6 +422,10 @@ static void zigbee_task(void *arg)
     esp_zb_set_rx_on_when_idle(true);
 
     ESP_ERROR_CHECK(esp_zb_set_primary_network_channel_set(SWITCH_CHANNEL_MASK));
+    /* Lab prototype: do not request a fresh TCLK exchange.
+     * The coordinator may be unable to complete it, which previously
+     * removed this node from the network shortly after joining. */
+    esp_zb_secur_link_key_exchange_required_set(false);
     ESP_ERROR_CHECK(esp_zb_start(false));
     esp_zb_stack_main_loop();
 }

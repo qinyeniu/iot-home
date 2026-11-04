@@ -115,6 +115,7 @@ Select-String tools\com6_serial_verify_20261104.log -Pattern 'rst:|Guru|assert|a
 - 原因：MG90S 红线接电脑 USB 5V，USB 口供电能力不足；动作会拉垮电压，导致节点复位、网关 WiFi 掉线。
 - 禁止：不得再发送舵机命令，不得用临时断开舵机 5V 红线的方式绕过，也不得把 2000/1500us 缺失解释为代码问题。
 - 恢复条件：用户使用电池/独立 5V（≥2A）给舵机供电，并明确通知可以继续。
+- 代码约束：`tools/_mqtt_verify_nodeb_actuators_slow.py` 与 `tools/_mqtt_nodeb_safe_state.py` 默认跳过舵机；只有满足恢复条件后才可显式加 `--include-servo`。
 
 ## 7. 硬性禁止
 

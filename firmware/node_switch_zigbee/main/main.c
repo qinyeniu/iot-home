@@ -371,6 +371,8 @@ static void onoff_report_task(void *arg)
     }
 }
 
+static void schedule_rejoin(const char *reason, uint32_t delay_ms);
+
 static void bdb_steering_cb(uint8_t mode_mask)
 {
     if (s_join_settled) {
@@ -378,7 +380,25 @@ static void bdb_steering_cb(uint8_t mode_mask)
         return;
     }
     s_rejoin_pending = false;
-    ESP_ERROR_CHECK(esp_zb_bdb_start_top_level_commissioning(mode_mask));
+    esp_err_t err = esp_zb_bdb_start_top_level_commissioning(mode_mask);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "steering start failed: %s", esp_err_to_name(err));
+        schedule_rejoin("steering start failed", 5000);
+    }
+}
+
+static void schedule_rejoin(const char *reason, uint32_t delay_ms)
+{
+    if (s_rejoin_pending) {
+        return;
+    }
+    s_join_settled = false;
+    s_rejoin_pending = true;
+    esp_zb_set_tx_power(-10);
+    ESP_LOGW(TAG, "%s; retry steering at -10 dBm in %lu ms",
+             reason, (unsigned long)delay_ms);
+    esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
+                           ESP_ZB_BDB_MODE_NETWORK_STEERING, delay_ms);
 }
 
 void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
@@ -403,14 +423,11 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                 ESP_LOGI(TAG, "rebooted with prior Zigbee state");
                 esp_zb_set_tx_power(0);
             } else {
-                ESP_LOGW(TAG, "prior Zigbee state has no usable short address; rejoin");
-                esp_zb_set_tx_power(-10);
-                s_rejoin_pending = true;
-                esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
-                                       ESP_ZB_BDB_MODE_NETWORK_STEERING, 2000);
+                schedule_rejoin("prior Zigbee state has no usable short address", 2000);
             }
         } else {
             ESP_LOGE(TAG, "device start failed: %s", esp_err_to_name(err_status));
+            schedule_rejoin("device start failed", 5000);
         }
         break;
     case ESP_ZB_BDB_SIGNAL_STEERING:
@@ -446,23 +463,12 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                 ESP_LOGW(TAG, "provisional association accepted bdb=%d", (int)bdb_status);
             } else {
                 ESP_LOGW(TAG, "retry steering in 5 seconds");
-                s_join_settled = false;
-                s_rejoin_pending = true;
-                esp_zb_set_tx_power(-10);
-                esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
-                                       ESP_ZB_BDB_MODE_NETWORK_STEERING, 5000);
+                schedule_rejoin("steering failed", 5000);
             }
         }
         break;
     case ESP_ZB_ZDO_DEVICE_UNAVAILABLE:
-        if (!s_rejoin_pending) {
-            s_join_settled = false;
-            s_rejoin_pending = true;
-            esp_zb_set_tx_power(-10);
-            ESP_LOGW(TAG, "parent unavailable; rejoin at -10 dBm in 2 seconds");
-            esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
-                                   ESP_ZB_BDB_MODE_NETWORK_STEERING, 2000);
-        }
+        schedule_rejoin("parent unavailable", 2000);
         break;
     default:
         ESP_LOGI(TAG, "signal=%s(0x%x) status=%s",

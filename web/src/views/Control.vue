@@ -86,7 +86,9 @@ async function loadDevices() {
   if (fromQuery) {
     deviceId.value = fromQuery
   } else if (validDevices.value.length > 0) {
-    const preferred = validDevices.value.find((d) => d.type !== 'gateway') || validDevices.value[0]
+    const preferred = validDevices.value.find((d) => d.id.endsWith('-zb-c49d'))
+      || validDevices.value.find((d) => d.type !== 'gateway')
+      || validDevices.value[0]
     deviceId.value = preferred.id
   }
   loadStatus()

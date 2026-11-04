@@ -33,7 +33,12 @@ export function displayName(device) {
  */
 const LEGACY_TEST_DEVICE_PATTERNS = [
   /^gw-001-sensor-01$/,
-  /^gw-001-combined-01$/
+  /^gw-001-combined-01$/,
+  // 节点 B 历史短地址；当前有效地址为 gw-001-zb-c49d
+  /^gw-001-zb-1557$/,
+  /^gw-001-zb-162a$/,
+  // 节点 A 历史短地址；当前有效地址为 gw-001-zb-82cb
+  /^gw-001-zb-2b6a$/
 ]
 
 export function isValidDevice(device) {

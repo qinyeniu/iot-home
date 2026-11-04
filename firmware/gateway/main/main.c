@@ -882,6 +882,9 @@ static void zigbee_task(void *arg)
     
     esp_zb_init(&zb_cfg);
 
+    /* Lab prototype: allow node B to remain joined even when TCLK exchange cannot complete. */
+    esp_zb_secur_link_key_exchange_required_set(false);
+
     esp_zb_set_primary_network_channel_set(ESP_ZB_CHANNEL_MASK);
     if (!s_network_formed) {
         // Re-formation after an explicit pairing-state reset preserves the

@@ -317,6 +317,7 @@ static bool rf_aps_indication_cb(esp_zb_apsde_data_ind_t ind)
 
 /* ================= Zigbee ================= */
 static volatile bool s_join_settled = false;
+static volatile bool s_rejoin_pending = false;
 
 static bool short_address_is_usable(uint16_t short_addr)
 {
@@ -326,12 +327,57 @@ static bool short_address_is_usable(uint16_t short_addr)
            short_addr != 0xfffe;
 }
 
+/* Keep the gateway's last_seen cache fresh and publish the real relay state.
+ * The gateway rejects actuator commands for nodes whose last report is stale. */
+static void onoff_report_task(void *arg)
+{
+    (void)arg;
+
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(10000));
+
+        if (!esp_zb_lock_acquire(pdMS_TO_TICKS(1000))) {
+            ESP_LOGW(TAG, "ONOFF report skipped: Zigbee lock unavailable");
+            continue;
+        }
+
+        uint16_t short_addr = esp_zb_get_short_address();
+        if (!short_address_is_usable(short_addr)) {
+            esp_zb_lock_release();
+            continue;
+        }
+
+        esp_zb_zcl_report_attr_cmd_t req = {
+            .zcl_basic_cmd = {
+                .dst_addr_u.addr_short = COORDINATOR_SHORT_ADDR,
+                .dst_endpoint = EP_SENSOR,
+                .src_endpoint = SWITCH_ENDPOINT,
+            },
+            .address_mode = ESP_ZB_APS_ADDR_MODE_16_ENDP_PRESENT,
+            .clusterID = ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+            .direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_CLI,
+            .manuf_specific = 0,
+            .manuf_code = 0,
+            .attributeID = ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID,
+        };
+        esp_err_t err = esp_zb_zcl_report_attr_cmd_req(&req);
+        esp_zb_lock_release();
+
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "ONOFF report sent short=0x%04hx", short_addr);
+        } else {
+            ESP_LOGW(TAG, "ONOFF report failed: %s", esp_err_to_name(err));
+        }
+    }
+}
+
 static void bdb_steering_cb(uint8_t mode_mask)
 {
     if (s_join_settled) {
         ESP_LOGW(TAG, "ignore stale steering request after association");
         return;
     }
+    s_rejoin_pending = false;
     ESP_ERROR_CHECK(esp_zb_bdb_start_top_level_commissioning(mode_mask));
 }
 
@@ -352,8 +398,16 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             if (esp_zb_bdb_is_factory_new()) {
                 ESP_LOGI(TAG, "factory-new: scan and join on channel 26");
                 ESP_ERROR_CHECK(esp_zb_bdb_start_top_level_commissioning(ESP_ZB_BDB_MODE_NETWORK_STEERING));
-            } else {
+            } else if (short_address_is_usable(esp_zb_get_short_address())) {
+                s_join_settled = true;
                 ESP_LOGI(TAG, "rebooted with prior Zigbee state");
+                esp_zb_set_tx_power(0);
+            } else {
+                ESP_LOGW(TAG, "prior Zigbee state has no usable short address; rejoin");
+                esp_zb_set_tx_power(-10);
+                s_rejoin_pending = true;
+                esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
+                                       ESP_ZB_BDB_MODE_NETWORK_STEERING, 2000);
             }
         } else {
             ESP_LOGE(TAG, "device start failed: %s", esp_err_to_name(err_status));
@@ -362,6 +416,8 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
     case ESP_ZB_BDB_SIGNAL_STEERING:
         if (err_status == ESP_OK) {
             s_join_settled = true;
+            s_rejoin_pending = false;
+            esp_zb_set_tx_power(0);
             esp_zb_scheduler_alarm_cancel((esp_zb_callback_t)bdb_steering_cb,
                                           ESP_ZB_BDB_MODE_NETWORK_STEERING);
             esp_zb_ieee_addr_t ext_pan;
@@ -383,14 +439,29 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                  bdb_status == ESP_ZB_BDB_STATUS_ON_A_NETWORK) &&
                 short_address_is_usable(short_addr)) {
                 s_join_settled = true;
+                s_rejoin_pending = false;
+                esp_zb_set_tx_power(0);
                 esp_zb_scheduler_alarm_cancel((esp_zb_callback_t)bdb_steering_cb,
                                               ESP_ZB_BDB_MODE_NETWORK_STEERING);
                 ESP_LOGW(TAG, "provisional association accepted bdb=%d", (int)bdb_status);
             } else {
                 ESP_LOGW(TAG, "retry steering in 5 seconds");
+                s_join_settled = false;
+                s_rejoin_pending = true;
+                esp_zb_set_tx_power(-10);
                 esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
                                        ESP_ZB_BDB_MODE_NETWORK_STEERING, 5000);
             }
+        }
+        break;
+    case ESP_ZB_ZDO_DEVICE_UNAVAILABLE:
+        if (!s_rejoin_pending) {
+            s_join_settled = false;
+            s_rejoin_pending = true;
+            esp_zb_set_tx_power(-10);
+            ESP_LOGW(TAG, "parent unavailable; rejoin at -10 dBm in 2 seconds");
+            esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
+                                   ESP_ZB_BDB_MODE_NETWORK_STEERING, 2000);
         }
         break;
     default:
@@ -422,6 +493,7 @@ static void zigbee_task(void *arg)
     esp_zb_set_rx_on_when_idle(true);
 
     ESP_ERROR_CHECK(esp_zb_set_primary_network_channel_set(SWITCH_CHANNEL_MASK));
+    esp_zb_set_tx_power(-10);
     /* Lab prototype: do not request a fresh TCLK exchange.
      * The coordinator may be unable to complete it, which previously
      * removed this node from the network shortly after joining. */
@@ -442,4 +514,5 @@ void app_main(void)
 
     ESP_LOGI(TAG, "IoT Node-B starting; relay OFF, buzzer OFF, fan STOP, servo 90deg, RGB OFF");
     xTaskCreate(zigbee_task, "zb_nodeb", 8192, NULL, 5, NULL);
+    xTaskCreate(onoff_report_task, "zb_onoff_report", 4096, NULL, 4, NULL);
 }

@@ -2978,6 +2978,7 @@ void app_main(void)
     ESP_LOGI(TAG, "=============================");
     ESP_LOGI(TAG, "IoT-Home Gateway v3.0 (Zigbee)");
     ESP_LOGI(TAG, "=============================");
+    esp_log_level_set("wifi", ESP_LOG_ERROR);
     
     // NVS
     esp_err_t ret = nvs_flash_init();

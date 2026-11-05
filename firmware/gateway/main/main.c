@@ -1392,6 +1392,17 @@ static void wifi_start(void)
         goto cleanup;
     }
 
+    err = esp_wifi_set_bandwidth(WIFI_IF_STA, WIFI_BW_HT20);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "WiFi set HT20 failed: %s", esp_err_to_name(err));
+    }
+    err = esp_wifi_set_max_tx_power(8);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "WiFi set max TX power failed: %s", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(TAG, "WiFi constrained: HT20, max TX 2 dBm");
+    }
+
     // The STA must be started before changing default scan timing. A longer
     // active scan helps in crowded 2.4GHz environments and on channels 12/13.
     err = iot_wifi_sta_set_scan_timing(300, 30);

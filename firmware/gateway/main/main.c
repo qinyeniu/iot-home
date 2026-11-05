@@ -465,7 +465,7 @@ static iot_ssd1306_t s_oled;
 // window before starting Wi-Fi/MQTT. Gateways without a known child still
 // bring Wi-Fi up immediately, so cloud recovery is not delayed in normal
 // gateway-only operation.
-#define ZB_REJOIN_QUIET_TIMEOUT_MS           120000
+#define ZB_REJOIN_QUIET_TIMEOUT_MS           30000
 #define ZB_REJOIN_QUIET_SAMPLE_EXTRA_MS       30000
 
 void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)

@@ -394,8 +394,8 @@ static void schedule_rejoin(const char *reason, uint32_t delay_ms)
     }
     s_join_settled = false;
     s_rejoin_pending = true;
-    esp_zb_set_tx_power(-10);
-    ESP_LOGW(TAG, "%s; retry steering at -10 dBm in %lu ms",
+    esp_zb_set_tx_power(8);
+    ESP_LOGW(TAG, "%s; retry steering at +8 dBm in %lu ms",
              reason, (unsigned long)delay_ms);
     esp_zb_scheduler_alarm((esp_zb_callback_t)bdb_steering_cb,
                            ESP_ZB_BDB_MODE_NETWORK_STEERING, delay_ms);
@@ -421,7 +421,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             } else if (short_address_is_usable(esp_zb_get_short_address())) {
                 s_join_settled = true;
                 ESP_LOGI(TAG, "rebooted with prior Zigbee state");
-                esp_zb_set_tx_power(0);
+                esp_zb_set_tx_power(8);
             } else {
                 schedule_rejoin("prior Zigbee state has no usable short address", 2000);
             }
@@ -434,7 +434,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         if (err_status == ESP_OK) {
             s_join_settled = true;
             s_rejoin_pending = false;
-            esp_zb_set_tx_power(0);
+            esp_zb_set_tx_power(8);
             esp_zb_scheduler_alarm_cancel((esp_zb_callback_t)bdb_steering_cb,
                                           ESP_ZB_BDB_MODE_NETWORK_STEERING);
             esp_zb_ieee_addr_t ext_pan;
@@ -457,7 +457,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                 short_address_is_usable(short_addr)) {
                 s_join_settled = true;
                 s_rejoin_pending = false;
-                esp_zb_set_tx_power(0);
+                esp_zb_set_tx_power(8);
                 esp_zb_scheduler_alarm_cancel((esp_zb_callback_t)bdb_steering_cb,
                                               ESP_ZB_BDB_MODE_NETWORK_STEERING);
                 ESP_LOGW(TAG, "provisional association accepted bdb=%d", (int)bdb_status);
@@ -499,7 +499,7 @@ static void zigbee_task(void *arg)
     esp_zb_set_rx_on_when_idle(true);
 
     ESP_ERROR_CHECK(esp_zb_set_primary_network_channel_set(SWITCH_CHANNEL_MASK));
-    esp_zb_set_tx_power(-10);
+    esp_zb_set_tx_power(8);
     /* Lab prototype: do not request a fresh TCLK exchange.
      * The coordinator may be unable to complete it, which previously
      * removed this node from the network shortly after joining. */

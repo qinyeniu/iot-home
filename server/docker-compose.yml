@@ -6,6 +6,11 @@ services:
     image: eclipse-mosquitto:2.0
     container_name: iot-mosquitto
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "1883:1883"
       - "9001:9001"
@@ -35,6 +40,11 @@ services:
     image: mysql:8.0
     container_name: iot-mysql
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "3307:3306"
     environment:
@@ -62,6 +72,11 @@ services:
       dockerfile: Dockerfile
     container_name: iot-backend
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     stop_grace_period: 25s
     ports:
       - "8000:8000"
@@ -110,6 +125,11 @@ services:
     image: grafana/grafana:11.2.0
     container_name: iot-grafana
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     ports:
       - "3000:3000"
     environment:

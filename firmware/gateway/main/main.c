@@ -1396,11 +1396,11 @@ static void wifi_start(void)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "WiFi set HT20 failed: %s", esp_err_to_name(err));
     }
-    err = esp_wifi_set_max_tx_power(8);
+    err = esp_wifi_set_max_tx_power(32);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "WiFi set max TX power failed: %s", esp_err_to_name(err));
     } else {
-        ESP_LOGI(TAG, "WiFi constrained: HT20, max TX 2 dBm");
+        ESP_LOGI(TAG, "WiFi constrained: HT20, max TX 8 dBm");
     }
 
     // The STA must be started before changing default scan timing. A longer

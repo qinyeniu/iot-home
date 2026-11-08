@@ -50,6 +50,7 @@ typedef enum {
     IOT_PROV_ERR_MQTT_CONNECT_FAILED,
     IOT_PROV_ERR_TLS_NOT_CONFIGURED,
     IOT_PROV_ERR_RATE_LIMITED,
+    IOT_PROV_ERR_QUEUE_FULL,
     IOT_PROV_ERR_TEST_ACTIVE,
     IOT_PROV_ERR_TEST_NOT_FOUND,
     IOT_PROV_ERR_TEST_EXPIRED,
@@ -90,6 +91,11 @@ typedef struct {
     char mqtt_password[65];
     char mqtt_client_id[65];
 } iot_prov_bundle_t;
+
+typedef struct {
+    char ssid[IOT_PROV_AP_SSID_MAX_LEN + 1];
+    char password[64];
+} iot_prov_wifi_test_config_t;
 
 typedef struct {
     iot_prov_error_t code;
@@ -217,6 +223,18 @@ iot_prov_error_t iot_prov_start_queued(
     iot_prov_session_t *session,
     const char *test_id,
     uint32_t now_ms);
+
+/**
+ * Copy the queued candidate Wi-Fi configuration for the worker.
+ *
+ * This is valid only in the queued state. The caller must clear the returned
+ * RAM copy after installing it into the Wi-Fi driver.
+ */
+iot_prov_error_t iot_prov_copy_wifi_test_config(
+    iot_prov_session_t *session,
+    const char *test_id,
+    uint32_t now_ms,
+    iot_prov_wifi_test_config_t *config);
 
 /** Report the Wi-Fi test result for the active test. */
 iot_prov_error_t iot_prov_note_wifi_result(

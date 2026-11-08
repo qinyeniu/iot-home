@@ -23,6 +23,7 @@ static void test_got_ip(void)
     CHECK(iot_prov_wifi_event_build("tmp-0001", 1U, &input, &output) ==
           IOT_PROV_WIFI_EVENT_ADAPTER_OK);
     CHECK(output.error == IOT_PROV_OK);
+    CHECK(output.command.wifi_error == IOT_PROV_OK);
     CHECK(output.command.type == IOT_PROV_COMMAND_WIFI_EVENT);
     CHECK(output.command.wifi_event == IOT_PROV_WIFI_EVENT_GOT_IP);
     CHECK(output.command.owner_generation == 1U);
@@ -39,6 +40,7 @@ static void test_connected(void)
     CHECK(iot_prov_wifi_event_build("tmp-0001", 1U, &input, &output) ==
           IOT_PROV_WIFI_EVENT_ADAPTER_OK);
     CHECK(output.error == IOT_PROV_OK);
+    CHECK(output.command.wifi_error == IOT_PROV_OK);
     CHECK(output.command.type == IOT_PROV_COMMAND_WIFI_EVENT);
     CHECK(output.command.wifi_event == IOT_PROV_WIFI_EVENT_CONNECTED);
     CHECK(output.command.owner_generation == 1U);
@@ -77,6 +79,7 @@ static void test_disconnect_mapping(void)
         CHECK(iot_prov_wifi_event_build("tmp-0001", 1U, &input, &output) ==
               IOT_PROV_WIFI_EVENT_ADAPTER_OK);
         CHECK(output.error == cases[index].expected);
+        CHECK(output.command.wifi_error == cases[index].expected);
         CHECK(output.command.type == IOT_PROV_COMMAND_WIFI_EVENT);
         CHECK(output.command.wifi_event == IOT_PROV_WIFI_EVENT_DISCONNECTED);
         CHECK(output.command.owner_generation == 1U);

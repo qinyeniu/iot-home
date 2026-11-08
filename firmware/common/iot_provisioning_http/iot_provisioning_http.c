@@ -99,6 +99,8 @@ static const char *error_name(iot_prov_error_t code)
             return "TLS_NOT_CONFIGURED";
         case IOT_PROV_ERR_RATE_LIMITED:
             return "RATE_LIMITED";
+        case IOT_PROV_ERR_QUEUE_FULL:
+            return "QUEUE_FULL";
         case IOT_PROV_ERR_TEST_ACTIVE:
             return "TEST_ACTIVE";
         case IOT_PROV_ERR_TEST_NOT_FOUND:
@@ -326,6 +328,8 @@ static uint16_t status_for_begin_error(iot_prov_error_t error)
     switch (error) {
         case IOT_PROV_ERR_RATE_LIMITED:
             return 429;
+        case IOT_PROV_ERR_QUEUE_FULL:
+            return 503;
         case IOT_PROV_ERR_TEST_ACTIVE:
         case IOT_PROV_ERR_INVALID_STATE:
         case IOT_PROV_ERR_TEST_EXPIRED:
@@ -463,8 +467,8 @@ static iot_prov_error_t handle_test(
         return IOT_PROV_OK;
     }
 
-    error = iot_prov_begin_after_rate_limit_ex(&adapter->session, &session_request, test_id,
-                              request->now_ms, &detail);
+    error = iot_prov_queue_test_after_rate_limit_ex(
+        &adapter->session, &session_request, test_id, request->now_ms, &detail);
     if (error != IOT_PROV_OK) {
         memset(&session_request, 0, sizeof(session_request));
         (void)send_json(response, status_for_begin_error(error),
@@ -473,11 +477,24 @@ static iot_prov_error_t handle_test(
     }
     memset(&session_request, 0, sizeof(session_request));
 
+    if (adapter->test_enqueued_handler != NULL) {
+        error = adapter->test_enqueued_handler(
+            test_id, adapter->command_context);
+        if (error != IOT_PROV_OK) {
+            (void)iot_prov_cancel(&adapter->session, test_id,
+                                  request->now_ms);
+            (void)send_json(response,
+                            status_for_begin_error(error),
+                            error_body(error, IOT_PROV_FIELD_NONE));
+            return IOT_PROV_OK;
+        }
+    }
+
     {
         cJSON *accepted = cJSON_CreateObject();
 
         cJSON_AddStringToObject(accepted, "test_id", test_id);
-        cJSON_AddStringToObject(accepted, "state", "testing");
+        cJSON_AddStringToObject(accepted, "state", "queued");
         (void)send_json(response, 202, accepted);
     }
     return IOT_PROV_OK;
@@ -639,6 +656,16 @@ static iot_prov_error_t handle_cancel(
         release_json(adapter, root);
     }
 
+    if (adapter->cancel_handler != NULL) {
+        error = adapter->cancel_handler(test_id_arg,
+                                        adapter->command_context);
+        if (error != IOT_PROV_OK) {
+            (void)send_json(response, 503,
+                            error_body(error, IOT_PROV_FIELD_NONE));
+            return IOT_PROV_OK;
+        }
+    }
+
     error = iot_prov_cancel(&adapter->session, test_id_arg,
                             request->now_ms);
     if (error == IOT_PROV_ERR_INVALID_STATE) {
@@ -756,6 +783,21 @@ iot_prov_error_t iot_http_set_commit_handler(
     }
     adapter->commit_handler = handler;
     adapter->commit_context = context;
+    return IOT_PROV_OK;
+}
+
+iot_prov_error_t iot_http_set_test_handlers(
+    iot_http_adapter_t *adapter,
+    iot_http_test_enqueued_handler_t enqueue_handler,
+    iot_http_cancel_handler_t cancel_handler,
+    void *context)
+{
+    if (adapter == NULL || !adapter->initialized) {
+        return IOT_PROV_ERR_INVALID_ARG;
+    }
+    adapter->test_enqueued_handler = enqueue_handler;
+    adapter->cancel_handler = cancel_handler;
+    adapter->command_context = context;
     return IOT_PROV_OK;
 }
 

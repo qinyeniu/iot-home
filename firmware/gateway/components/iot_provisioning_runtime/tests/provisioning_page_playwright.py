@@ -48,7 +48,7 @@ def main() -> None:
         route.fulfill(
             status=202,
             content_type="application/json",
-            body=json.dumps({"test_id": "tmp-ui0001", "state": "testing"}),
+            body=json.dumps({"test_id": "tmp-ui0001", "state": "queued"}),
         )
 
     def commit_route(route):

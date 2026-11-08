@@ -10,6 +10,7 @@
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
 #include "iot_provisioning_runtime_http.h"
+#include "iot_provisioning_runtime_worker.h"
 #endif
 
 static bool s_initialized;
@@ -108,7 +109,16 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
     }
     s_wifi_started = true;
 
-    ret = iot_provisioning_runtime_http_start(ssid, "mvp-1", s_ap_netif);
+    ret = iot_provisioning_runtime_http_start(
+        ssid, "mvp-1", s_ap_netif,
+        iot_provisioning_runtime_worker_enqueue_test,
+        iot_provisioning_runtime_worker_cancel_test, NULL);
+    if (ret != ESP_OK) {
+        (void)runtime_platform_stop();
+        return ret;
+    }
+
+    ret = iot_provisioning_runtime_worker_start();
     if (ret != ESP_OK) {
         (void)runtime_platform_stop();
         return ret;
@@ -120,6 +130,11 @@ static esp_err_t runtime_platform_stop(void)
 {
     esp_err_t first_error = ESP_OK;
     esp_err_t ret;
+
+    ret = iot_provisioning_runtime_worker_stop();
+    if (first_error == ESP_OK) {
+        first_error = ret;
+    }
 
     ret = iot_provisioning_runtime_http_stop();
     if (first_error == ESP_OK) {

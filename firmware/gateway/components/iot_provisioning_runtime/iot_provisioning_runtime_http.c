@@ -8,6 +8,7 @@
 #include "esp_http_server.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "freertos/semphr.h"
 #include "iot_provisioning_http.h"
 #include "lwip/sockets.h"
 
@@ -19,6 +20,8 @@ extern const uint8_t iot_provisioning_page_html_end[]
 static httpd_handle_t s_server;
 static iot_http_adapter_t s_adapter;
 static esp_netif_t *s_ap_netif;
+static StaticSemaphore_t s_lock_buffer;
+static SemaphoreHandle_t s_lock;
 
 static bool generate_test_id(char *test_id, size_t capacity, void *context)
 {
@@ -84,6 +87,8 @@ static const char *response_status_text(uint16_t status_code)
         return "429 Too Many Requests";
     case 501:
         return "501 Not Implemented";
+    case 503:
+        return "503 Service Unavailable";
     default:
         return "500 Internal Server Error";
     }
@@ -184,8 +189,19 @@ static esp_err_t api_handler(httpd_req_t *request)
     }
     adapter_request.body = body;
 
-    if (iot_http_dispatch(&s_adapter, &adapter_request, &adapter_response) !=
-        IOT_PROV_OK) {
+    if (!iot_provisioning_runtime_http_lock()) {
+        if (body != NULL) {
+            memset(body, 0, request->content_len + 1U);
+            free(body);
+        }
+        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
+                                   "provisioning lock failed");
+    }
+    const iot_prov_error_t dispatch_result = iot_http_dispatch(
+        &s_adapter, &adapter_request, &adapter_response);
+    iot_provisioning_runtime_http_unlock();
+
+    if (dispatch_result != IOT_PROV_OK) {
         if (body != NULL) {
             memset(body, 0, request->content_len + 1U);
             free(body);
@@ -252,7 +268,10 @@ static esp_err_t register_routes(void)
 esp_err_t iot_provisioning_runtime_http_start(
     const char *ap_ssid,
     const char *firmware_version,
-    esp_netif_t *ap_netif)
+    esp_netif_t *ap_netif,
+    iot_http_test_enqueued_handler_t enqueue_handler,
+    iot_http_cancel_handler_t cancel_handler,
+    void *command_context)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     esp_err_t ret;
@@ -263,6 +282,12 @@ esp_err_t iot_provisioning_runtime_http_start(
     if (s_server != NULL) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (s_lock == NULL) {
+        s_lock = xSemaphoreCreateRecursiveMutexStatic(&s_lock_buffer);
+        if (s_lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
 
     ret = iot_http_adapter_init(&s_adapter, ap_ssid, firmware_version,
                                 generate_test_id, NULL, NULL, NULL) ==
@@ -271,6 +296,12 @@ esp_err_t iot_provisioning_runtime_http_start(
               : ESP_FAIL;
     if (ret != ESP_OK) {
         return ret;
+    }
+    if (iot_http_set_test_handlers(&s_adapter, enqueue_handler,
+                                   cancel_handler, command_context) !=
+        IOT_PROV_OK) {
+        memset(&s_adapter, 0, sizeof(s_adapter));
+        return ESP_FAIL;
     }
 
     s_ap_netif = ap_netif;
@@ -303,6 +334,27 @@ esp_err_t iot_provisioning_runtime_http_stop(void)
         s_server = NULL;
     }
     s_ap_netif = NULL;
-    memset(&s_adapter, 0, sizeof(s_adapter));
+    if (iot_provisioning_runtime_http_lock()) {
+        memset(&s_adapter, 0, sizeof(s_adapter));
+        iot_provisioning_runtime_http_unlock();
+    }
     return ret;
+}
+
+iot_http_adapter_t *iot_provisioning_runtime_http_adapter(void)
+{
+    return s_adapter.initialized ? &s_adapter : NULL;
+}
+
+bool iot_provisioning_runtime_http_lock(void)
+{
+    return s_lock != NULL &&
+           xSemaphoreTakeRecursive(s_lock, portMAX_DELAY) == pdTRUE;
+}
+
+void iot_provisioning_runtime_http_unlock(void)
+{
+    if (s_lock != NULL) {
+        (void)xSemaphoreGiveRecursive(s_lock);
+    }
 }

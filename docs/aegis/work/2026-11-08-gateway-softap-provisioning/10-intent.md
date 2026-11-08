@@ -2,8 +2,8 @@
 
 ## Requested Outcome
 
-按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1、Task 2 和 Task 3
-已完成，下一步执行 Task 4 的串行 worker 与候选 Wi-Fi 测试。
+按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 4 已完成，
+下一步执行 Task 5 的候选 MQTT 测试。
 
 ## Parent Plan
 
@@ -20,18 +20,18 @@
 
 ## Scope
 
-- 新增内嵌配网页面，表单字段与最终 API 契约一致。
-- 新增 `/`、`/api/provision/status`、`/test`、`/commit`、`/cancel` 路由。
-- HTTP 响应统一设置 `Cache-Control: no-store`。
-- HTTP socket 仅绑定 SoftAP netif。
-- 页面使用真实 fetch 轮询，不保留模拟测试/保存定时器。
-- 主机检查页面契约，并通过现有 HTTP adapter 验证四个 API 路由。
+- 新增串行 provisioning worker 和静态深度 2 命令队列。
+- `/test` 进入 queued，worker 独占处理 START/CANCEL/WIFI_EVENT/TIMER_TICK。
+- 使用 20 秒阶段超时、Wi-Fi event adapter 和 owner generation 拒绝旧事件。
+- 在 APSTA 下保存原 STA 配置、安装候选 STA 配置并连接。
+- 失败或取消时断开候选网络、恢复原 STA 并释放 provision owner。
+- 主机测试覆盖旧 generation/test_id 命令拒绝。
 - 验证默认构建与配网 `ON` 构建。
 
 ## Non-Goals
 
 - 不修改 `gateway/main/main.c`。
-- 不接入候选 Wi-Fi/MQTT 测试或 bundle commit。
+- 不接入 MQTT 候选测试或 bundle commit。
 - 不烧录、不打开 COM6/COM7、不重启网关或服务器。
 - 不修改 `docs/CURRENT_DEVELOPMENT_PLAN.md`。
 
@@ -45,17 +45,19 @@
 
 ## Complexity Budget
 
-- Artifact class: medium/high, embedded page plus HTTP server integration.
-- Current pressure: runtime source is about 220 lines and already owns Wi-Fi.
-- Projected post-change pressure: HTTP routing and socket binding added.
-- Planned governance: put HTTP server code in an internal runtime submodule;
-  keep `main.c` unchanged.
+- Artifact class: high, FreeRTOS worker, Wi-Fi events, command serialization and
+  session handoff.
+- Current pressure: runtime already owns AP, HTTP server and lifecycle.
+- Projected post-change pressure: candidate STA transitions and rollback added.
+- Planned governance: split request handling, worker execution, and pure
+  command-policy checks into modules; keep `main.c` unchanged.
 
 ## Pre-Edit Complexity Check
 
-- Target edit file: new internal HTTP server module plus runtime lifecycle call.
-- Existing pressure signal: WiFi lifecycle and HTTP request handling are
-  separate concerns but share one runtime owner.
-- Owner fit: internal server module remains inside `iot_provisioning_runtime`.
-- Safer edit boundary: add an internal module instead of growing `main.c`.
+- Target edit file: runtime worker, HTTP adapter callback, and session Wi-Fi
+  snapshot accessor.
+- Existing pressure signal: asynchronous Wi-Fi events can race HTTP and timer.
+- Owner fit: runtime remains the sole hardware owner; worker is its internal
+  executor.
+- Safer edit boundary: add an internal worker module and pure policy helper.
 - Decision: `add owner file`.

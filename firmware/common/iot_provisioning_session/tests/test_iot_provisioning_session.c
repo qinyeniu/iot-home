@@ -469,6 +469,30 @@ static void test_queued_lifecycle(void)
     CHECK(strcmp(bundle.wifi_password, "password123") == 0);
 }
 
+static void test_copy_queued_wifi_config(void)
+{
+    iot_prov_session_t session;
+    iot_prov_request_t request = valid_request();
+    iot_prov_wifi_test_config_t wifi_config;
+
+    init_session(&session);
+    CHECK(iot_prov_queue_test(&session, &request, "tmp-wifi1", 100U) ==
+          IOT_PROV_OK);
+    CHECK(iot_prov_copy_wifi_test_config(
+              &session, "tmp-wifi1", 101U, &wifi_config) == IOT_PROV_OK);
+    CHECK(strcmp(wifi_config.ssid, "HomeWiFi") == 0);
+    CHECK(strcmp(wifi_config.password, "password123") == 0);
+    CHECK(iot_prov_copy_wifi_test_config(
+              &session, "tmp-other", 102U, &wifi_config) ==
+          IOT_PROV_ERR_TEST_NOT_FOUND);
+
+    CHECK(iot_prov_start_queued(&session, "tmp-wifi1", 103U) ==
+          IOT_PROV_OK);
+    CHECK(iot_prov_copy_wifi_test_config(
+              &session, "tmp-wifi1", 104U, &wifi_config) ==
+          IOT_PROV_ERR_INVALID_STATE);
+}
+
 static void test_queued_conflicts_and_wrong_worker(void)
 {
     iot_prov_session_t session;
@@ -597,6 +621,7 @@ int main(void)
     test_snapshot_immutable();
     test_new_test_after_failure();
     test_queued_lifecycle();
+    test_copy_queued_wifi_config();
     test_queued_conflicts_and_wrong_worker();
     test_queued_cancel();
     test_queued_expiration();

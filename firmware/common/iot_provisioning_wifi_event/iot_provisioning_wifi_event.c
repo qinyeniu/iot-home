@@ -73,6 +73,7 @@ iot_prov_wifi_event_adapter_result_t iot_prov_wifi_event_build(
         memset(output, 0, sizeof(*output));
         return IOT_PROV_WIFI_EVENT_ADAPTER_ERR_INVALID_ARG;
     }
+    output->command.wifi_error = output->error;
     return IOT_PROV_WIFI_EVENT_ADAPTER_OK;
 }
 

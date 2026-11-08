@@ -107,6 +107,8 @@ static void test_status_test_and_commit_routes(void)
     CHECK(strstr(response.body, "password123") == NULL);
     CHECK(strstr(response.body, "mqtt-secret") == NULL);
 
+    CHECK(iot_prov_start_queued(session, "tmp-test0001", 102U) ==
+          IOT_PROV_OK);
     CHECK(iot_prov_note_wifi_result(session, "tmp-test0001", 102U, true,
                                     IOT_PROV_OK,
                                     IOT_PROV_FIELD_NONE) == IOT_PROV_OK);

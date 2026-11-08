@@ -55,6 +55,20 @@ typedef bool (*iot_http_test_id_generator_t)(
     size_t capacity,
     void *context);
 
+/**
+ * Serialize a queued START_TEST or CANCEL_TEST command.
+ *
+ * The callback must not block on Wi-Fi. It returns QUEUE_FULL when no command
+ * slot is available; the adapter then cancels the just-queued session state.
+ */
+typedef iot_prov_error_t (*iot_http_test_enqueued_handler_t)(
+    const char *test_id,
+    void *context);
+
+typedef iot_prov_error_t (*iot_http_cancel_handler_t)(
+    const char *test_id,
+    void *context);
+
 typedef struct iot_http_adapter {
     bool initialized;
     iot_prov_session_t session;
@@ -62,6 +76,9 @@ typedef struct iot_http_adapter {
     void *commit_context;
     iot_http_test_id_generator_t test_id_generator;
     void *generator_context;
+    iot_http_test_enqueued_handler_t test_enqueued_handler;
+    iot_http_cancel_handler_t cancel_handler;
+    void *command_context;
     char parse_scratch[IOT_HTTP_MAX_BODY + 1];
 } iot_http_adapter_t;
 
@@ -90,6 +107,13 @@ iot_prov_error_t iot_http_dispatch(
 iot_prov_error_t iot_http_set_commit_handler(
     iot_http_adapter_t *adapter,
     iot_http_commit_handler_t handler,
+    void *context);
+
+/** Register START/CANCEL command handlers used by the runtime worker. */
+iot_prov_error_t iot_http_set_test_handlers(
+    iot_http_adapter_t *adapter,
+    iot_http_test_enqueued_handler_t enqueue_handler,
+    iot_http_cancel_handler_t cancel_handler,
     void *context);
 
 /** Access the underlying session for Wi-Fi/MQTT result callbacks. */

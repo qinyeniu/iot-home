@@ -46,6 +46,7 @@ typedef enum {
 typedef struct {
     iot_prov_command_type_t type;
     iot_prov_wifi_event_t wifi_event;
+    iot_prov_error_t wifi_error;
     char test_id[IOT_PROV_TEST_ID_MAX_LEN + 1];
 
     /*

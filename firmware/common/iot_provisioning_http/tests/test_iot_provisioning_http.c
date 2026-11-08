@@ -7,6 +7,8 @@
 #include "cJSON.h"
 
 static int s_failures;
+static unsigned int s_cancelled_count;
+static bool s_enqueue_full;
 
 #define CHECK(condition) do {                                         \
     if (!(condition)) {                                               \
@@ -51,6 +53,21 @@ static iot_http_commit_result_t commit_fail(
     (void)bundle;
     (void)context;
     return result;
+}
+
+static iot_prov_error_t enqueue_test(const char *test_id, void *context)
+{
+    (void)test_id;
+    (void)context;
+    return s_enqueue_full ? IOT_PROV_ERR_QUEUE_FULL : IOT_PROV_OK;
+}
+
+static iot_prov_error_t cancel_test(const char *test_id, void *context)
+{
+    (void)test_id;
+    (void)context;
+    ++s_cancelled_count;
+    return IOT_PROV_OK;
 }
 
 static iot_http_request_t make_request(
@@ -102,6 +119,8 @@ static void init_adapter(iot_http_adapter_t *adapter, uint32_t *counter,
     CHECK(iot_http_adapter_init(
               adapter, "IoT-Home-3F9A", "0.1.0",
               test_id_generator, counter, handler, NULL) == IOT_PROV_OK);
+    CHECK(iot_http_set_test_handlers(
+              adapter, enqueue_test, cancel_test, NULL) == IOT_PROV_OK);
 }
 
 static const char *valid_body(void)
@@ -135,7 +154,7 @@ static void start_passing_http_test(iot_http_adapter_t *adapter,
     root = response_json(&response);
     CHECK(cJSON_GetObjectItem(root, "state") != NULL);
     CHECK(strcmp(cJSON_GetObjectItem(root, "state")->valuestring,
-                 "testing") == 0);
+                 "queued") == 0);
     snprintf(test_id, test_id_size, "%s",
              cJSON_GetObjectItem(root, "test_id")->valuestring);
     cJSON_Delete(root);
@@ -146,6 +165,7 @@ static void mark_test_passed(iot_http_adapter_t *adapter,
 {
     iot_prov_session_t *session = iot_http_adapter_session(adapter);
 
+    CHECK(iot_prov_start_queued(session, test_id, now_ms) == IOT_PROV_OK);
     CHECK(iot_prov_note_wifi_result(session, test_id, now_ms + 1, true,
                                     IOT_PROV_OK,
                                     IOT_PROV_FIELD_NONE) == IOT_PROV_OK);
@@ -360,7 +380,7 @@ static void test_content_type_parameters(void)
     CHECK(iot_http_dispatch(&adapter, &parameterized, &response) ==
           IOT_PROV_OK);
     CHECK(response.status_code == 202);
-    CHECK(response_state_is(&response, "testing"));
+    CHECK(response_state_is(&response, "queued"));
 }
 
 static void test_body_too_large(void)
@@ -502,6 +522,7 @@ static void test_cancel(void)
     iot_http_request_t status_request = make_request(
         "GET", "/api/provision/status", NULL, NULL, 1001U);
 
+    s_cancelled_count = 0U;
     init_adapter(&adapter, &counter, commit_success);
     start_passing_http_test(&adapter, 1000U, test_id, sizeof(test_id));
     CHECK(iot_http_dispatch(&adapter, &bad_cancel_request, &response) ==
@@ -512,18 +533,40 @@ static void test_cancel(void)
     {
         cJSON *root = response_json(&response);
         CHECK(strcmp(cJSON_GetObjectItem(root, "state")->valuestring,
-                     "testing") == 0);
+                     "queued") == 0);
         cJSON_Delete(root);
     }
     CHECK(iot_http_dispatch(&adapter, &cancel_request, &response) ==
           IOT_PROV_OK);
     CHECK(response.status_code == 200);
+    CHECK(s_cancelled_count == 1U);
     {
         cJSON *root = response_json(&response);
         CHECK(strcmp(cJSON_GetObjectItem(root, "state")->valuestring,
                      "waiting") == 0);
         cJSON_Delete(root);
     }
+}
+
+static void test_queue_full_cancels_queued_session(void)
+{
+    iot_http_adapter_t adapter;
+    iot_http_response_t response;
+    iot_http_request_t request = make_request(
+        "POST", "/api/provision/test", "application/json", valid_body(),
+        100U);
+    uint32_t counter = 0U;
+
+    init_adapter(&adapter, &counter, commit_success);
+    s_enqueue_full = true;
+    CHECK(iot_http_dispatch(&adapter, &request, &response) == IOT_PROV_OK);
+    CHECK(response.status_code == 503);
+    CHECK(response_state_is(&response, "error"));
+
+    s_enqueue_full = false;
+    CHECK(iot_http_dispatch(&adapter, &request, &response) == IOT_PROV_OK);
+    CHECK(response.status_code == 202);
+    CHECK(response_state_is(&response, "queued"));
 }
 
 int main(void)
@@ -539,6 +582,7 @@ int main(void)
     test_active_and_rate_limit();
     test_invalid_test_requests_rate_limited();
     test_cancel();
+    test_queue_full_cancels_queued_session();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

@@ -2,7 +2,7 @@
 
 ## Current Todo
 
-- Task 4: serialized worker and candidate Wi-Fi test.
+- Task 5: candidate MQTT test.
 
 ## Active Slice
 
@@ -26,6 +26,10 @@
   contract completed.
 - Task 3 host/page/browser RED-GREEN verification completed.
 - Task 3 default OFF and provisioning ON builds completed.
+- Task 4: static command queue, serialized worker, candidate Wi-Fi lifecycle,
+  stale event rejection, timeout mapping, and rollback completed.
+- Task 4 host RED/GREEN and analyzer verification completed.
+- Task 4 default OFF and provisioning ON builds completed.
 
 ## Blockers
 
@@ -34,14 +38,14 @@
 
 ## Next Step
 
-- Begin Task 4 with the failing stale Wi-Fi event/generation test.
+- Begin Task 5 with the failing MQTT URI/TLS contract test.
 
 ## Drift Check
 
-- Scope: Task 3 stayed inside the runtime owner; no `main.c` integration.
+- Scope: Task 4 stayed inside the runtime owner; no `main.c` integration.
 - Compatibility: default OFF build passes and excludes the runtime component.
-- Retirement: no legacy path changed; HTTP server stops before Wi-Fi/netif
-  teardown and remains MVP-only.
+- Retirement: normal recovery remains untouched; candidate Wi-Fi state and
+  owner generation are released on failure/cancel/TTL.
 - Decision: `continue`.
 
 ## Resume State Hint

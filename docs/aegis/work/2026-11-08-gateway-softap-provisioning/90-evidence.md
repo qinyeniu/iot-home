@@ -60,3 +60,27 @@
 - ON binary: 1,462,720 B, SHA256
   `24A86FBBA81239E539B659B29213E0296E00F9DA6F2A86AF93097B8753719B28`.
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+
+## Task 4
+
+- RED/GREEN: queued-state handling, queue-full cancellation, Wi-Fi config
+  snapshot access, Wi-Fi event error preservation, and post-release stale
+  event/timer rejection were added and verified.
+- Host tests: provisioning matrix passed 11/11.
+- Analyzer: session, HTTP adapter, and runtime worker policy passed
+  `-DNDEBUG -fanalyzer`.
+- Page/browser: page contract, Node syntax, and Playwright desktop/mobile flows
+  passed with the `queued` response contract.
+- ON build: passed with the static queue, serialized worker, Wi-Fi event
+  handlers, 20-second phase timeout, and candidate STA lifecycle.
+- `riscv32-esp-elf-nm -u` confirms `xQueueGenericCreateStatic`,
+  `xTaskCreatePinnedToCore`, Wi-Fi connect/config/disconnect, timer, and event
+  registration references.
+- OFF build: passed; runtime remains absent from `build/compile_commands.json`.
+- OFF binary: 1,462,720 B, SHA256
+  `07B8AA573A83A6E465DA691DC9E35D36F9D67971A222A1A3F54EE48BFA0F9108`.
+- ON binary: 1,462,720 B, SHA256
+  `136AFB38B87684ED341920320F5EA20336AA700A5F78BA8C1B2F3D16309AEE1C`.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+- Boundary: runtime currently starts before any normal MQTT client; Task 7 must
+  preserve that ordering or add explicit MQTT pause/resume hooks.

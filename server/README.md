@@ -46,3 +46,15 @@ bash server/scripts/server_resource_check.sh
 ```
 
 该脚本只读取系统和 Docker 状态，不会执行 prune、删除、重启、部署或打印凭据；阈值可用 `WARN_DISK_PERCENT`、`CRIT_DISK_PERCENT`、`WARN_MEM_AVAIL_MB`、`CRIT_MEM_AVAIL_MB` 环境变量调整。枚举最大容器 JSON 日志通常需要 root/sudo 权限；权限不足时报告会明确提示。维护前若报告 WARNING/CRITICAL，应先确认资源余量。
+
+## MySQL 备份
+
+`server/scripts/mysql_backup.sh` 通过容器内的应用账号执行 `mysqldump --single-transaction`，默认写入 `/var/backups/iot-home/mysql` 并保留 7 天。脚本不会打印数据库密码。
+
+在 ECS 上安装到 `/usr/local/sbin/iot-home-mysql-backup.sh` 并加入 cron 后，可手动验证：
+
+```bash
+sudo /usr/local/sbin/iot-home-mysql-backup.sh
+```
+
+备份文件应使用 `gzip -t` 校验，并定期做临时库恢复演练。MySQL 的宿主机端口只绑定 `127.0.0.1:3307`；远程管理请使用 SSH 隧道，不要把 3307 重新暴露到公网。

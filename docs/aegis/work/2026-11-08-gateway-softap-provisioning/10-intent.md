@@ -2,8 +2,8 @@
 
 ## Requested Outcome
 
-按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 已完成，当前执行
-Task 2 的确定性 SoftAP 身份与 AP 启停生命周期。
+按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1、Task 2 和 Task 3
+已完成，下一步执行 Task 4 的串行 worker 与候选 Wi-Fi 测试。
 
 ## Parent Plan
 
@@ -20,16 +20,18 @@ Task 2 的确定性 SoftAP 身份与 AP 启停生命周期。
 
 ## Scope
 
-- 从 6 字节 MAC 的后两字节生成 `IoT-Home-XXXX`。
-- 校验 MAC、输出缓冲区和容量参数。
-- 在 runtime 所有者内启动和停止开放 SoftAP，使用 `WIFI_MODE_APSTA`。
-- 主机测试覆盖 SSID 生成、参数校验和现有生命周期状态。
+- 新增内嵌配网页面，表单字段与最终 API 契约一致。
+- 新增 `/`、`/api/provision/status`、`/test`、`/commit`、`/cancel` 路由。
+- HTTP 响应统一设置 `Cache-Control: no-store`。
+- HTTP socket 仅绑定 SoftAP netif。
+- 页面使用真实 fetch 轮询，不保留模拟测试/保存定时器。
+- 主机检查页面契约，并通过现有 HTTP adapter 验证四个 API 路由。
 - 验证默认构建与配网 `ON` 构建。
 
 ## Non-Goals
 
 - 不修改 `gateway/main/main.c`。
-- 不接入 HTTP、页面、候选 Wi-Fi/MQTT 测试或 bundle commit。
+- 不接入候选 Wi-Fi/MQTT 测试或 bundle commit。
 - 不烧录、不打开 COM6/COM7、不重启网关或服务器。
 - 不修改 `docs/CURRENT_DEVELOPMENT_PLAN.md`。
 
@@ -43,17 +45,17 @@ Task 2 的确定性 SoftAP 身份与 AP 启停生命周期。
 
 ## Complexity Budget
 
-- Artifact class: medium, new runtime owner plus build switch and host test.
-- Current pressure: `gateway/main/main.c` is already large.
-- Projected post-change pressure: no Task 1 logic added to `main.c`.
-- Planned governance: add owner component, keep `main.c` unchanged, gate the
-  dependency behind the project option.
+- Artifact class: medium/high, embedded page plus HTTP server integration.
+- Current pressure: runtime source is about 220 lines and already owns Wi-Fi.
+- Projected post-change pressure: HTTP routing and socket binding added.
+- Planned governance: put HTTP server code in an internal runtime submodule;
+  keep `main.c` unchanged.
 
 ## Pre-Edit Complexity Check
 
-- Target edit file: `iot_provisioning_runtime.c` and its test.
-- Existing pressure signal: hardware logic must not accumulate in `main.c`.
-- Owner fit: runtime component is the canonical hardware owner.
-- Safer edit boundary: keep SSID generation and lifecycle state in the runtime
-  owner; no `main.c` changes.
-- Decision: `edit-in-place`.
+- Target edit file: new internal HTTP server module plus runtime lifecycle call.
+- Existing pressure signal: WiFi lifecycle and HTTP request handling are
+  separate concerns but share one runtime owner.
+- Owner fit: internal server module remains inside `iot_provisioning_runtime`.
+- Safer edit boundary: add an internal module instead of growing `main.c`.
+- Decision: `add owner file`.

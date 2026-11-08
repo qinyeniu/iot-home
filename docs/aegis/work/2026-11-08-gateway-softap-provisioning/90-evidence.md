@@ -40,3 +40,23 @@
 - ON binary: 1,462,720 B, SHA256
   `5868D2DC3F958ACCDCD152F35AAA728A93DED66F8D2A1714BC99B56946877A01`.
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+
+## Task 3
+
+- Host tests: provisioning suite passed 10/10, including the new four-route
+  contract test.
+- Page contract: all four API paths, all request fields, real `fetch`, no
+  simulation markers, no external UI assets, and Node JavaScript syntax passed.
+- Browser: Playwright desktop test flow (`/test` -> `test_passed` -> `/commit`)
+  and mobile layout passed with no console or page errors.
+- Screenshots: `tools/tests/provisioning_page_desktop_20261108.png` and
+  `tools/tests/provisioning_page_mobile_20261108.png` (local evidence only).
+- ON build: passed with `EMBED_FILES` and the HTTP server module.
+- `riscv32-esp-elf-nm -u` confirms HTTP server, AP netif binding, and embedded
+  page symbol references.
+- OFF build: passed; runtime remains absent from `build/compile_commands.json`.
+- OFF binary: 1,462,720 B, SHA256
+  `1261749164008BD73C4E851C05E0C18995D5D57D21D71CC3CF24B2F5B3CEF330`.
+- ON binary: 1,462,720 B, SHA256
+  `24A86FBBA81239E539B659B29213E0296E00F9DA6F2A86AF93097B8753719B28`.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.

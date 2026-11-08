@@ -2,7 +2,7 @@
 
 ## Current Todo
 
-- Task 3: embedded page and HTTP server.
+- Task 4: serialized worker and candidate Wi-Fi test.
 
 ## Active Slice
 
@@ -22,6 +22,10 @@
   APSTA lifecycle completed.
 - Task 2 host RED/GREEN completed.
 - Task 2 default OFF and provisioning ON builds completed.
+- Task 3: embedded page, HTTP server, AP-only socket binding, and API route
+  contract completed.
+- Task 3 host/page/browser RED-GREEN verification completed.
+- Task 3 default OFF and provisioning ON builds completed.
 
 ## Blockers
 
@@ -30,15 +34,14 @@
 
 ## Next Step
 
-- Begin Task 3 with the failing host test that dispatches `/status`, `/test`,
-  `/commit`, and `/cancel` through the existing HTTP adapter.
+- Begin Task 4 with the failing stale Wi-Fi event/generation test.
 
 ## Drift Check
 
-- Scope: Task 2 stayed inside the runtime owner; no `main.c` integration.
+- Scope: Task 3 stayed inside the runtime owner; no `main.c` integration.
 - Compatibility: default OFF build passes and excludes the runtime component.
-- Retirement: no legacy path changed; open AP remains explicitly MVP-only and
-  temporary.
+- Retirement: no legacy path changed; HTTP server stops before Wi-Fi/netif
+  teardown and remains MVP-only.
 - Decision: `continue`.
 
 ## Resume State Hint

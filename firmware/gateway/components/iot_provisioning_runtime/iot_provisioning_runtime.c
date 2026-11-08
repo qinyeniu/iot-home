@@ -9,6 +9,7 @@
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
+#include "iot_provisioning_runtime_http.h"
 #endif
 
 static bool s_initialized;
@@ -106,6 +107,12 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
         return ret;
     }
     s_wifi_started = true;
+
+    ret = iot_provisioning_runtime_http_start(ssid, "mvp-1", s_ap_netif);
+    if (ret != ESP_OK) {
+        (void)runtime_platform_stop();
+        return ret;
+    }
     return ESP_OK;
 }
 
@@ -113,6 +120,11 @@ static esp_err_t runtime_platform_stop(void)
 {
     esp_err_t first_error = ESP_OK;
     esp_err_t ret;
+
+    ret = iot_provisioning_runtime_http_stop();
+    if (first_error == ESP_OK) {
+        first_error = ret;
+    }
 
     if (s_wifi_started) {
         ret = esp_wifi_stop();

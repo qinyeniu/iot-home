@@ -1,0 +1,601 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IoT-Home 网关配网</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f4ef;
+      --panel: #ffffff;
+      --text: #1f2933;
+      --muted: #667085;
+      --line: #d7d9d2;
+      --accent: #0f766e;
+      --accent-dark: #115e59;
+      --good: #15803d;
+      --warn: #a16207;
+      --bad: #b42318;
+      --bad-bg: #fff1f0;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI",
+        "Microsoft YaHei", sans-serif;
+    }
+
+    .shell {
+      width: min(760px, calc(100% - 24px));
+      margin: 28px auto 48px;
+    }
+
+    header { margin-bottom: 18px; }
+    h1, h2, legend { margin: 0; }
+    h1 { font-size: 28px; line-height: 1.2; letter-spacing: 0; }
+    h2 { font-size: 17px; }
+
+    .muted, .hint, .note { color: var(--muted); }
+    .muted { margin: 7px 0 0; }
+    .hint { font-size: 12.5px; }
+    .note { margin: 14px 0 0; font-size: 12.5px; }
+
+    .status-panel, form {
+      border: 1px solid var(--line);
+      background: var(--panel);
+    }
+
+    .status-panel {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      padding: 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+    }
+
+    .status-mark {
+      width: 10px;
+      height: 10px;
+      margin-top: 6px;
+      border-radius: 50%;
+      flex: 0 0 auto;
+      background: var(--muted);
+    }
+
+    .status-mark.testing, .status-mark.queued {
+      background: var(--warn);
+      animation: pulse 1.1s infinite;
+    }
+
+    .status-mark.test_passed, .status-mark.committed {
+      background: var(--good);
+    }
+
+    .status-mark.test_failed, .status-mark.error {
+      background: var(--bad);
+    }
+
+    @keyframes pulse { 50% { opacity: 0.35; } }
+
+    form {
+      padding: 6px 18px 18px;
+      border-radius: 8px;
+    }
+
+    fieldset {
+      margin: 16px 0;
+      padding: 16px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+
+    legend { padding: 0 6px; font-weight: 700; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .field.full { grid-column: 1 / -1; }
+    label { font-weight: 650; }
+
+    input[type="text"], input[type="password"], input[type="number"] {
+      width: 100%;
+      min-width: 0;
+      padding: 10px 11px;
+      border: 1px solid #bfc4bc;
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      font: inherit;
+    }
+
+    input:focus {
+      outline: 3px solid rgba(15, 118, 110, 0.15);
+      border-color: var(--accent);
+    }
+
+    input:disabled { background: #eef0eb; color: var(--muted); }
+
+    .check {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      color: var(--muted);
+      font-weight: 400;
+    }
+
+    .check input { margin-top: 4px; }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    button {
+      appearance: none;
+      min-height: 42px;
+      padding: 9px 14px;
+      border: 1px solid #b9beb6;
+      border-radius: 6px;
+      background: #fff;
+      color: var(--text);
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    button.primary {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: #fff;
+    }
+
+    button.primary:hover { background: var(--accent-dark); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .error-panel {
+      margin-top: 16px;
+      padding: 12px 14px;
+      border: 1px solid #f2b8b5;
+      border-radius: 8px;
+      background: var(--bad-bg);
+      color: var(--bad);
+    }
+
+    .error-panel ul { margin: 7px 0 0; padding-left: 20px; }
+
+    @media (max-width: 620px) {
+      .shell { width: min(100% - 16px, 760px); margin-top: 18px; }
+      h1 { font-size: 24px; }
+      form { padding: 4px 12px 14px; }
+      .grid { grid-template-columns: 1fr; }
+      .actions button { flex: 1 1 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header>
+      <h1>IoT-Home 网关配网</h1>
+      <p class="muted">连接到设备热点后，先测试网络，再保存配置。</p>
+    </header>
+
+    <section class="status-panel" aria-live="polite">
+      <span id="statusMark" class="status-mark"></span>
+      <div>
+        <h2 id="statusTitle">正在读取设备状态</h2>
+        <p id="statusText" class="muted">请保持与网关热点的连接。</p>
+      </div>
+    </section>
+
+    <form id="provisionForm" novalidate>
+      <fieldset>
+        <legend>家庭 Wi-Fi</legend>
+        <div class="grid">
+          <div class="field full">
+            <label for="wifiSsid">Wi-Fi 名称</label>
+            <input id="wifiSsid" type="text" autocomplete="off" maxlength="32" required>
+            <span class="hint">最多 32 字节；请保留名称自身的首尾空格。</span>
+          </div>
+          <div class="field full">
+            <label for="wifiPassword">Wi-Fi 密码</label>
+            <input id="wifiPassword" type="password" autocomplete="new-password">
+            <span class="hint">WPA/WPA2 密码为 8–63 字节。</span>
+          </div>
+        </div>
+        <label class="check">
+          <input id="openNetwork" type="checkbox">
+          使用开放网络
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>MQTT Broker</legend>
+        <div class="grid">
+          <div class="field">
+            <label for="mqttHost">主机名或 IPv4</label>
+            <input id="mqttHost" type="text" autocomplete="off" required>
+          </div>
+          <div class="field">
+            <label for="mqttPort">端口</label>
+            <input id="mqttPort" type="number" min="1" max="65535" value="1883">
+          </div>
+          <div class="field">
+            <label for="mqttUsername">用户名（可选）</label>
+            <input id="mqttUsername" type="text" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="mqttPassword">密码（可选）</label>
+            <input id="mqttPassword" type="password" autocomplete="new-password">
+          </div>
+          <div class="field full">
+            <label class="check">
+              <input id="mqttTls" type="checkbox" disabled>
+              TLS（当前版本暂不支持）
+            </label>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>高级</legend>
+        <div class="field">
+          <label for="gatewayId">网关 ID（可选）</label>
+          <input id="gatewayId" type="text" autocomplete="off" maxlength="64">
+          <span class="hint">留空时由设备自动生成。</span>
+        </div>
+      </fieldset>
+
+      <div id="errorPanel" class="error-panel" hidden>
+        <strong>请处理以下问题</strong>
+        <ul id="errorList"></ul>
+      </div>
+
+      <div class="actions">
+        <button id="testButton" class="primary" type="submit">测试连接</button>
+        <button id="commitButton" type="button" disabled>保存配置</button>
+        <button id="cancelButton" type="button" disabled>取消测试</button>
+        <button id="resetButton" type="reset">清空</button>
+      </div>
+    </form>
+  </main>
+
+  <script>
+    const endpoints = {
+      status: "/api/provision/status",
+      test: "/api/provision/test",
+      commit: "/api/provision/commit",
+      cancel: "/api/provision/cancel",
+    };
+
+    const form = document.getElementById("provisionForm");
+    const fields = {
+      wifiSsid: document.getElementById("wifiSsid"),
+      wifiPassword: document.getElementById("wifiPassword"),
+      openNetwork: document.getElementById("openNetwork"),
+      mqttHost: document.getElementById("mqttHost"),
+      mqttPort: document.getElementById("mqttPort"),
+      mqttUsername: document.getElementById("mqttUsername"),
+      mqttPassword: document.getElementById("mqttPassword"),
+      gatewayId: document.getElementById("gatewayId"),
+    };
+    const testButton = document.getElementById("testButton");
+    const commitButton = document.getElementById("commitButton");
+    const cancelButton = document.getElementById("cancelButton");
+    const errorPanel = document.getElementById("errorPanel");
+    const errorList = document.getElementById("errorList");
+    const statusMark = document.getElementById("statusMark");
+    const statusTitle = document.getElementById("statusTitle");
+    const statusText = document.getElementById("statusText");
+    const encoder = new TextEncoder();
+
+    let currentTestId = null;
+    let pollHandle = null;
+    let requestBusy = false;
+
+    const titles = {
+      waiting: "等待填写",
+      queued: "等待设备处理",
+      testing: "正在测试连接",
+      test_passed: "连接测试通过",
+      test_failed: "连接测试失败",
+      committed: "配置已保存",
+      error: "操作失败",
+    };
+
+    function byteLength(value) {
+      return encoder.encode(value).length;
+    }
+
+    function controlCharacter(value) {
+      return Array.from(value).some((character) => {
+        const code = character.codePointAt(0);
+        return code < 32 || code === 127;
+      });
+    }
+
+    function clearErrors() {
+      errorPanel.hidden = true;
+      errorList.textContent = "";
+    }
+
+    function showErrors(messages) {
+      errorList.textContent = "";
+      messages.forEach((message) => {
+        const item = document.createElement("li");
+        item.textContent = message;
+        errorList.appendChild(item);
+      });
+      errorPanel.hidden = messages.length === 0;
+    }
+
+    function setStatus(state, text) {
+      statusMark.className = "status-mark " + state;
+      statusTitle.textContent = titles[state] || "设备状态";
+      statusText.textContent = text;
+      commitButton.disabled = state !== "test_passed" ||
+        currentTestId === null || requestBusy;
+      cancelButton.disabled = !(currentTestId ||
+        state === "queued" || state === "testing" || state === "test_passed");
+    }
+
+    async function api(path, options) {
+      const response = await fetch(path, {
+        cache: "no-store",
+        ...options,
+      });
+      const text = await response.text();
+      let data = {};
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch (error) {
+          throw new Error("设备返回了无法识别的响应。");
+        }
+      }
+      if (!response.ok) {
+        const detail = data.errors && data.errors.length
+          ? data.errors[0].code
+          : "HTTP " + response.status;
+        throw new Error(detail);
+      }
+      return data;
+    }
+
+    function stopPolling() {
+      if (pollHandle !== null) {
+        window.clearTimeout(pollHandle);
+        pollHandle = null;
+      }
+    }
+
+    function schedulePolling() {
+      stopPolling();
+      pollHandle = window.setTimeout(refreshStatus, 1000);
+    }
+
+    function statusTextFor(data) {
+      if (data.state === "test_failed" && data.errors && data.errors.length) {
+        return "错误码：" + data.errors[0].code + "。配置尚未保存。";
+      }
+      if (data.state === "test_passed") {
+        return "可以保存；修改表单会重新开始测试。";
+      }
+      if (data.state === "committed") {
+        return "设备将切换到已保存的网络。";
+      }
+      if (data.state === "testing" || data.state === "queued") {
+        return "设备正在验证 Wi-Fi 与 MQTT 连接。";
+      }
+      return "填写家庭 Wi-Fi 和 MQTT Broker 信息。";
+    }
+
+    async function refreshStatus() {
+      try {
+        const data = await api(endpoints.status);
+        if (data.state !== "testing" && data.state !== "queued" &&
+            data.state !== "test_passed") {
+          currentTestId = null;
+        }
+        setStatus(data.state || "waiting", statusTextFor(data));
+        if (data.state === "testing" || data.state === "queued") {
+          schedulePolling();
+        } else {
+          stopPolling();
+        }
+      } catch (error) {
+        setStatus("error", "无法连接设备：" + error.message);
+        schedulePolling();
+      }
+    }
+
+    function validate() {
+      const errors = [];
+      const ssid = fields.wifiSsid.value;
+      const password = fields.wifiPassword.value;
+      const host = fields.mqttHost.value;
+      const port = Number(fields.mqttPort.value);
+      const gatewayId = fields.gatewayId.value;
+
+      if (!ssid) errors.push("请填写 Wi-Fi 名称。");
+      if (byteLength(ssid) > 32) errors.push("Wi-Fi 名称不能超过 32 字节。");
+      if (controlCharacter(ssid)) errors.push("Wi-Fi 名称不能包含控制字符。");
+
+      if (fields.openNetwork.checked) {
+        if (password) errors.push("开放网络必须留空 Wi-Fi 密码。");
+      } else if (byteLength(password) < 8 || byteLength(password) > 63) {
+        errors.push("Wi-Fi 密码必须为 8–63 字节。");
+      }
+
+      if (!host) errors.push("请填写 MQTT Broker 主机名或 IPv4。");
+      const forbiddenHostCharacters = ["\\", "/", "?", "#", "@", "[", "]", ":"];
+      const hostHasWhitespaceOrControl = Array.from(host).some((character) =>
+        character.trim() === "" ||
+        character.codePointAt(0) < 32 ||
+        character.codePointAt(0) === 127
+      );
+      if (hostHasWhitespaceOrControl ||
+          forbiddenHostCharacters.some((character) => host.includes(character))) {
+        errors.push("MQTT 主机名格式不受支持。");
+      }
+      if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        errors.push("MQTT 端口必须为 1–65535。");
+      }
+      if (byteLength(fields.mqttUsername.value) > 64) {
+        errors.push("MQTT 用户名不能超过 64 字节。");
+      }
+      if (byteLength(fields.mqttPassword.value) > 64) {
+        errors.push("MQTT 密码不能超过 64 字节。");
+      }
+      if (gatewayId && !/^[A-Za-z0-9_-]{1,64}$/.test(gatewayId)) {
+        errors.push("网关 ID 只能包含字母、数字、下划线和连字符。");
+      }
+      return errors;
+    }
+
+    function payload() {
+      return {
+        wifi_ssid: fields.wifiSsid.value,
+        wifi_password: fields.wifiPassword.value,
+        open_network: fields.openNetwork.checked,
+        mqtt_host: fields.mqttHost.value,
+        mqtt_port: Number(fields.mqttPort.value),
+        mqtt_tls: false,
+        mqtt_username: fields.mqttUsername.value,
+        mqtt_password: fields.mqttPassword.value,
+        gateway_id: fields.gatewayId.value,
+      };
+    }
+
+    async function beginTest() {
+      const errors = validate();
+      clearErrors();
+      if (errors.length) {
+        showErrors(errors);
+        setStatus("test_failed", "请修正表单后重新测试。");
+        return;
+      }
+
+      stopPolling();
+      requestBusy = true;
+      testButton.disabled = true;
+      setStatus("testing", "正在提交测试请求。");
+      try {
+        const data = await api(endpoints.test, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload()),
+        });
+        currentTestId = data.test_id || null;
+        setStatus(data.state || "testing", "设备已接收测试请求。");
+        schedulePolling();
+      } catch (error) {
+        showErrors(["测试请求失败：" + error.message]);
+        setStatus("error", "测试请求未生效。");
+      } finally {
+        requestBusy = false;
+        testButton.disabled = false;
+      }
+    }
+
+    async function commitTest() {
+      if (!currentTestId) return;
+      clearErrors();
+      requestBusy = true;
+      commitButton.disabled = true;
+      cancelButton.disabled = true;
+      setStatus("testing", "正在保存配置。");
+      try {
+        const data = await api(endpoints.commit, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ test_id: currentTestId }),
+        });
+        currentTestId = null;
+        setStatus(data.state || "committed", statusTextFor(data));
+      } catch (error) {
+        showErrors(["保存未完成：" + error.message]);
+        setStatus("error", "配置尚未保存，请重试或取消。");
+      } finally {
+        requestBusy = false;
+      }
+    }
+
+    async function cancelTest() {
+      clearErrors();
+      requestBusy = true;
+      cancelButton.disabled = true;
+      try {
+        const data = await api(endpoints.cancel, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: currentTestId ? JSON.stringify({ test_id: currentTestId }) : "",
+        });
+        currentTestId = null;
+        setStatus(data.state || "waiting", "测试已取消，配置未保存。");
+      } catch (error) {
+        showErrors(["取消失败：" + error.message]);
+        setStatus("error", "无法确认取消结果。");
+      } finally {
+        requestBusy = false;
+        stopPolling();
+      }
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      beginTest();
+    });
+
+    commitButton.addEventListener("click", commitTest);
+    cancelButton.addEventListener("click", cancelTest);
+
+    async function invalidateForFormChange() {
+      if (currentTestId === null) return;
+      const testId = currentTestId;
+      currentTestId = null;
+      stopPolling();
+      setStatus("waiting", "表单已变化，请重新测试。");
+      try {
+        await api(endpoints.cancel, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ test_id: testId }),
+        });
+      } catch (error) {
+        showErrors(["旧测试未能取消：" + error.message]);
+      }
+    }
+
+    fields.openNetwork.addEventListener("change", () => {
+      fields.wifiPassword.disabled = fields.openNetwork.checked;
+      fields.wifiPassword.value = "";
+    });
+
+    form.addEventListener("input", invalidateForFormChange);
+    form.addEventListener("change", invalidateForFormChange);
+
+    form.addEventListener("reset", () => {
+      stopPolling();
+      currentTestId = null;
+      fields.wifiPassword.disabled = false;
+      clearErrors();
+      setStatus("waiting", "填写家庭 Wi-Fi 和 MQTT Broker 信息。");
+    });
+
+    refreshStatus();
+  </script>
+</body>
+</html>

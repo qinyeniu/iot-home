@@ -493,6 +493,31 @@ static void test_copy_queued_wifi_config(void)
           IOT_PROV_ERR_INVALID_STATE);
 }
 
+static void test_copy_mqtt_config_after_wifi_pass(void)
+{
+    iot_prov_session_t session;
+    iot_prov_request_t request = valid_request();
+    iot_prov_mqtt_test_config_t mqtt_config;
+
+    init_session(&session);
+    CHECK(iot_prov_queue_test(&session, &request, "tmp-mqtt1", 100U) ==
+          IOT_PROV_OK);
+    CHECK(iot_prov_start_queued(&session, "tmp-mqtt1", 101U) ==
+          IOT_PROV_OK);
+    CHECK(iot_prov_copy_mqtt_test_config(
+              &session, "tmp-mqtt1", 102U, &mqtt_config) ==
+          IOT_PROV_ERR_INVALID_STATE);
+    CHECK(iot_prov_note_wifi_result(&session, "tmp-mqtt1", 103U, true,
+                                    IOT_PROV_OK,
+                                    IOT_PROV_FIELD_NONE) == IOT_PROV_OK);
+    CHECK(iot_prov_copy_mqtt_test_config(
+              &session, "tmp-mqtt1", 104U, &mqtt_config) == IOT_PROV_OK);
+    CHECK(strcmp(mqtt_config.uri, "mqtt://mqtt.example.com:1883") == 0);
+    CHECK(strcmp(mqtt_config.username, "gateway") == 0);
+    CHECK(strcmp(mqtt_config.password, "mqtt-secret") == 0);
+    CHECK(strcmp(mqtt_config.client_id, "gw-001") == 0);
+}
+
 static void test_queued_conflicts_and_wrong_worker(void)
 {
     iot_prov_session_t session;
@@ -622,6 +647,7 @@ int main(void)
     test_new_test_after_failure();
     test_queued_lifecycle();
     test_copy_queued_wifi_config();
+    test_copy_mqtt_config_after_wifi_pass();
     test_queued_conflicts_and_wrong_worker();
     test_queued_cancel();
     test_queued_expiration();

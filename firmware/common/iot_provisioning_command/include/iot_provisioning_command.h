@@ -22,6 +22,7 @@ typedef enum {
     IOT_PROV_COMMAND_START_TEST = 1,
     IOT_PROV_COMMAND_CANCEL_TEST,
     IOT_PROV_COMMAND_WIFI_EVENT,
+    IOT_PROV_COMMAND_MQTT_EVENT,
     IOT_PROV_COMMAND_TIMER_TICK,
 } iot_prov_command_type_t;
 
@@ -31,6 +32,12 @@ typedef enum {
     IOT_PROV_WIFI_EVENT_CONNECTED,
     IOT_PROV_WIFI_EVENT_GOT_IP,
 } iot_prov_wifi_event_t;
+
+typedef enum {
+    IOT_PROV_MQTT_EVENT_NONE = 0,
+    IOT_PROV_MQTT_EVENT_CONNECTED = 1,
+    IOT_PROV_MQTT_EVENT_DISCONNECTED,
+} iot_prov_mqtt_event_t;
 
 typedef enum {
     IOT_PROV_COMMAND_OK = 0,
@@ -47,6 +54,7 @@ typedef struct {
     iot_prov_command_type_t type;
     iot_prov_wifi_event_t wifi_event;
     iot_prov_error_t wifi_error;
+    iot_prov_mqtt_event_t mqtt_event;
     char test_id[IOT_PROV_TEST_ID_MAX_LEN + 1];
 
     /*
@@ -77,6 +85,12 @@ iot_prov_command_result_t iot_prov_make_wifi_event(
     const char *test_id,
     uint32_t owner_generation,
     iot_prov_wifi_event_t wifi_event,
+    iot_prov_command_t *command);
+
+iot_prov_command_result_t iot_prov_make_mqtt_event(
+    const char *test_id,
+    uint32_t owner_generation,
+    iot_prov_mqtt_event_t mqtt_event,
     iot_prov_command_t *command);
 
 iot_prov_command_result_t iot_prov_make_timer_tick(

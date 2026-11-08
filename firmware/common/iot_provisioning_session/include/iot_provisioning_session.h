@@ -98,6 +98,13 @@ typedef struct {
 } iot_prov_wifi_test_config_t;
 
 typedef struct {
+    char uri[161];
+    char username[65];
+    char password[65];
+    char client_id[65];
+} iot_prov_mqtt_test_config_t;
+
+typedef struct {
     iot_prov_error_t code;
     iot_prov_field_t field;
 } iot_prov_error_info_t;
@@ -235,6 +242,13 @@ iot_prov_error_t iot_prov_copy_wifi_test_config(
     const char *test_id,
     uint32_t now_ms,
     iot_prov_wifi_test_config_t *config);
+
+/** Copy the candidate MQTT configuration after the Wi-Fi step passed. */
+iot_prov_error_t iot_prov_copy_mqtt_test_config(
+    iot_prov_session_t *session,
+    const char *test_id,
+    uint32_t now_ms,
+    iot_prov_mqtt_test_config_t *config);
 
 /** Report the Wi-Fi test result for the active test. */
 iot_prov_error_t iot_prov_note_wifi_result(

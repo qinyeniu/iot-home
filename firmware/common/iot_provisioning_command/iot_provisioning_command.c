@@ -50,6 +50,7 @@ static bool external_test_id_valid(
     switch (type) {
         case IOT_PROV_COMMAND_START_TEST:
         case IOT_PROV_COMMAND_WIFI_EVENT:
+        case IOT_PROV_COMMAND_MQTT_EVENT:
             return len > 0U;
 
         case IOT_PROV_COMMAND_CANCEL_TEST:
@@ -88,9 +89,20 @@ static iot_prov_command_result_t validate_command(
         case IOT_PROV_COMMAND_WIFI_EVENT:
             if (!test_id_has_text(command->test_id) ||
                 command->owner_generation == 0U ||
+                command->mqtt_event != IOT_PROV_MQTT_EVENT_NONE ||
                 (command->wifi_event != IOT_PROV_WIFI_EVENT_DISCONNECTED &&
                  command->wifi_event != IOT_PROV_WIFI_EVENT_CONNECTED &&
                  command->wifi_event != IOT_PROV_WIFI_EVENT_GOT_IP)) {
+                return IOT_PROV_COMMAND_ERR_INVALID_ARG;
+            }
+            return IOT_PROV_COMMAND_OK;
+
+        case IOT_PROV_COMMAND_MQTT_EVENT:
+            if (!test_id_has_text(command->test_id) ||
+                command->owner_generation == 0U ||
+                command->wifi_event != IOT_PROV_WIFI_EVENT_NONE ||
+                (command->mqtt_event != IOT_PROV_MQTT_EVENT_CONNECTED &&
+                 command->mqtt_event != IOT_PROV_MQTT_EVENT_DISCONNECTED)) {
                 return IOT_PROV_COMMAND_ERR_INVALID_ARG;
             }
             return IOT_PROV_COMMAND_OK;
@@ -171,6 +183,25 @@ iot_prov_command_result_t iot_prov_make_wifi_event(
     }
     set_command(command, IOT_PROV_COMMAND_WIFI_EVENT, test_id,
                 owner_generation, wifi_event);
+    return validate_command(command);
+}
+
+iot_prov_command_result_t iot_prov_make_mqtt_event(
+    const char *test_id,
+    uint32_t owner_generation,
+    iot_prov_mqtt_event_t mqtt_event,
+    iot_prov_command_t *command)
+{
+    size_t id_len;
+
+    if (command == NULL ||
+        !external_test_id_valid(IOT_PROV_COMMAND_MQTT_EVENT, test_id,
+                                &id_len)) {
+        return IOT_PROV_COMMAND_ERR_INVALID_ARG;
+    }
+    set_command(command, IOT_PROV_COMMAND_MQTT_EVENT, test_id,
+                owner_generation, IOT_PROV_WIFI_EVENT_NONE);
+    command->mqtt_event = mqtt_event;
     return validate_command(command);
 }
 
@@ -290,6 +321,10 @@ bool iot_prov_command_is_stale(
                    strcmp(command->test_id, active_id) != 0;
 
         case IOT_PROV_COMMAND_WIFI_EVENT:
+            return active_id[0] == '\0' ||
+                   strcmp(command->test_id, active_id) != 0;
+
+        case IOT_PROV_COMMAND_MQTT_EVENT:
             return active_id[0] == '\0' ||
                    strcmp(command->test_id, active_id) != 0;
 

@@ -2,7 +2,7 @@
 
 ## Current Todo
 
-- Task 5: candidate MQTT test.
+- Task 6: commit A/B bundle and reboot.
 
 ## Active Slice
 
@@ -30,6 +30,10 @@
   stale event rejection, timeout mapping, and rollback completed.
 - Task 4 host RED/GREEN and analyzer verification completed.
 - Task 4 default OFF and provisioning ON builds completed.
+- Task 5: candidate MQTT config snapshot, MQTT event command, temporary client,
+  20-second CONNACK timeout, success teardown, and failure rollback completed.
+- Task 5 host RED/GREEN and analyzer verification completed.
+- Task 5 default OFF and provisioning ON builds completed.
 
 ## Blockers
 
@@ -38,14 +42,14 @@
 
 ## Next Step
 
-- Begin Task 5 with the failing MQTT URI/TLS contract test.
+- Begin Task 6 with a failing invalid/expired `test_id` commit-callback test.
 
 ## Drift Check
 
-- Scope: Task 4 stayed inside the runtime owner; no `main.c` integration.
+- Scope: Task 5 stayed inside the runtime owner; no `main.c` integration.
 - Compatibility: default OFF build passes and excludes the runtime component.
-- Retirement: normal recovery remains untouched; candidate Wi-Fi state and
-  owner generation are released on failure/cancel/TTL.
+- Retirement: temporary MQTT client/config is destroyed on every terminal path;
+  candidate Wi-Fi remains only after a fully passed test.
 - Decision: `continue`.
 
 ## Resume State Hint

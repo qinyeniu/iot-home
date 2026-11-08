@@ -2,8 +2,8 @@
 
 ## Requested Outcome
 
-按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 4 已完成，
-下一步执行 Task 5 的候选 MQTT 测试。
+按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 5 已完成，
+下一步执行 Task 6 的 A/B bundle 保存与重启。
 
 ## Parent Plan
 

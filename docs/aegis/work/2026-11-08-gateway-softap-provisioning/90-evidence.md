@@ -84,3 +84,25 @@
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
 - Boundary: runtime currently starts before any normal MQTT client; Task 7 must
   preserve that ordering or add explicit MQTT pause/resume hooks.
+
+## Task 5
+
+- RED/GREEN: MQTT config snapshot access and MQTT event command generation,
+  validation, stale rejection, and worker policy handling were added.
+- Host tests: provisioning matrix passed 11/11.
+- Analyzer: session, command, and worker policy passed
+  `-DNDEBUG -fanalyzer`.
+- Contract: plain `mqtt://` only; TLS remains `TLS_NOT_CONFIGURED` and is
+  rejected before queueing.
+- ON build: passed with temporary MQTT client, 20-second CONNACK timeout,
+  connected/disconnect serialization, success teardown, and failure rollback.
+- `riscv32-esp-elf-nm -u` confirms `iot_mqtt_client_create`,
+  `iot_mqtt_client_start`, and `iot_mqtt_client_destroy` references.
+- OFF build: passed; runtime remains absent from `build/compile_commands.json`.
+- OFF binary: 1,462,720 B, SHA256
+  `A0C741FEA0D2A34D80DD439691E54075D9A8056020D0B7F8014A2A2096708FCD`.
+- ON binary: 1,462,720 B, SHA256
+  `568FE0422554662B361BB33991D0736AB79DDB9DDF83BA0F38666B4D02F17AFB`.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+- Boundary: no real router/broker end-to-end test; normal MQTT remains absent
+  until Task 7 boot gating.

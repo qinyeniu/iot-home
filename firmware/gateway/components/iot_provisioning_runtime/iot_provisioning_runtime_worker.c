@@ -15,6 +15,7 @@
 #include "iot_provisioning_http.h"
 #include "iot_provisioning_recovery_quiesce.h"
 #include "iot_provisioning_runtime_http.h"
+#include "iot_provisioning_runtime_mqtt.h"
 #include "iot_provisioning_runtime_worker_policy.h"
 #include "iot_provisioning_session.h"
 #include "iot_provisioning_wifi_event.h"
@@ -22,6 +23,7 @@
 #include "iot_provisioning_wifi_phase.h"
 
 #define PROVISIONING_WIFI_TIMEOUT_MS 20000U
+#define PROVISIONING_MQTT_TIMEOUT_MS 20000U
 #define PROVISIONING_TIMER_PERIOD_US 1000000LL
 #define PROVISIONING_WORKER_STACK    6144U
 #define PROVISIONING_WORKER_PRIORITY 4U
@@ -40,6 +42,8 @@ static uint32_t s_owner_generation;
 static char s_active_test_id[IOT_PROV_TEST_ID_MAX_LEN + 1];
 static uint32_t s_test_deadline_ms;
 static bool s_wifi_passed;
+static uint32_t s_mqtt_deadline_ms;
+static bool s_mqtt_testing;
 static bool s_accepting;
 static bool s_stopping;
 
@@ -72,6 +76,18 @@ static void clear_wifi_test_config(iot_prov_wifi_test_config_t *config)
 }
 
 static void clear_wifi_driver_config(wifi_config_t *config)
+{
+    volatile unsigned char *p = (volatile unsigned char *)config;
+
+    if (config == NULL) {
+        return;
+    }
+    for (size_t i = 0U; i < sizeof(*config); ++i) {
+        p[i] = 0U;
+    }
+}
+
+static void clear_mqtt_test_config(iot_prov_mqtt_test_config_t *config)
 {
     volatile unsigned char *p = (volatile unsigned char *)config;
 
@@ -117,27 +133,48 @@ static void timer_callback(void *arg)
     iot_provisioning_runtime_http_unlock();
 }
 
-static void note_wifi_failure(const char *test_id, iot_prov_error_t error)
+static bool note_wifi_failure(const char *test_id, iot_prov_error_t error)
 {
     const uint32_t now_ms = worker_now_ms();
     iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
     iot_prov_field_t field = IOT_PROV_FIELD_NONE;
+    iot_prov_error_t result;
 
     if (adapter == NULL || test_id == NULL) {
-        return;
+        return false;
     }
     if (!iot_provisioning_runtime_http_lock()) {
-        return;
+        return false;
     }
     if (error == IOT_PROV_ERR_WIFI_AUTH_FAILED) {
         field = IOT_PROV_FIELD_WIFI_PASSWORD;
     } else if (error == IOT_PROV_ERR_WIFI_ASSOC_TIMEOUT) {
         field = IOT_PROV_FIELD_WIFI_SSID;
     }
-    (void)iot_prov_note_wifi_result(
+    result = iot_prov_note_wifi_result(
         iot_http_adapter_session(adapter), test_id, now_ms, false, error,
         field);
     iot_provisioning_runtime_http_unlock();
+    return result == IOT_PROV_OK;
+}
+
+static bool note_mqtt_failure(const char *test_id, iot_prov_error_t error)
+{
+    const uint32_t now_ms = worker_now_ms();
+    iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
+    iot_prov_error_t result;
+
+    if (adapter == NULL || test_id == NULL) {
+        return false;
+    }
+    if (!iot_provisioning_runtime_http_lock()) {
+        return false;
+    }
+    result = iot_prov_note_mqtt_result(
+        iot_http_adapter_session(adapter), test_id, now_ms, false, error,
+        IOT_PROV_FIELD_MQTT_HOST);
+    iot_provisioning_runtime_http_unlock();
+    return result == IOT_PROV_OK;
 }
 
 static void restore_sta_config(void)
@@ -166,6 +203,7 @@ static void release_provision_state(bool cancel_session)
     iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
     bool restore_candidate;
 
+    (void)iot_provisioning_runtime_mqtt_stop();
     stop_test_timer();
     if (iot_provisioning_runtime_http_lock()) {
         if (cancel_session && adapter != NULL && adapter->initialized) {
@@ -181,6 +219,8 @@ static void release_provision_state(bool cancel_session)
         memset(s_active_test_id, 0, sizeof(s_active_test_id));
         s_test_deadline_ms = 0U;
         s_wifi_passed = false;
+        s_mqtt_deadline_ms = 0U;
+        s_mqtt_testing = false;
         restore_candidate = s_candidate_active;
         s_candidate_active = false;
         iot_provisioning_runtime_http_unlock();
@@ -190,6 +230,65 @@ static void release_provision_state(bool cancel_session)
 
     if (restore_candidate) {
         restore_sta_config();
+    }
+}
+
+static void mqtt_event_callback(iot_prov_mqtt_event_t event, void *context)
+{
+    iot_prov_command_t command;
+
+    (void)context;
+    if (!iot_provisioning_runtime_http_lock()) {
+        return;
+    }
+    if (s_mqtt_testing && iot_wifi_owner_is_provision(&s_owner) &&
+        iot_prov_make_mqtt_event(s_active_test_id, s_owner_generation, event,
+                                  &command) == IOT_PROV_COMMAND_OK) {
+        (void)post_command(&command, pdMS_TO_TICKS(10));
+    }
+    iot_provisioning_runtime_http_unlock();
+}
+
+static void start_mqtt_test(const char *test_id)
+{
+    iot_prov_mqtt_test_config_t config;
+    iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
+    esp_err_t ret;
+
+    memset(&config, 0, sizeof(config));
+    if (adapter == NULL || test_id == NULL) {
+        return;
+    }
+    if (!iot_provisioning_runtime_http_lock()) {
+        return;
+    }
+    ret = iot_prov_copy_mqtt_test_config(
+              iot_http_adapter_session(adapter), test_id, worker_now_ms(),
+              &config) == IOT_PROV_OK
+              ? ESP_OK
+              : ESP_FAIL;
+    if (ret == ESP_OK) {
+        s_mqtt_testing = true;
+        s_mqtt_deadline_ms = worker_now_ms() + PROVISIONING_MQTT_TIMEOUT_MS;
+    }
+    iot_provisioning_runtime_http_unlock();
+
+    if (ret == ESP_OK) {
+        ret = iot_provisioning_runtime_mqtt_start(
+            &config, mqtt_event_callback, NULL);
+    }
+    clear_mqtt_test_config(&config);
+    if (ret != ESP_OK) {
+        if (iot_provisioning_runtime_http_lock()) {
+            s_mqtt_testing = false;
+            s_mqtt_deadline_ms = 0U;
+            iot_provisioning_runtime_http_unlock();
+        }
+        note_mqtt_failure(
+            test_id, ret == ESP_ERR_NOT_SUPPORTED
+                         ? IOT_PROV_ERR_TLS_NOT_CONFIGURED
+                         : IOT_PROV_ERR_MQTT_CONNECT_FAILED);
+        release_provision_state(false);
     }
 }
 
@@ -331,13 +430,17 @@ static void handle_wifi_event(const iot_prov_command_t *command)
         break;
 
     case IOT_PROV_WIFI_EVENT_DISCONNECTED:
+    {
+        bool noted;
+
         timeout_error = command->wifi_error != IOT_PROV_OK
                             ? command->wifi_error
                             : IOT_PROV_ERR_INTERNAL;
         iot_provisioning_runtime_http_unlock();
-        note_wifi_failure(command->test_id, timeout_error);
-        release_provision_state(false);
+        noted = note_wifi_failure(command->test_id, timeout_error);
+        release_provision_state(!noted);
         return;
+    }
 
     case IOT_PROV_WIFI_EVENT_NONE:
         break;
@@ -356,8 +459,45 @@ static void handle_wifi_event(const iot_prov_command_t *command)
     }
     iot_provisioning_runtime_http_unlock();
 
-    /* Keep ticking so the overall session TTL still tears down a Wi-Fi pass
-       that never reaches the later MQTT step. */
+    if (finished) {
+        start_mqtt_test(command->test_id);
+    }
+}
+
+static void handle_mqtt_event(const iot_prov_command_t *command)
+{
+    iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
+
+    if (!iot_provisioning_runtime_http_lock()) {
+        return;
+    }
+    if (!iot_wifi_owner_event_is_current(
+            &s_owner, command->test_id, command->owner_generation)) {
+        iot_provisioning_runtime_http_unlock();
+        return;
+    }
+
+    if (command->mqtt_event == IOT_PROV_MQTT_EVENT_CONNECTED) {
+        if (adapter != NULL) {
+            (void)iot_prov_note_mqtt_result(
+                iot_http_adapter_session(adapter), command->test_id,
+                worker_now_ms(), true, IOT_PROV_OK,
+                IOT_PROV_FIELD_NONE);
+        }
+        s_mqtt_testing = false;
+        s_mqtt_deadline_ms = 0U;
+        iot_provisioning_runtime_http_unlock();
+        (void)iot_provisioning_runtime_mqtt_stop();
+        return;
+    }
+
+    iot_provisioning_runtime_http_unlock();
+    {
+        const bool noted = note_mqtt_failure(
+            command->test_id, IOT_PROV_ERR_MQTT_CONNECT_FAILED);
+
+        release_provision_state(!noted);
+    }
 }
 
 static void handle_timer_tick(void)
@@ -365,6 +505,25 @@ static void handle_timer_tick(void)
     iot_prov_error_t timeout_error;
     char test_id[IOT_PROV_TEST_ID_MAX_LEN + 1];
 
+    if (s_mqtt_testing) {
+        char test_id[IOT_PROV_TEST_ID_MAX_LEN + 1];
+
+        if (worker_now_ms() < s_mqtt_deadline_ms) {
+            return;
+        }
+        if (!iot_provisioning_runtime_http_lock()) {
+            return;
+        }
+        (void)snprintf(test_id, sizeof(test_id), "%s", s_active_test_id);
+        iot_provisioning_runtime_http_unlock();
+        if (test_id[0] != '\0') {
+            const bool noted = note_mqtt_failure(
+                test_id, IOT_PROV_ERR_MQTT_CONNECT_FAILED);
+
+            release_provision_state(!noted);
+        }
+        return;
+    }
     if (s_wifi_passed) {
         iot_http_adapter_t *adapter =
             iot_provisioning_runtime_http_adapter();
@@ -403,8 +562,11 @@ static void handle_timer_tick(void)
     if (test_id[0] == '\0' || timeout_error == IOT_PROV_ERR_INVALID_STATE) {
         return;
     }
-    note_wifi_failure(test_id, timeout_error);
-    release_provision_state(false);
+    {
+        const bool noted = note_wifi_failure(test_id, timeout_error);
+
+        release_provision_state(!noted);
+    }
 }
 
 iot_prov_error_t iot_provisioning_runtime_worker_enqueue_test(
@@ -556,6 +718,10 @@ static void worker_task(void *arg)
             handle_wifi_event(&command);
             break;
 
+        case IOT_PROV_COMMAND_MQTT_EVENT:
+            handle_mqtt_event(&command);
+            break;
+
         case IOT_PROV_COMMAND_TIMER_TICK:
             handle_timer_tick();
             break;
@@ -590,6 +756,8 @@ esp_err_t iot_provisioning_runtime_worker_start(void)
     s_candidate_active = false;
     s_original_sta_valid = false;
     s_wifi_passed = false;
+    s_mqtt_testing = false;
+    s_mqtt_deadline_ms = 0U;
     s_timer_running = false;
     memset(s_active_test_id, 0, sizeof(s_active_test_id));
     memset(&s_original_sta_config, 0, sizeof(s_original_sta_config));

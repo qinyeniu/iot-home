@@ -65,6 +65,19 @@ static void clear_wifi_test_config(iot_prov_wifi_test_config_t *config)
     }
 }
 
+static void clear_mqtt_test_config(iot_prov_mqtt_test_config_t *config)
+{
+    volatile unsigned char *p = (volatile unsigned char *)config;
+    size_t i;
+
+    if (config == NULL) {
+        return;
+    }
+    for (i = 0U; i < sizeof(*config); ++i) {
+        p[i] = 0U;
+    }
+}
+
 static void append_error_locked(iot_prov_session_t *session,
                                 iot_prov_error_t code,
                                 iot_prov_field_t field)
@@ -558,6 +571,38 @@ iot_prov_error_t iot_prov_copy_wifi_test_config(
               session->snapshot.wifi_ssid);
     copy_text(config->password, sizeof(config->password),
               session->snapshot.wifi_password);
+    return IOT_PROV_OK;
+}
+
+iot_prov_error_t iot_prov_copy_mqtt_test_config(
+    iot_prov_session_t *session,
+    const char *test_id,
+    uint32_t now_ms,
+    iot_prov_mqtt_test_config_t *config)
+{
+    if (session == NULL || !session->initialized || test_id == NULL ||
+        config == NULL) {
+        return IOT_PROV_ERR_INVALID_ARG;
+    }
+
+    clear_mqtt_test_config(config);
+    expire_if_due_locked(session, now_ms);
+    if (!session->test_active ||
+        !same_test_id(session->test_id, test_id)) {
+        return IOT_PROV_ERR_TEST_NOT_FOUND;
+    }
+    if (session->state != IOT_PROV_STATE_TESTING ||
+        session->wifi != IOT_PROV_STEP_PASSED) {
+        return IOT_PROV_ERR_INVALID_STATE;
+    }
+
+    copy_text(config->uri, sizeof(config->uri), session->snapshot.mqtt_uri);
+    copy_text(config->username, sizeof(config->username),
+              session->snapshot.mqtt_username);
+    copy_text(config->password, sizeof(config->password),
+              session->snapshot.mqtt_password);
+    copy_text(config->client_id, sizeof(config->client_id),
+              session->snapshot.mqtt_client_id);
     return IOT_PROV_OK;
 }
 

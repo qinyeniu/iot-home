@@ -22,6 +22,7 @@ bool iot_provisioning_runtime_command_is_current(
         return true;
 
     case IOT_PROV_COMMAND_WIFI_EVENT:
+    case IOT_PROV_COMMAND_MQTT_EVENT:
         return iot_wifi_owner_event_is_current(
             owner, command->test_id, command->owner_generation);
 

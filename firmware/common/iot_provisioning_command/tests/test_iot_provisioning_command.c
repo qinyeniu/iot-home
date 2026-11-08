@@ -119,6 +119,27 @@ static void test_timer_stale_after_owner_exit(void)
     CHECK(iot_prov_command_is_stale(&command, "", 0U));
 }
 
+static void test_mqtt_event_builder_and_stale_detection(void)
+{
+    iot_prov_command_t command;
+
+    CHECK(iot_prov_make_mqtt_event(
+              "tmp-0001", 9U, IOT_PROV_MQTT_EVENT_CONNECTED,
+              &command) == IOT_PROV_COMMAND_OK);
+    CHECK(command.type == IOT_PROV_COMMAND_MQTT_EVENT);
+    CHECK(command.mqtt_event == IOT_PROV_MQTT_EVENT_CONNECTED);
+    CHECK(command.owner_generation == 9U);
+    CHECK(!iot_prov_command_is_stale(&command, "tmp-0001", 9U));
+    CHECK(iot_prov_command_is_stale(&command, "tmp-0002", 9U));
+    CHECK(iot_prov_command_is_stale(&command, "tmp-0001", 8U));
+    CHECK(iot_prov_make_mqtt_event(
+              "tmp-0001", 0U, IOT_PROV_MQTT_EVENT_CONNECTED,
+              &command) == IOT_PROV_COMMAND_ERR_INVALID_ARG);
+    CHECK(iot_prov_make_mqtt_event(
+              NULL, 9U, IOT_PROV_MQTT_EVENT_CONNECTED,
+              &command) == IOT_PROV_COMMAND_ERR_INVALID_ARG);
+}
+
 static void test_interleaved_ring_reuse_and_cleared_slot(void)
 {
     iot_prov_command_queue_t queue;
@@ -265,6 +286,7 @@ int main(void)
     test_test_id_length_boundaries();
     test_wifi_event_subtypes();
     test_timer_stale_after_owner_exit();
+    test_mqtt_event_builder_and_stale_detection();
     test_interleaved_ring_reuse_and_cleared_slot();
 
     if (s_failures != 0) {

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 from playwright.sync_api import sync_playwright
 
@@ -19,6 +19,7 @@ REMOTE_BASE = "http://8.163.110.27:8000"
 DEVICE_ID = "gw-001-zb-c49d"
 SCREENSHOT_DIR = ROOT / "tools" / "tests"
 last_command_response: dict | None = None
+OPENER = build_opener(ProxyHandler({}))
 
 
 def proxy_api(route) -> None:
@@ -39,7 +40,7 @@ def proxy_api(route) -> None:
     upstream = Request(target, data=payload, headers=headers, method=request.method)
 
     try:
-        response = urlopen(upstream, timeout=60)
+        response = OPENER.open(upstream, timeout=60)
         status = response.status
         body = response.read()
         content_type = response.headers.get("Content-Type", "application/json")
@@ -63,7 +64,7 @@ def proxy_api(route) -> None:
 
 
 def fetch_commands() -> list[dict]:
-    with urlopen(
+    with OPENER.open(
         f"{REMOTE_BASE}/api/commands?device_id={DEVICE_ID}&limit=5",
         timeout=45,
     ) as response:

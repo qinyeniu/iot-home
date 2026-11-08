@@ -23,15 +23,11 @@
         <el-form-item label="命令类型">
           <el-select v-model="commandType" style="width: 100%">
             <el-option label="开关控制 (switch)" value="switch" />
-            <el-option label="设置亮度 (brightness)" value="brightness" />
             <el-option label="自定义命令 (custom)" value="custom" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="commandType === 'switch'" label="开关状态">
           <el-switch v-model="switchOn" active-text="开" inactive-text="关" />
-        </el-form-item>
-        <el-form-item v-if="commandType === 'brightness'" label="亮度 (0-100)">
-          <el-slider v-model="brightness" :min="0" :max="100" show-input />
         </el-form-item>
         <el-form-item v-if="commandType === 'custom'" label="自定义命令">
           <el-input v-model="customCommand" :placeholder="customPlaceholder" />
@@ -69,9 +65,8 @@ const validDevices = computed(() => devices.value.filter(isValidDevice))
 const deviceId = ref('')
 const commandType = ref('switch')
 const switchOn = ref(true)
-const brightness = ref(80)
 const customCommand = ref('')
-const customPlaceholder = '例如: {"action":"reboot"}'
+const customPlaceholder = '例如: {"command":"toggle","payload":{}}'
 const sending = ref(false)
 const ackList = ref([])
 const status = ref('')
@@ -103,26 +98,44 @@ async function send() {
   if (!deviceId.value) return
   sending.value = true
   try {
-    let payload
+    let request
     if (commandType.value === 'switch') {
-      payload = { type: 'switch', value: switchOn.value ? 'on' : 'off' }
-    } else if (commandType.value === 'brightness') {
-      payload = { type: 'brightness', value: brightness.value }
+      request = {
+        command: switchOn.value ? 'on' : 'off',
+        payload: {}
+      }
     } else {
       try {
-        payload = JSON.parse(customCommand.value || '{}')
+        const parsed = JSON.parse(customCommand.value || '{}')
+        if (typeof parsed.command !== 'string' || !parsed.command.trim()) {
+          ElMessage.error('自定义命令必须包含非空 command 字段')
+          return
+        }
+        request = {
+          command: parsed.command.trim(),
+          payload: parsed.payload || {}
+        }
       } catch (e) {
         ElMessage.error('自定义命令不是合法 JSON')
         return
       }
     }
-    const res = await sendCommand(deviceId.value, payload)
-    const success = !!(res && (res.ack === true || res.status === 'accepted' || res.commandId))
+    const res = await sendCommand(deviceId.value, request)
+    const success = !!(
+      res &&
+      (
+        res.ack === true ||
+        ['sent', 'accepted', 'acknowledged'].includes(res.status) ||
+        res.commandId ||
+        res.id
+      )
+    )
+    const commandId = res?.commandId || res?.id
     ackList.value.unshift({
       time: new Date().toLocaleString(),
       success,
       message: success
-        ? `命令已下发，commandId=${res.commandId || '-'}`
+        ? `命令已下发，commandId=${commandId || '-'}`
         : `命令下发失败：${JSON.stringify(res)}`
     })
     if (success) {

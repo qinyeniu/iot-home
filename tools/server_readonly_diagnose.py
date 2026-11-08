@@ -55,8 +55,9 @@ def run_command(
     label: str,
     command: str,
     timeout_seconds: int,
+    raw_command: bool = False,
 ) -> int:
-    wrapped = f"timeout -k 2s {timeout_seconds}s bash -c {shlex.quote(command)}"
+    wrapped = command if raw_command else f"timeout -k 2s {timeout_seconds}s bash -c {shlex.quote(command)}"
     deadline = time.monotonic() + timeout_seconds + 8
     print(f"\n===== {label} =====", flush=True)
 
@@ -115,6 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--banner-timeout", type=int, default=60)
     parser.add_argument("--auth-timeout", type=int, default=120)
     parser.add_argument("--connect-attempts", type=int, default=3)
+    parser.add_argument("--raw-command", action="store_true")
     parser.add_argument("--connect-only", action="store_true")
     return parser
 
@@ -174,7 +176,10 @@ def main() -> int:
                 run_script(client, f"SCRIPT {args.script}", args.script, args.script_timeout),
             )
         for index, command in enumerate(args.command, start=1):
-            result = max(result, run_command(client, f"COMMAND {index}", command, args.timeout))
+            result = max(
+                result,
+                run_command(client, f"COMMAND {index}", command, args.timeout, args.raw_command),
+            )
     finally:
         client.close()
 

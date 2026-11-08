@@ -22,3 +22,21 @@
 - ON binary: 1,462,720 B, SHA256
   `EC967C5DCE616A09A9DAEF1BB53931D274ACADB92794F487222B356B157EF810`.
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+
+## Task 2
+
+- RED: the host test failed to compile because
+  `iot_provisioning_runtime_make_ap_ssid` did not exist.
+- GREEN: `24:0A:C4:11:3F:9A` produces `IoT-Home-3F9A`; null MAC, null output,
+  and short output buffers return `ESP_ERR_INVALID_ARG`.
+- Regression: provisioning host tests passed 9/9.
+- Analyzer: the runtime host test passed with `-DNDEBUG -fanalyzer`.
+- OFF build: passed; runtime remains absent from `build/compile_commands.json`.
+- ON build: passed; runtime is present and
+  `riscv32-esp-elf-nm -u` shows the expected Wi-Fi, netif, and event-loop
+  references.
+- OFF binary: 1,462,720 B, SHA256
+  `8A12D494080E791BB6CE0BB23D8432DEC45DFB91634B7EF1729FF6CD59354FBC`.
+- ON binary: 1,462,720 B, SHA256
+  `5868D2DC3F958ACCDCD152F35AAA728A93DED66F8D2A1714BC99B56946877A01`.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.

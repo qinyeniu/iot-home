@@ -2,7 +2,7 @@
 
 ## Current Todo
 
-- Task 2: SoftAP identity and lifecycle.
+- Task 3: embedded page and HTTP server.
 
 ## Active Slice
 
@@ -16,6 +16,12 @@
 - Gateway default OFF build completed.
 - Gateway provisioning ON build completed.
 - Provisioning host-test regression suite passed 9/9.
+- Task 2 design review completed against the SoftAP API, session, HTTP, Wi-Fi
+  integration, and local credential documents.
+- Task 2: deterministic SSID generation, invalid-argument handling, and open
+  APSTA lifecycle completed.
+- Task 2 host RED/GREEN completed.
+- Task 2 default OFF and provisioning ON builds completed.
 
 ## Blockers
 
@@ -24,14 +30,15 @@
 
 ## Next Step
 
-- Begin Task 2 TDD with MAC validation and deterministic `IoT-Home-XXXX` SSID
-  generation.
+- Begin Task 3 with the failing host test that dispatches `/status`, `/test`,
+  `/commit`, and `/cancel` through the existing HTTP adapter.
 
 ## Drift Check
 
-- Scope: Task 1 only; no `main.c` hardware integration was added.
+- Scope: Task 2 stayed inside the runtime owner; no `main.c` integration.
 - Compatibility: default OFF build passes and excludes the runtime component.
-- Retirement: no legacy path changed; no duplicate provisioning owner added.
+- Retirement: no legacy path changed; open AP remains explicitly MVP-only and
+  temporary.
 - Decision: `continue`.
 
 ## Resume State Hint

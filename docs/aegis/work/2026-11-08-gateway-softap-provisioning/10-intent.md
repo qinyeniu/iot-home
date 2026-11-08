@@ -2,8 +2,8 @@
 
 ## Requested Outcome
 
-按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；当前只执行 Task 1
-运行时骨架、CMake 默认 `OFF/ON` 开关和主机测试。
+按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 已完成，当前执行
+Task 2 的确定性 SoftAP 身份与 AP 启停生命周期。
 
 ## Parent Plan
 
@@ -20,15 +20,16 @@
 
 ## Scope
 
-- 新增 `iot_provisioning_runtime` 组件骨架。
-- 新增默认 `OFF` 的 `IOT_GATEWAY_PROVISIONING_ENABLE`。
-- 主机测试覆盖未初始化时启动返回 `ESP_ERR_INVALID_STATE`。
+- 从 6 字节 MAC 的后两字节生成 `IoT-Home-XXXX`。
+- 校验 MAC、输出缓冲区和容量参数。
+- 在 runtime 所有者内启动和停止开放 SoftAP，使用 `WIFI_MODE_APSTA`。
+- 主机测试覆盖 SSID 生成、参数校验和现有生命周期状态。
 - 验证默认构建与配网 `ON` 构建。
 
 ## Non-Goals
 
 - 不修改 `gateway/main/main.c`。
-- 不接入 SoftAP、HTTP、页面、Wi-Fi/MQTT 测试或 bundle commit。
+- 不接入 HTTP、页面、候选 Wi-Fi/MQTT 测试或 bundle commit。
 - 不烧录、不打开 COM6/COM7、不重启网关或服务器。
 - 不修改 `docs/CURRENT_DEVELOPMENT_PLAN.md`。
 
@@ -50,8 +51,9 @@
 
 ## Pre-Edit Complexity Check
 
-- Target edit file: new `iot_provisioning_runtime.c`.
+- Target edit file: `iot_provisioning_runtime.c` and its test.
 - Existing pressure signal: hardware logic must not accumulate in `main.c`.
 - Owner fit: runtime component is the canonical hardware owner.
-- Safer edit boundary: add owner file.
-- Decision: `add owner file`.
+- Safer edit boundary: keep SSID generation and lifecycle state in the runtime
+  owner; no `main.c` changes.
+- Decision: `edit-in-place`.

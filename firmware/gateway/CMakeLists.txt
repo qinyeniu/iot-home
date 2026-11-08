@@ -1,6 +1,13 @@
 # ESP-IDF CMakeLists.txt for IoT-Home Gateway
 cmake_minimum_required(VERSION 3.16)
 
+option(IOT_GATEWAY_PROVISIONING_ENABLE
+       "Enable the default-off gateway SoftAP provisioning runtime" OFF)
+
+if(NOT IOT_GATEWAY_PROVISIONING_ENABLE)
+    list(APPEND EXCLUDE_COMPONENTS iot_provisioning_runtime)
+endif()
+
 # Shared productization components.
 list(APPEND EXTRA_COMPONENT_DIRS "../common/iot_product_config"
                              "../common/iot_driver_base"

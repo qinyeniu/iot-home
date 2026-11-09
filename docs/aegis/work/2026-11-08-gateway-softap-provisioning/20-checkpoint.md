@@ -2,11 +2,13 @@
 
 ## Current Todo
 
-- Task 8: verification and handoff.
+- Task 8 verification and handoff is complete; only the authorized hardware
+  acceptance window remains.
 
 ## Active Slice
 
-- Not started. Wait for the next explicit implementation step.
+- Completed. Do not flash or access COM6/COM7 until the user explicitly
+  authorizes a hardware window.
 
 ## Completed Todos
 
@@ -41,24 +43,29 @@
 - Task 7: default-OFF boot gate, missing/corrupt-config provisioning entry, and
   safe normal-path fallback completed.
 - Task 7 static RED/GREEN and OFF/ON map/build verification completed.
+- Task 8 host matrix passed 12/12 with `-Wall -Wextra -Werror -fanalyzer
+  -DNDEBUG`.
+- Task 8 page contract and boot-gate contract passed.
+- Task 8 final OFF/ON builds passed; size, SHA256, and runtime MAP references
+  recorded.
 
 ## Blockers
 
-- Hardware acceptance remains blocked until the active 8-hour COM6/COM7 soak
-  finishes and the user explicitly approves a hardware window.
+- Hardware acceptance remains blocked until the user explicitly approves a
+  hardware window.
 
 ## Next Step
 
-- Begin Task 8 with the full host/analyzer/build matrix and evidence bundle.
+- Begin hardware acceptance only after explicit authorization.
 
 ## Drift Check
 
-- Scope: Task 7 added one guarded `main.c` boot branch and conditional runtime
-  linkage only.
+- Scope: Task 8 added the host-test runner and documentation/evidence only; no
+  runtime behavior changed.
 - Compatibility: default OFF build passes and excludes the runtime component.
 - Retirement: valid bundle uses the existing normal gateway path; provisioning
   returns immediately without constructing normal Wi-Fi/MQTT/Zigbee services.
-- Decision: `continue`.
+- Decision: `handoff`.
 
 ## Resume State Hint
 

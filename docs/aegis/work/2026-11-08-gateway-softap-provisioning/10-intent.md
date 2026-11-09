@@ -2,8 +2,8 @@
 
 ## Requested Outcome
 
-按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 7 已完成，
-下一步执行 Task 8 的完整验证与交接。
+按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 8 已完成，
+包括运行时、A/B commit、启动门控、主机矩阵和 OFF/ON 构建验证。
 
 ## Parent Plan
 
@@ -27,6 +27,7 @@
 - 失败或取消时断开候选网络、恢复原 STA 并释放 provision owner。
 - 主机测试覆盖旧 generation/test_id 命令拒绝。
 - 验证默认构建与配网 `ON` 构建。
+- 记录 Task 8 的主机矩阵、页面契约、二进制大小、SHA256 和 MAP 边界。
 
 ## Non-Goals
 

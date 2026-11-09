@@ -150,3 +150,26 @@
 - Size delta: ON is 81,088 B larger; app partition remains 58% free.
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
 - Boundary: fallback and real provisioning boot behavior were not hardware-tested.
+
+## Task 8
+
+- Host runner: `firmware/gateway/tests/run_provisioning_host_tests.ps1`.
+- Flags: `-std=c11 -Wall -Wextra -Werror -fanalyzer -DNDEBUG`.
+- Host matrix: passed 12/12 (`session`, `command`, `wifi_owner`, `wifi_event`,
+  `wifi_phase`, `worker`, `recovery_quiesce`, `http`, `routes`, `runtime`,
+  `worker_policy`, `commit_map`).
+- Page contract: `verify_provisioning_page.ps1` passed.
+- Boot gate contract: `verify_provisioning_boot_gate.ps1` passed.
+- Final OFF build: passed; `build/iot-home-gateway.bin` is 1,462,720 B,
+  SHA256 `9924AB2DE8E86407E41078A127440FE8E03266D1AD63DC3FC4F545C3907A9BE4`.
+- Final ON build: passed; `build-prov/iot-home-gateway.bin` is 1,543,808 B,
+  SHA256 `9242F7A3946075BF0A76AEFEFC13C5583F8729B0D686AAFB0E8724F352F52AE9`.
+- Size delta: ON is 81,088 B larger; the app partition remains 58% free.
+- Runtime boundary: OFF MAP reference count is 0; ON MAP reference count is
+  1310. OFF compile commands contain no runtime; ON compile commands include it.
+- Soak state: PID `35396` is no longer present; the COM6/COM7 logs last updated
+  at `2026-11-08 17:44`. No serial port was opened in this round.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+- Complexity: `iot_provisioning_runtime_worker.c` is 894 lines, above the
+  800-line pressure line; behavior was not changed in Task 8. Plan a later
+  Wi-Fi/MQTT worker split before adding more runtime behavior.

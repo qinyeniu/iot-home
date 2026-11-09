@@ -2,19 +2,26 @@
 
 ## Status
 
-Not executed. A real hardware window requires an explicit user confirmation
-that names the authorized device and ports. Until then, do not flash, open
-COM6/COM7, or reboot the gateway or server.
+Partially executed on 2026-11-10 after explicit hardware authorization.
+The ON image was written to COM6 with `app-flash`, entered provisioning mode,
+and started DHCP on `192.168.4.1`. The gateway broadcasts the open
+`IoT-Home-90DD` SoftAP.
 
-The 8-hour soak process PID `35396` has ended. Records for the planned run are
-in this document; they are not evidence that the run happened.
+Case H1 passed at the serial/boot level. H2-H7 are suspended until the user
+performs the wireless-side interaction. The user explicitly prohibited the
+agent from switching the host PC WLAN, disconnecting its network, or modifying
+wireless profiles because that can break the agent connection.
+
+Current hardware state: COM6 runs the ON image with no valid A/B product
+bundle, so normal gateway startup remains deferred and the provisioning SoftAP
+remains active.
 
 ## Artifacts Under Test
 
 | Variant | Binary | Size | SHA256 |
 | --- | --- | ---: | --- |
-| Default OFF | `build/iot-home-gateway.bin` | 1,462,720 B | `9924AB2DE8E86407E41078A127440FE8E03266D1AD63DC3FC4F545C3907A9BE4` |
-| Provisioning ON | `build-prov/iot-home-gateway.bin` | 1,543,808 B | `9242F7A3946075BF0A76AEFEFC13C5583F8729B0D686AAFB0E8724F352F52AE9` |
+| Default OFF | `build/iot-home-gateway.bin` | 1,468,400 B | `7E6BBA591B8B29D4927745E7B45734F9E3649F9728F10CAA0F9FBD69EA4EF28F` |
+| Provisioning ON | `build-prov/iot-home-gateway.bin` | 1,549,488 B | `8770D3DA91F2D51E3D382F5F6AB0521C2737A676DB9873CADD0753FABB105D4C` |
 
 Use the ON image for acceptance. Use only `app-flash` to preserve the existing
 bootloader, partition table, and non-application NVS contents.
@@ -23,6 +30,8 @@ Prohibited in this run:
 
 - `erase-flash`, full-chip erase, NVS erase, or partition-table rewrite.
 - Opening COM6/COM7 before the hardware window is explicitly authorized.
+- Switching or disconnecting the host PC WLAN, or changing its saved wireless
+  profile connection modes.
 - Printing, copying into documentation, or screenshotting Wi-Fi or MQTT
   passwords.
 - Restarting the Linux server as part of the gateway test.
@@ -41,9 +50,9 @@ Run these checks immediately before the authorized window:
 5. Confirm the ON `compile_commands.json` includes
    `iot_provisioning_runtime`, the ON MAP reference count is 1310, and the
    default OFF MAP reference count is 0.
-6. Prepare a 2.4 GHz test SSID, a reachable MQTT broker, and a deliberately
-   unreachable MQTT port for the failure case. Keep credentials out of shell
-   history and logs.
+6. Ask the user to prepare and operate the client device. Prepare a 2.4 GHz
+   test SSID, a reachable MQTT broker, and a deliberately unreachable MQTT port
+   for the failure case. Keep credentials out of shell history and logs.
 
 ## Acceptance Cases
 
@@ -57,6 +66,7 @@ Run these checks immediately before the authorized window:
 
 ### H2: API and page contract on hardware
 
+- User action only. Do not switch the agent host WLAN.
 - Load `/` and call `/api/provision/status`.
 - Require a real page response with `Cache-Control: no-store`.
 - Require status, test, commit, and cancel requests to use the four real API
@@ -64,6 +74,8 @@ Run these checks immediately before the authorized window:
 
 ### H3: Failed or cancelled candidate configuration
 
+- User action only. The user reports resulting states and non-secret error
+  codes back to the agent.
 - Submit an invalid Wi-Fi credential or an unreachable MQTT broker.
 - Verify the page reports `test_failed` and leaves commit disabled.
 - Start another test and cancel it while queued or testing.
@@ -74,6 +86,7 @@ Run these checks immediately before the authorized window:
 
 ### H4: Successful test without commit
 
+- User action only.
 - Submit valid Wi-Fi and MQTT settings.
 - Require state `test_passed`, with the temporary MQTT client disconnected after
   success.
@@ -82,6 +95,8 @@ Run these checks immediately before the authorized window:
 
 ### H5: Explicit commit and reboot
 
+- User action only. The agent may inspect COM6 boot logs after the user reports
+  the commit attempt.
 - From `test_passed`, call `/api/provision/commit` with the current `test_id`.
 - Require a successful JSON response before the delayed reboot.
 - Require the device to reboot after the response flush.
@@ -92,6 +107,8 @@ Run these checks immediately before the authorized window:
 
 ### H6: A/B readback
 
+- User action for the client-side check; the agent may inspect serial startup
+  markers only.
 - Reboot once more inside the authorized window.
 - Verify that the valid A/B bundle is loaded again and the normal path starts
   without showing the provisioning AP.
@@ -100,6 +117,8 @@ Run these checks immediately before the authorized window:
 
 ### H7: Credential handling
 
+- Both parties inspect only their own artifacts. The user must not send
+  passwords to the agent.
 - Inspect serial logs, HTTP response bodies, screenshots, and local evidence
   files.
 - Require no Wi-Fi or MQTT password in any of them.
@@ -115,6 +134,20 @@ Run these checks immediately before the authorized window:
   A/B readback.
 - Explicit statement of every port opened and every flash command executed.
 - Final decision: PASS, FAIL, or BLOCKED with the exact failed case.
+
+## Current Evidence
+
+- App flash: only `0x00010000` was written; data hash verified.
+- Boot: `No usable A/B product bundle (ESP_ERR_NOT_FOUND)`.
+- Network: `DHCP server started on interface WIFI_AP_DEF with IP:
+  192.168.4.1`.
+- Startup: `Provisioning mode active; normal gateway startup deferred`.
+- SSID scan: `IoT-Home-90DD`, open authentication, 2.4 GHz, BSSID
+  `98:88:e0:70:90:dd`.
+- Client page and API interaction: not executed by the agent.
+- Host protection: temporary Windows WLAN profiles were removed; the original
+  `CU_0D84_5G` connection was restored. No Wi-Fi or MQTT password was changed
+  or read.
 
 ## Rollback
 

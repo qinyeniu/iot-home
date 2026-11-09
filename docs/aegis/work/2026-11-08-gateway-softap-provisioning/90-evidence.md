@@ -175,4 +175,31 @@
   Wi-Fi/MQTT worker split before adding more runtime behavior.
 - Hardware acceptance runbook:
   `docs/aegis/work/2026-11-08-gateway-softap-provisioning/30-hardware-acceptance.md`.
-  It is a scheduled procedure only; no hardware case was executed.
+  It was initially scheduled here; execution began in the 2026-11-10 section
+  below.
+
+## Hardware Bring-Up: 2026-11-10
+
+- RED: the extended boot-gate contract failed because
+  `sdkconfig.defaults` did not contain `CONFIG_LWIP_DHCPS=y`.
+- GREEN: after enabling the DHCP server, the contract passed and the ON
+  `sdkconfig.h` contained `#define CONFIG_LWIP_DHCPS 1`.
+- Host matrix: 12/12 passed after the configuration change.
+- Final OFF build: 1,468,400 B, SHA256
+  `7E6BBA591B8B29D4927745E7B45734F9E3649F9728F10CAA0F9FBD69EA4EF28F`.
+- Final ON build: 1,549,488 B, SHA256
+  `8770D3DA91F2D51E3D382F5F6AB0521C2737A676DB9873CADD0753FABB105D4C`.
+- Flash: COM6 `app-flash` only, starting at `0x00010000`; data hash verified.
+  No bootloader, partition table, NVS, or Zigbee data write was requested.
+- First boot after the fix: no acceptable A/B bundle, DHCP server started on
+  `WIFI_AP_DEF` at `192.168.4.1`, and normal gateway startup was deferred.
+- SSID scan: `IoT-Home-90DD`, open authentication, 2.4 GHz, BSSID
+  `98:88:e0:70:90:dd`.
+- H1 passed at the serial/boot level. H2-H7 were not executed.
+- Host WLAN incident: temporary profiles were added and profile connection
+  modes changed in an attempt to test the SoftAP from the agent host. No WiFi
+  or MQTT password was read or modified. The temporary profiles were deleted,
+  connection modes restored, and `CU_0D84_5G` reconnected.
+- Policy correction: the agent must not switch or disconnect the host WLAN.
+  Wireless-side provisioning tests must be performed by the user unless a
+  later instruction explicitly authorizes that specific action.

@@ -2,13 +2,13 @@
 
 ## Current Todo
 
-- Task 8 verification and handoff is complete; only the authorized hardware
-  acceptance window remains.
+- Hardware acceptance is partially complete: H1 passed; H2-H7 require the user
+  to operate the client device.
 
 ## Active Slice
 
-- Completed. Do not flash or access COM6/COM7 until the user explicitly
-  authorizes a hardware window.
+- Suspended after the DHCP fix and first provisioning boot. Do not switch the
+  host PC WLAN; hand wireless-side tests to the user.
 
 ## Completed Todos
 
@@ -50,16 +50,21 @@
   recorded.
 - Hardware acceptance runbook added with authorization gate, H1-H7 cases,
   evidence-redaction rules, `app-flash`-only boundary, and rollback procedure.
+- 2026-11-10 hardware window: ON image flashed to COM6 with `app-flash`.
+- 2026-11-10 RED/GREEN: added a boot-gate contract for `CONFIG_LWIP_DHCPS` and
+  enabled the DHCP server required by the SoftAP.
+- 2026-11-10 H1 passed at the serial/boot level: DHCP on `192.168.4.1`, open
+  `IoT-Home-90DD`, normal gateway startup deferred.
 
 ## Blockers
 
-- Hardware acceptance remains blocked until the user explicitly approves a
-  hardware window.
+- H2-H7 are blocked on manual user interaction. The agent must not change the
+  host PC WLAN or its saved wireless profiles.
 
 ## Next Step
 
-- Begin hardware acceptance only after explicit authorization, following
-  `30-hardware-acceptance.md`.
+- Wait for the user's non-secret observations from `IoT-Home-90DD` and continue
+  only from an authorized serial/log side.
 
 ## Drift Check
 

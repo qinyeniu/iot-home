@@ -2,13 +2,16 @@ param(
     [string]$MainPath = (Join-Path $PSScriptRoot "..\main\main.c"),
     [string]$MainCMakePath = (Join-Path $PSScriptRoot "..\main\CMakeLists.txt"),
     [string]$OffCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build\compile_commands.json"),
-    [string]$OnCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build-prov\compile_commands.json")
+    [string]$OnCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build-prov\compile_commands.json"),
+    [string]$SdkconfigDefaultsPath = (Join-Path $PSScriptRoot "..\sdkconfig.defaults"),
+    [string]$OnSdkconfigHeaderPath = (Join-Path $PSScriptRoot "..\..\..\build-prov\config\sdkconfig.h")
 )
 
 $ErrorActionPreference = "Stop"
 
 $main = Get-Content -LiteralPath $MainPath -Raw
 $mainCMake = Get-Content -LiteralPath $MainCMakePath -Raw
+$sdkconfigDefaults = Get-Content -LiteralPath $SdkconfigDefaultsPath -Raw
 
 $requiredMarkers = @(
     "#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE",
@@ -36,6 +39,10 @@ foreach ($marker in $cmakeMarkers) {
     }
 }
 
+if (-not $sdkconfigDefaults.Contains("CONFIG_LWIP_DHCPS=y")) {
+    throw "Provisioning AP requires CONFIG_LWIP_DHCPS=y in sdkconfig.defaults"
+}
+
 if (Test-Path -LiteralPath $OffCommandsPath) {
     $off = Get-Content -LiteralPath $OffCommandsPath -Raw
     if ($off.Contains("iot_provisioning_runtime")) {
@@ -47,6 +54,13 @@ if (Test-Path -LiteralPath $OnCommandsPath) {
     $on = Get-Content -LiteralPath $OnCommandsPath -Raw
     if (-not $on.Contains("iot_provisioning_runtime")) {
         throw "Provisioning ON build does not include iot_provisioning_runtime"
+    }
+}
+
+if (Test-Path -LiteralPath $OnSdkconfigHeaderPath) {
+    $onSdkconfig = Get-Content -LiteralPath $OnSdkconfigHeaderPath -Raw
+    if (-not $onSdkconfig.Contains("#define CONFIG_LWIP_DHCPS 1")) {
+        throw "Provisioning ON build does not enable the SoftAP DHCP server"
     }
 }
 

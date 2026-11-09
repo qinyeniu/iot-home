@@ -25,8 +25,8 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
 
 
-# Flash-efficient: gateway runs as Wi-Fi STA only; no SoftAP/DHCP server yet
-# CONFIG_LWIP_DHCPS is not set
+# SoftAP provisioning clients need an IPv4 lease from the gateway.
+CONFIG_LWIP_DHCPS=y
 # IPv6 not used (MQTT broker is IPv4)
 # CONFIG_LWIP_IPV6 is not set
 # SNTP not used (no time sync dependency)

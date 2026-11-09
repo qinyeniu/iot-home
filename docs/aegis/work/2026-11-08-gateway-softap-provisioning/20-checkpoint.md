@@ -2,7 +2,7 @@
 
 ## Current Todo
 
-- Task 7: boot-path integration and safe fallback.
+- Task 8: verification and handoff.
 
 ## Active Slice
 
@@ -38,6 +38,9 @@
   and delayed reboot completed.
 - Task 6 host RED/GREEN and analyzer verification completed.
 - Task 6 default OFF and provisioning ON builds completed.
+- Task 7: default-OFF boot gate, missing/corrupt-config provisioning entry, and
+  safe normal-path fallback completed.
+- Task 7 static RED/GREEN and OFF/ON map/build verification completed.
 
 ## Blockers
 
@@ -46,14 +49,15 @@
 
 ## Next Step
 
-- Begin Task 7 with a failing default-OFF runtime-reference/static check.
+- Begin Task 8 with the full host/analyzer/build matrix and evidence bundle.
 
 ## Drift Check
 
-- Scope: Task 6 stayed inside the runtime owner; no `main.c` integration.
+- Scope: Task 7 added one guarded `main.c` boot branch and conditional runtime
+  linkage only.
 - Compatibility: default OFF build passes and excludes the runtime component.
-- Retirement: only a verified explicit commit persists A/B config; failed saves
-  keep the old bundle and SoftAP available.
+- Retirement: valid bundle uses the existing normal gateway path; provisioning
+  returns immediately without constructing normal Wi-Fi/MQTT/Zigbee services.
 - Decision: `continue`.
 
 ## Resume State Hint

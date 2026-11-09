@@ -64,6 +64,10 @@
 #include "cJSON.h"
 #include "zcl/esp_zigbee_zcl_on_off.h"
 
+#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
+#include "iot_provisioning_runtime.h"
+#endif
+
 // ==================== Configuration ====================
 
 #define WIFI_RETRY_BASE_MS      1000
@@ -127,6 +131,52 @@ static iot_wifi_config_t s_product_wifi;
 static iot_mqtt_config_t s_product_mqtt;
 static bool s_product_wifi_from_nvs;
 static bool s_product_mqtt_from_nvs;
+
+#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
+static void clear_loaded_product_config(iot_wifi_config_t *wifi,
+                                        iot_mqtt_config_t *mqtt)
+{
+    volatile unsigned char *wifi_bytes = (volatile unsigned char *)wifi;
+    volatile unsigned char *mqtt_bytes = (volatile unsigned char *)mqtt;
+
+    for (size_t i = 0U; i < sizeof(*wifi); ++i) {
+        wifi_bytes[i] = 0U;
+    }
+    for (size_t i = 0U; i < sizeof(*mqtt); ++i) {
+        mqtt_bytes[i] = 0U;
+    }
+}
+
+static bool provisioning_boot_required(void)
+{
+    iot_wifi_config_t wifi = {0};
+    iot_mqtt_config_t mqtt = {0};
+    const esp_err_t err = iot_product_config_load_bundle(&wifi, &mqtt);
+
+    clear_loaded_product_config(&wifi, &mqtt);
+    if (err == ESP_OK) {
+        return false;
+    }
+    ESP_LOGW(TAG, "No usable A/B product bundle (%s); provisioning required",
+             esp_err_to_name(err));
+    return true;
+}
+
+static bool provisioning_boot_start(void)
+{
+    esp_err_t err = iot_provisioning_runtime_init();
+    if (err == ESP_OK) {
+        err = iot_provisioning_runtime_start();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Provisioning runtime start failed: %s; fallback to normal startup",
+                 esp_err_to_name(err));
+        return false;
+    }
+    ESP_LOGI(TAG, "Provisioning mode active; normal gateway startup deferred");
+    return true;
+}
+#endif
 
 static void product_runtime_config_init(void)
 {
@@ -2998,6 +3048,11 @@ void app_main(void)
         nvs_flash_init();
     }
 
+#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
+    if (provisioning_boot_required() && provisioning_boot_start()) {
+        return;
+    }
+#endif
 
     // Board WS2812 (GPIO8) is lit green by default on the C6 SuperMini.
     // A plain GPIO low cannot clear a latched WS2812, so send a full WS2812

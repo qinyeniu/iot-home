@@ -129,3 +129,24 @@
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
 - Boundary: A/B NVS write and post-commit reboot were compile/host verified only;
   hardware verification remains blocked by the soak window.
+
+## Task 7
+
+- RED/GREEN: the static boot-gate test initially failed for a missing guarded
+  `main.c` branch, then passed after integration.
+- Boot decision: valid A/B bundle -> normal startup; missing/corrupt bundle ->
+  provisioning runtime; runtime start failure -> normal lab fallback.
+- Provisioning success returns from `app_main` before normal Wi-Fi, MQTT, Zigbee,
+  OLED, and local control initialization.
+- OFF-only static check: `build/compile_commands.json` contains no runtime and
+  the OFF MAP runtime reference count is 0.
+- ON-only static check: `build-prov/compile_commands.json` contains runtime and
+  the ON MAP runtime reference count is 1310.
+- Host tests: provisioning matrix passed 12/12; page contract passed.
+- OFF binary: 1,462,720 B, SHA256
+  `F932A230A86085A54D9BF3710B57D81B9D900E29C0BF24DBE63B1DF05440A8E5`.
+- ON binary: 1,543,808 B, SHA256
+  `03A6C6E89A1D3ABA79DF8B1421D207112387E03EDDF5F53C54F5A48DCBC7B950`.
+- Size delta: ON is 81,088 B larger; app partition remains 58% free.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+- Boundary: fallback and real provisioning boot behavior were not hardware-tested.

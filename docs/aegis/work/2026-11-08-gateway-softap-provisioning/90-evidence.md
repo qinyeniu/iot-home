@@ -173,3 +173,6 @@
 - Complexity: `iot_provisioning_runtime_worker.c` is 894 lines, above the
   800-line pressure line; behavior was not changed in Task 8. Plan a later
   Wi-Fi/MQTT worker split before adding more runtime behavior.
+- Hardware acceptance runbook:
+  `docs/aegis/work/2026-11-08-gateway-softap-provisioning/30-hardware-acceptance.md`.
+  It is a scheduled procedure only; no hardware case was executed.

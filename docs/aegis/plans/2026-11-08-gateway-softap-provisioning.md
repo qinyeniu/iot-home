@@ -229,11 +229,15 @@ Modify:
   - Record binary sizes and hashes.
   - Confirm COM6/COM7 unaffected and no flash performed.
 - Steps:
-  - [ ] Run host-test matrix.
-  - [ ] Build gateway default and provisioning variants.
-  - [ ] Record status/hash/size in daily handoff.
-  - [ ] Explicitly add only related files and commit.
-  - [ ] Schedule hardware tests after 8h soak finishes.
+  - [x] Run host-test matrix.
+  - [x] Build gateway default and provisioning variants.
+  - [x] Record status/hash/size in daily handoff.
+  - [x] Explicitly add only related files and commit.
+  - [x] Schedule hardware tests after 8h soak finishes.
+
+Hardware acceptance runbook:
+`docs/aegis/work/2026-11-08-gateway-softap-provisioning/30-hardware-acceptance.md`.
+It is not executed until the user explicitly authorizes a hardware window.
 
 ## Verification Commands
 

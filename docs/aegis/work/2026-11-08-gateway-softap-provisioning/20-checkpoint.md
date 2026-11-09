@@ -48,6 +48,8 @@
 - Task 8 page contract and boot-gate contract passed.
 - Task 8 final OFF/ON builds passed; size, SHA256, and runtime MAP references
   recorded.
+- Hardware acceptance runbook added with authorization gate, H1-H7 cases,
+  evidence-redaction rules, `app-flash`-only boundary, and rollback procedure.
 
 ## Blockers
 
@@ -56,7 +58,8 @@
 
 ## Next Step
 
-- Begin hardware acceptance only after explicit authorization.
+- Begin hardware acceptance only after explicit authorization, following
+  `30-hardware-acceptance.md`.
 
 ## Drift Check
 

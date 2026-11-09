@@ -271,7 +271,9 @@ esp_err_t iot_provisioning_runtime_http_start(
     esp_netif_t *ap_netif,
     iot_http_test_enqueued_handler_t enqueue_handler,
     iot_http_cancel_handler_t cancel_handler,
-    void *command_context)
+    void *command_context,
+    iot_http_commit_handler_t commit_handler,
+    void *commit_context)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     esp_err_t ret;
@@ -290,7 +292,8 @@ esp_err_t iot_provisioning_runtime_http_start(
     }
 
     ret = iot_http_adapter_init(&s_adapter, ap_ssid, firmware_version,
-                                generate_test_id, NULL, NULL, NULL) ==
+                                generate_test_id, NULL, commit_handler,
+                                commit_context) ==
                   IOT_PROV_OK
               ? ESP_OK
               : ESP_FAIL;

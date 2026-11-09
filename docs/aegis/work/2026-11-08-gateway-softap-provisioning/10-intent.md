@@ -2,8 +2,8 @@
 
 ## Requested Outcome
 
-按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 5 已完成，
-下一步执行 Task 6 的 A/B bundle 保存与重启。
+按已批准计划实现默认 `OFF` 的完整 SoftAP 配网 MVP；Task 1 至 Task 6 已完成，
+下一步执行 Task 7 的启动路径门控。
 
 ## Parent Plan
 

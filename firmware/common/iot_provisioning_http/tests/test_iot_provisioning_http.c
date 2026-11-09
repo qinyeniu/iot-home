@@ -8,6 +8,7 @@
 
 static int s_failures;
 static unsigned int s_cancelled_count;
+static unsigned int s_commit_count;
 static bool s_enqueue_full;
 
 #define CHECK(condition) do {                                         \
@@ -39,6 +40,7 @@ static iot_http_commit_result_t commit_success(
 
     (void)bundle;
     (void)context;
+    ++s_commit_count;
     return result;
 }
 
@@ -569,6 +571,34 @@ static void test_queue_full_cancels_queued_session(void)
     CHECK(response_state_is(&response, "queued"));
 }
 
+static void test_invalid_and_expired_commit_never_call_handler(void)
+{
+    iot_http_adapter_t adapter;
+    iot_http_response_t response;
+    iot_http_request_t missing_commit = make_request(
+        "POST", "/api/provision/commit", "application/json",
+        "{\"test_id\":\"tmp-missing\"}", 100U);
+    iot_http_request_t expired_commit = make_request(
+        "POST", "/api/provision/commit", "application/json",
+        "{\"test_id\":\"tmp-test0001\"}", 400000U);
+    char test_id[33];
+    uint32_t counter = 0U;
+
+    init_adapter(&adapter, &counter, commit_success);
+    s_commit_count = 0U;
+    CHECK(iot_http_dispatch(&adapter, &missing_commit, &response) ==
+          IOT_PROV_OK);
+    CHECK(response.status_code == 409);
+    CHECK(s_commit_count == 0U);
+
+    start_passing_http_test(&adapter, 1000U, test_id, sizeof(test_id));
+    mark_test_passed(&adapter, test_id, 1000U);
+    CHECK(iot_http_dispatch(&adapter, &expired_commit, &response) ==
+          IOT_PROV_OK);
+    CHECK(response.status_code == 409);
+    CHECK(s_commit_count == 0U);
+}
+
 int main(void)
 {
     test_initial_status();
@@ -583,6 +613,7 @@ int main(void)
     test_invalid_test_requests_rate_limited();
     test_cancel();
     test_queue_full_cancels_queued_session();
+    test_invalid_and_expired_commit_never_call_handler();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

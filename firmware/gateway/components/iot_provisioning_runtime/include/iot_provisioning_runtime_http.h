@@ -16,7 +16,9 @@ esp_err_t iot_provisioning_runtime_http_start(
     esp_netif_t *ap_netif,
     iot_http_test_enqueued_handler_t enqueue_handler,
     iot_http_cancel_handler_t cancel_handler,
-    void *command_context);
+    void *command_context,
+    iot_http_commit_handler_t commit_handler,
+    void *commit_context);
 
 esp_err_t iot_provisioning_runtime_http_stop(void);
 

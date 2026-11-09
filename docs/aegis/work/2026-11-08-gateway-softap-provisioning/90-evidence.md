@@ -106,3 +106,26 @@
 - Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
 - Boundary: no real router/broker end-to-end test; normal MQTT remains absent
   until Task 7 boot gating.
+
+## Task 6
+
+- RED/GREEN: bundle-to-product-config mapping and invalid/expired commit callback
+  exclusion were added and verified.
+- Host tests: provisioning matrix passed 12/12.
+- Analyzer: HTTP adapter and commit mapping passed `-DNDEBUG -fanalyzer`.
+- Commit only writes through `iot_product_config_save_bundle`; save failure
+  returns an error, leaves the old bundle active, and does not reboot.
+- Success schedules a one-shot `esp_restart` after 2 seconds so the HTTP 200 can
+  flush.
+- ON build: passed with `iot_provisioning_runtime_commit.c`, mapping, A/B save,
+  and reboot timer.
+- `riscv32-esp-elf-nm -u` confirms `iot_product_config_save_bundle`,
+  `esp_timer_start_once`, `esp_timer_create`, and `esp_restart`.
+- OFF build: passed; runtime remains absent from `build/compile_commands.json`.
+- OFF binary: 1,462,720 B, SHA256
+  `CDC4114DBDC452D01DFD2129C129B8093482DBC716A68DACAABCCE7D92E9EFB3`.
+- ON binary: 1,462,720 B, SHA256
+  `F4CABE1D7319652E70B6C63205B8275D10A186DC8680D32BC738667F32B7B98B`.
+- Hardware safety: no flash, no COM6/COM7 access, no gateway or server reboot.
+- Boundary: A/B NVS write and post-commit reboot were compile/host verified only;
+  hardware verification remains blocked by the soak window.

@@ -2,7 +2,7 @@
 
 ## Current Todo
 
-- Task 6: commit A/B bundle and reboot.
+- Task 7: boot-path integration and safe fallback.
 
 ## Active Slice
 
@@ -34,6 +34,10 @@
   20-second CONNACK timeout, success teardown, and failure rollback completed.
 - Task 5 host RED/GREEN and analyzer verification completed.
 - Task 5 default OFF and provisioning ON builds completed.
+- Task 6: `/commit` bundle mapper, A/B persistence callback, failure retention,
+  and delayed reboot completed.
+- Task 6 host RED/GREEN and analyzer verification completed.
+- Task 6 default OFF and provisioning ON builds completed.
 
 ## Blockers
 
@@ -42,14 +46,14 @@
 
 ## Next Step
 
-- Begin Task 6 with a failing invalid/expired `test_id` commit-callback test.
+- Begin Task 7 with a failing default-OFF runtime-reference/static check.
 
 ## Drift Check
 
-- Scope: Task 5 stayed inside the runtime owner; no `main.c` integration.
+- Scope: Task 6 stayed inside the runtime owner; no `main.c` integration.
 - Compatibility: default OFF build passes and excludes the runtime component.
-- Retirement: temporary MQTT client/config is destroyed on every terminal path;
-  candidate Wi-Fi remains only after a fully passed test.
+- Retirement: only a verified explicit commit persists A/B config; failed saves
+  keep the old bundle and SoftAP available.
 - Decision: `continue`.
 
 ## Resume State Hint

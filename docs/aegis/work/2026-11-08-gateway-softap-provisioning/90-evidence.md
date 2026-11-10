@@ -217,7 +217,7 @@
 - It rejects direct `ESP_LOG*`, `printf`, `fprintf`, `fputs`, `puts`, and
   `syslog` calls so future changes cannot add unfiltered credential output.
 - Wired the contract into `run_provisioning_host_tests.ps1`; the host matrix now
-  passes 14/14 with `secret_logging`.
+  passes 15/15 with `secret_logging` and `acceptance_script`.
 - Page, boot-gate, and client-smoke contracts also passed.
 - No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or secret
   file access occurred.
@@ -232,7 +232,8 @@
 - `iot_provisioning_runtime_worker.c`: 894 lines before, 800 lines after.
 - `iot_provisioning_runtime_worker_support.c`: 133 lines.
 - Added the support source to the component CMake sources.
-- Host matrix: 14/14 passed, including `worker_support` and `secret_logging`.
+- Host matrix: 15/15 passed, including `worker_support`, `secret_logging`, and
+  `acceptance_script`.
 - Added `test_iot_provisioning_worker_support.c` plus minimal ESP timer/Wi-Fi/
   netif headers. It covers ms conversion, full secret-buffer clearing,
   Wi-Fi/MQTT failure-field mapping, and STA save/restore success/failure paths.
@@ -261,3 +262,17 @@
   and were not added to this commit.
 - No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or real
   credential access occurred.
+
+## User-Side Acceptance Script: 2026-11-10
+
+- Added `tools/tests/provisioning_acceptance.ps1` with phased `ReadOnly`,
+  `Failure`, `SuccessNoCommit`, `Commit`, and `VerifyProvisioning` modes.
+- The script requires PowerShell 7, refuses to issue HTTP requests unless the
+  current SSID starts with `IoT-Home-`, and never changes WLAN state.
+- Wi-Fi/MQTT passwords are prompted with `Read-Host -AsSecureString`, removed
+  from use after the request, and checked against the completed log.
+- Logs contain timestamps, endpoint names, HTTP status, state, test IDs, and
+  non-secret error codes only. They are written to `tools/tests/logs/`.
+- `ValidateOnly` passed, the static WLAN/file-safety contract passed, and a
+  guarded `ReadOnly` run correctly refused to issue HTTP while the host was not
+  connected to `IoT-Home-*`.

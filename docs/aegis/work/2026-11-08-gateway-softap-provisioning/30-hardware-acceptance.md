@@ -75,6 +75,11 @@ Run these checks immediately before the authorized window:
   `powershell -ExecutionPolicy Bypass -File tools\tests\provisioning_client_smoke.ps1`.
   This helper only reads the current SSID and issues HTTP GET requests; it
   never connects, disconnects, adds, deletes, or modifies WLAN profiles.
+- The broader user-run helper is
+  `tools/tests/provisioning_acceptance.ps1`. It supports `ReadOnly`, `Failure`,
+  `SuccessNoCommit`, `Commit`, and `VerifyProvisioning` modes, prompts for
+  credentials with `SecureString`, and writes redacted logs under
+  `tools/tests/logs/`.
 
 ### H3: Failed or cancelled candidate configuration
 
@@ -87,6 +92,8 @@ Run these checks immediately before the authorized window:
 - After each failure/cancel/timeout, reboot only inside the authorized window
   and verify that the device returns to provisioning. This proves the RAM-only
   candidate was not committed.
+- The helper's `Failure` mode covers invalid association/timeout and cancel;
+  run `VerifyProvisioning` after the user reboots the gateway.
 
 ### H4: Successful test without commit
 
@@ -96,6 +103,8 @@ Run these checks immediately before the authorized window:
   success.
 - Reboot before commit and verify that the device still enters provisioning.
 - Do not treat a successful test as persistence.
+- The helper's `SuccessNoCommit` mode performs the positive test and leaves the
+  decision not to commit explicit; run `VerifyProvisioning` after reboot.
 
 ### H5: Explicit commit and reboot
 
@@ -108,6 +117,8 @@ Run these checks immediately before the authorized window:
   AP is absent.
 - Verify Wi-Fi/MQTT connectivity through the existing normal gateway telemetry,
   not by printing credentials.
+- The helper's `Commit` mode performs the explicit final commit only after the
+  positive test reaches `test_passed`.
 
 ### H6: A/B readback
 

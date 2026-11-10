@@ -1,0 +1,543 @@
+#requires -Version 7.0
+
+[CmdletBinding()]
+param(
+    [ValidateSet(
+        "Interactive",
+        "ReadOnly",
+        "Failure",
+        "SuccessNoCommit",
+        "Commit",
+        "VerifyProvisioning",
+        "ValidateOnly"
+    )]
+    [string]$Mode = "Interactive",
+    [string]$BaseUri = "http://192.168.4.1",
+    [string]$ExpectedSsidPrefix = "IoT-Home-",
+    [int]$HttpTimeoutSec = 8,
+    [int]$StateTimeoutSec = 45
+)
+
+$ErrorActionPreference = "Stop"
+
+$script:LogPath = $null
+$script:UserSensitiveValues =
+    [System.Collections.Generic.List[string]]::new()
+
+function Add-UserSensitiveValue {
+    param([string]$Value)
+
+    if (-not [string]::IsNullOrWhiteSpace($Value)) {
+        $script:UserSensitiveValues.Add($Value)
+    }
+}
+
+function Assert-LogHasNoSecrets {
+    if ([string]::IsNullOrWhiteSpace($script:LogPath) -or
+        -not (Test-Path -LiteralPath $script:LogPath -PathType Leaf)) {
+        return
+    }
+
+    $logText = Get-Content -LiteralPath $script:LogPath -Raw
+    foreach ($value in $script:UserSensitiveValues) {
+        if ($value.Length -ge 4 -and
+            $logText.Contains($value, [System.StringComparison]::Ordinal)) {
+            throw "Log redaction check failed"
+        }
+    }
+}
+
+function Write-Log {
+    param([string]$Message)
+
+    $line = "{0:yyyy-MM-ddTHH:mm:ss.fffzzz} {1}" -f (Get-Date), $Message
+    Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
+    Write-Host $line
+}
+
+function Initialize-Log {
+    $logDirectory = Join-Path $PSScriptRoot "logs"
+    New-Item -ItemType Directory -Force -Path $logDirectory | Out-Null
+
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $script:LogPath = Join-Path $logDirectory (
+        "provisioning-acceptance-$Mode-$stamp.log")
+    Set-Content -LiteralPath $script:LogPath -Encoding UTF8 -Value (
+        "IoT-Home provisioning acceptance")
+    Write-Log "mode=$Mode base_uri=$BaseUri"
+}
+
+function Get-CurrentSsid {
+    $wlanOutput = & netsh wlan show interfaces
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to read the current WLAN state"
+    }
+
+    $match = [regex]::Match(
+        ($wlanOutput -join "`n"),
+        "(?m)^\s*SSID\s*:\s*(.+?)\s*$")
+    if (-not $match.Success) {
+        throw "The host is not connected to a WLAN"
+    }
+    return $match.Groups[1].Value.Trim()
+}
+
+function Assert-IotHomeWifi {
+    $ssid = Get-CurrentSsid
+    if (-not $ssid.StartsWith(
+            $ExpectedSsidPrefix,
+            [System.StringComparison]::Ordinal)) {
+        throw "Connect the host to $ExpectedSsidPrefix<device suffix> first"
+    }
+    Write-Log "current_ssid=$ssid"
+}
+
+function Invoke-JsonRequest {
+    param(
+        [string]$Method,
+        [string]$Path,
+        [string]$Body = $null,
+        [string]$ContentType = "application/json"
+    )
+
+    $started = [System.Diagnostics.Stopwatch]::StartNew()
+    $parameters = @{
+        Uri = "$BaseUri$Path"
+        Method = $Method
+        TimeoutSec = $HttpTimeoutSec
+        SkipHttpErrorCheck = $true
+        NoProxy = $true
+        ErrorAction = "Stop"
+    }
+    if ($null -ne $Body) {
+        $parameters.Body = $Body
+        $parameters.ContentType = $ContentType
+    }
+
+    Write-Log "request method=$Method path=$Path"
+    $response = Invoke-WebRequest @parameters
+    $started.Stop()
+
+    $text = [string]$response.Content
+    $data = $null
+    if (-not [string]::IsNullOrWhiteSpace($text)) {
+        try {
+            $data = $text | ConvertFrom-Json
+        } catch {
+            $data = $null
+        }
+    }
+
+    Write-Log (
+        "response method=$Method path=$Path http={0} elapsed_ms={1} bytes={2}" -f
+        [int]$response.StatusCode,
+        $started.ElapsedMilliseconds,
+        $text.Length)
+
+    return [pscustomobject]@{
+        StatusCode = [int]$response.StatusCode
+        Text = $text
+        Data = $data
+    }
+}
+
+function Format-StatusSummary {
+    param($Status)
+
+    if ($null -eq $Status) {
+        return "status=null"
+    }
+
+    $testId = [string]$Status.test_id
+    $tests = ""
+    if ($null -ne $Status.tests) {
+        $tests = "steps={0}/{1}/{2}" -f
+            $Status.tests.input,
+            $Status.tests.wifi,
+            $Status.tests.mqtt
+    }
+
+    $errors = @()
+    foreach ($item in @($Status.errors)) {
+        if ($null -ne $item) {
+            $errors += "{0}:{1}" -f $item.code, $item.field
+        }
+    }
+
+    return (
+        "state={0} can_commit={1} test_id={2} {3} errors={4}" -f
+        $Status.state,
+        $Status.can_commit,
+        $testId,
+        $tests,
+        ($errors -join ","))
+}
+
+function Get-ProvisioningStatus {
+    param([switch]$NoLog)
+
+    $response = Invoke-JsonRequest -Method "GET" `
+        -Path "/api/provision/status"
+    if ($response.StatusCode -ne 200 -or $null -eq $response.Data) {
+        throw "Provisioning status did not return HTTP 200 JSON"
+    }
+
+    $forbiddenKeys = @("wifi_password", "mqtt_password")
+    foreach ($key in $forbiddenKeys) {
+        if ($response.Text.Contains($key, [System.StringComparison]::Ordinal)) {
+            throw "Provisioning status exposed forbidden key $key"
+        }
+    }
+
+    if (-not $NoLog) {
+        Write-Log ("status " + (Format-StatusSummary $response.Data))
+    }
+    return $response.Data
+}
+
+function Wait-ForState {
+    param(
+        [string]$ExpectedState,
+        [int]$TimeoutSec = $StateTimeoutSec
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $lastSummary = ""
+    do {
+        $status = Get-ProvisioningStatus -NoLog
+        $summary = Format-StatusSummary $status
+        if ($summary -ne $lastSummary) {
+            Write-Log "wait $summary"
+            $lastSummary = $summary
+        }
+        if ([string]$status.state -eq $ExpectedState) {
+            return $status
+        }
+        Start-Sleep -Milliseconds 750
+    } while ((Get-Date) -lt $deadline)
+
+    throw "Timed out waiting for state $ExpectedState"
+}
+
+function Invoke-CancelRequest {
+    param([string]$TestId = $null)
+
+    $body = $null
+    if (-not [string]::IsNullOrWhiteSpace($TestId)) {
+        $body = @{ test_id = $TestId } | ConvertTo-Json -Compress
+    }
+    $response = Invoke-JsonRequest -Method "POST" `
+        -Path "/api/provision/cancel" -Body $body
+    if ($response.StatusCode -ne 200) {
+        throw "Cancel returned HTTP $($response.StatusCode)"
+    }
+    return $response.Data
+}
+
+function Ensure-Waiting {
+    $status = Get-ProvisioningStatus
+    if ([string]$status.state -eq "waiting") {
+        return
+    }
+
+    Write-Log "reset non-waiting session state=$($status.state)"
+    $null = Invoke-CancelRequest -TestId ([string]$status.test_id)
+    $null = Wait-ForState -ExpectedState "waiting" -TimeoutSec 12
+}
+
+function Invoke-TestRequest {
+    param([string]$Body)
+
+    $response = Invoke-JsonRequest -Method "POST" `
+        -Path "/api/provision/test" -Body $Body
+    if ($response.StatusCode -ne 202 -or $null -eq $response.Data) {
+        throw "Test request returned HTTP $($response.StatusCode)"
+    }
+
+    $testId = [string]$response.Data.test_id
+    if ([string]::IsNullOrWhiteSpace($testId)) {
+        throw "Test request did not return test_id"
+    }
+    Write-Log "test_queued test_id=$testId"
+    return $testId
+}
+
+function New-InvalidCandidateBody {
+    return (
+        [ordered]@{
+            wifi_ssid = "IoT-Home-NoSuchAP"
+            wifi_password = "invalid-pass"
+            open_network = $false
+            mqtt_host = "mqtt.invalid"
+            mqtt_port = 1883
+            mqtt_tls = $false
+            mqtt_username = ""
+            mqtt_password = ""
+            gateway_id = "gw-test"
+        } | ConvertTo-Json -Compress)
+}
+
+function Read-DefaultValue {
+    param(
+        [string]$Prompt,
+        [string]$DefaultValue
+    )
+
+    $value = Read-Host "$Prompt [$DefaultValue]"
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        return $DefaultValue
+    }
+    return $value.Trim()
+}
+
+function Read-PlainSecret {
+    param([string]$Prompt)
+
+    $secure = Read-Host $Prompt -AsSecureString
+    $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    try {
+        return [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    } finally {
+        [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    }
+}
+
+function Read-CandidateBody {
+    Write-Host "Enter a 2.4 GHz Wi-Fi and reachable plain MQTT broker."
+    Write-Host "Passwords are prompted securely and are not written to the log."
+
+    $wifiSsid = (Read-Host "Wi-Fi SSID").Trim()
+    if ([string]::IsNullOrWhiteSpace($wifiSsid)) {
+        throw "Wi-Fi SSID must not be empty"
+    }
+    Add-UserSensitiveValue $wifiSsid
+
+    $wifiPassword = Read-PlainSecret "Wi-Fi password (blank for open)"
+    Add-UserSensitiveValue $wifiPassword
+
+    $openNetwork = [string]::IsNullOrEmpty($wifiPassword)
+    if (-not $openNetwork) {
+        $passwordBytes = [System.Text.Encoding]::UTF8.GetByteCount($wifiPassword)
+        if ($passwordBytes -lt 8 -or $passwordBytes -gt 63) {
+            throw "WPA2 password must be 8 to 63 UTF-8 bytes"
+        }
+    }
+
+    $mqttHost = (Read-Host "MQTT host").Trim()
+    if ([string]::IsNullOrWhiteSpace($mqttHost)) {
+        throw "MQTT host must not be empty"
+    }
+    Add-UserSensitiveValue $mqttHost
+
+    $portText = Read-DefaultValue "MQTT port" "1883"
+    $mqttPort = 0
+    if (-not [int]::TryParse($portText, [ref]$mqttPort) -or
+        $mqttPort -lt 1 -or $mqttPort -gt 65535) {
+        throw "MQTT port is invalid"
+    }
+
+    $tlsText = Read-DefaultValue "Use MQTT TLS (y/N)" "N"
+    if ($tlsText -match "^(?i)y") {
+        throw "This MVP build does not support MQTT TLS during provisioning"
+    }
+
+    $mqttUsername = (Read-Host "MQTT username (blank allowed)").Trim()
+    Add-UserSensitiveValue $mqttUsername
+    $mqttPassword = Read-PlainSecret "MQTT password (blank allowed)"
+    Add-UserSensitiveValue $mqttPassword
+    $gatewayId = (Read-DefaultValue "Gateway ID" "gw-001").Trim()
+    Add-UserSensitiveValue $gatewayId
+
+    return (
+        [ordered]@{
+            wifi_ssid = $wifiSsid
+            wifi_password = $wifiPassword
+            open_network = $openNetwork
+            mqtt_host = $mqttHost
+            mqtt_port = $mqttPort
+            mqtt_tls = $false
+            mqtt_username = $mqttUsername
+            mqtt_password = $mqttPassword
+            gateway_id = $gatewayId
+        } | ConvertTo-Json -Compress)
+}
+
+function Invoke-ReadOnlyChecks {
+    Assert-IotHomeWifi
+
+    $page = Invoke-WebRequest -Uri "$BaseUri/" `
+        -TimeoutSec $HttpTimeoutSec -NoProxy -ErrorAction "Stop"
+    if ([int]$page.StatusCode -ne 200) {
+        throw "Page returned HTTP $($page.StatusCode)"
+    }
+
+    $cacheControl = @($page.Headers["Cache-Control"]) -join ","
+    if (-not $cacheControl.Contains("no-store")) {
+        throw "Page is missing Cache-Control: no-store"
+    }
+
+    $pageText = [string]$page.Content
+    if (-not $pageText.Contains("IoT-Home") -or
+        -not $pageText.Contains("testButton")) {
+        throw "Page content does not match the provisioning UI"
+    }
+    Write-Log "page_http=200 cache_control=$cacheControl"
+
+    $null = Get-ProvisioningStatus
+    Write-Log "H2 read-only checks PASS"
+}
+
+function Invoke-FailureFlow {
+    Invoke-ReadOnlyChecks
+    Ensure-Waiting
+
+    $invalidBody = New-InvalidCandidateBody
+    $testId = Invoke-TestRequest -Body $invalidBody
+    $failed = Wait-ForState -ExpectedState "test_failed" -TimeoutSec 45
+    if ([bool]$failed.can_commit) {
+        throw "Failed candidate unexpectedly allows commit"
+    }
+    Write-Log "H3 timeout/failure PASS test_id=$testId"
+
+    $null = Invoke-CancelRequest -TestId $testId
+    $null = Wait-ForState -ExpectedState "waiting" -TimeoutSec 12
+
+    $cancelTestId = Invoke-TestRequest -Body $invalidBody
+    $null = Invoke-CancelRequest -TestId $cancelTestId
+    $cancelled = Wait-ForState -ExpectedState "waiting" -TimeoutSec 12
+    if ([bool]$cancelled.can_commit) {
+        throw "Cancelled candidate unexpectedly allows commit"
+    }
+    Write-Log "H3 cancel PASS test_id=$cancelTestId"
+}
+
+function Invoke-SuccessTest {
+    Ensure-Waiting
+    $candidateBody = Read-CandidateBody
+    try {
+        $testId = Invoke-TestRequest -Body $candidateBody
+        $passed = Wait-ForState -ExpectedState "test_passed" -TimeoutSec 60
+        if (-not [bool]$passed.can_commit) {
+            throw "Passed test did not enable commit"
+        }
+        return $testId
+    } finally {
+        $candidateBody = $null
+        [GC]::Collect()
+    }
+}
+
+function Invoke-SuccessNoCommitFlow {
+    Assert-IotHomeWifi
+    $testId = Invoke-SuccessTest
+    Write-Log "H4 success-without-commit PASS test_id=$testId"
+    Write-Log "Reboot the gateway before checking that this test was not persisted"
+}
+
+function Invoke-CommitFlow {
+    Assert-IotHomeWifi
+    $testId = Invoke-SuccessTest
+
+    $commitBody = @{ test_id = $testId } | ConvertTo-Json -Compress
+    $response = Invoke-JsonRequest -Method "POST" `
+        -Path "/api/provision/commit" -Body $commitBody
+    if ($response.StatusCode -ne 200) {
+        throw "Commit returned HTTP $($response.StatusCode)"
+    }
+
+    if ($null -ne $response.Data) {
+        Write-Log (
+            "commit_response state={0} can_commit={1}" -f
+            $response.Data.state,
+            $response.Data.can_commit)
+    }
+    Write-Log "H5 commit request PASS test_id=$testId"
+    Write-Log "The device should reboot in about 2 seconds"
+    Start-Sleep -Seconds 5
+}
+
+function Invoke-PostRebootCheck {
+    Invoke-ReadOnlyChecks
+    $status = Get-ProvisioningStatus
+    if ([string]$status.state -ne "waiting") {
+        throw "After reboot expected waiting, got $($status.state)"
+    }
+    if ([bool]$status.can_commit) {
+        throw "After reboot commit should be disabled"
+    }
+    Write-Log "post-reboot non-persistence PASS"
+}
+
+function Select-InteractionMode {
+    Write-Host ""
+    Write-Host "1. H2 page and status checks"
+    Write-Host "2. H3 failure, timeout, and cancel"
+    Write-Host "3. H4 successful test without commit"
+    Write-Host "4. H5 successful test and commit"
+    Write-Host "5. Verify provisioning after reboot"
+    $selection = Read-Host "Select [1-5]"
+
+    switch ($selection.Trim()) {
+        "1" { return "ReadOnly" }
+        "2" { return "Failure" }
+        "3" { return "SuccessNoCommit" }
+        "4" { return "Commit" }
+        "5" { return "VerifyProvisioning" }
+        default { throw "Invalid selection" }
+    }
+}
+
+function Invoke-SelectedMode {
+    param([string]$SelectedMode)
+
+    switch ($SelectedMode) {
+        "ReadOnly" { Invoke-ReadOnlyChecks }
+        "Failure" { Invoke-FailureFlow }
+        "SuccessNoCommit" { Invoke-SuccessNoCommitFlow }
+        "Commit" { Invoke-CommitFlow }
+        "VerifyProvisioning" { Invoke-PostRebootCheck }
+        default { throw "Unknown mode $SelectedMode" }
+    }
+}
+
+if ($Mode -eq "ValidateOnly") {
+    Write-Output "provisioning acceptance script validation passed"
+    exit 0
+}
+if ([string]::IsNullOrWhiteSpace($BaseUri) -or
+    -not $BaseUri.StartsWith("http://", [System.StringComparison]::Ordinal)) {
+    throw "BaseUri must be an http:// URL"
+}
+if ([string]::IsNullOrWhiteSpace($ExpectedSsidPrefix)) {
+    throw "ExpectedSsidPrefix must not be empty"
+}
+
+$exitCode = 0
+try {
+    Initialize-Log
+    $selectedMode = $Mode
+    if ($selectedMode -eq "Interactive") {
+        $selectedMode = Select-InteractionMode
+        Write-Log "selected_mode=$selectedMode"
+    }
+    Invoke-SelectedMode -SelectedMode $selectedMode
+    Write-Log "RESULT PASS mode=$selectedMode"
+    Write-Host "Log file: $script:LogPath"
+} catch {
+    $message = $_.Exception.Message
+    if (-not [string]::IsNullOrWhiteSpace($script:LogPath)) {
+        Write-Log "RESULT FAIL error=$message"
+    }
+    Write-Error $message
+    $exitCode = 1
+} finally {
+    try {
+        Assert-LogHasNoSecrets
+    } catch {
+        Write-Error $_.Exception.Message
+        $exitCode = 1
+    }
+    $script:UserSensitiveValues.Clear()
+}
+
+exit $exitCode

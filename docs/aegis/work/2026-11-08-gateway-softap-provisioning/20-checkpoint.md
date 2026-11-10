@@ -58,7 +58,7 @@
 - 2026-11-10 client smoke helper and its static safety contract completed.
 - 2026-11-10 H7 static guard completed: production provisioning and product
   config sources are checked for direct logging primitives, and the host
-  matrix now passes 14/14 including `secret_logging`.
+  matrix now passes 15/15 including `secret_logging` and `acceptance_script`.
 - 2026-11-10 worker maintainability split completed: credential clearing,
   failure recording, and STA save/restore moved to a support module; the main
   worker dropped from 894 to 800 lines and OFF/ON builds passed.
@@ -66,6 +66,9 @@
   field mapping, and STA save/restore through minimal ESP platform stubs.
 - 2026-11-10 provisioning page Playwright regression passed on desktop and
   mobile viewports with mocked APIs and no browser errors.
+- 2026-11-10 user-side acceptance script completed with phased H2/H3/H4/H5
+  modes, SecureString prompts, local redacted logs, and a WLAN-mutation ban
+  enforced by the host contract.
 
 ## Blockers
 

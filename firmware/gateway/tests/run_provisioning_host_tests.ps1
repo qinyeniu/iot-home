@@ -184,3 +184,6 @@ foreach ($case in $cases) {
 
 & (Join-Path $PSScriptRoot "verify_provisioning_secret_logging.ps1")
 Write-Output "PASS secret_logging"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_acceptance_contract.ps1")
+Write-Output "PASS acceptance_script"

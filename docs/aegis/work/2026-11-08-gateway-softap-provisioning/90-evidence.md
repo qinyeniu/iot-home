@@ -247,3 +247,17 @@
   file access occurred.
 - Boundary: COM6 still runs the earlier ON image with SHA256
   `8770D3DA91F2D51E3D382F5F6AB0521C2737A676DB9873CADD0753FABB105D4C`.
+
+## Provisioning Page Browser Regression: 2026-11-10
+
+- Served the embedded page locally on `127.0.0.1:8137`; the temporary server
+  was stopped after the run.
+- `provisioning_page_playwright.py` passed the desktop and mobile flows with
+  mocked status, test, commit, and cancel APIs.
+- The flow exercised test connection, commit enablement, save, and responsive
+  mobile layout at 1280x900 and 390x844.
+- No console errors, page errors, or secret-field assertions failed.
+- Screenshots were refreshed under `tools/tests/`; they remain local evidence
+  and were not added to this commit.
+- No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or real
+  credential access occurred.

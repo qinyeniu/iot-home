@@ -64,6 +64,8 @@
   worker dropped from 894 to 800 lines and OFF/ON builds passed.
 - 2026-11-10 worker support host coverage added for secret clearing, failure
   field mapping, and STA save/restore through minimal ESP platform stubs.
+- 2026-11-10 provisioning page Playwright regression passed on desktop and
+  mobile viewports with mocked APIs and no browser errors.
 
 ## Blockers
 

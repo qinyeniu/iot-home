@@ -29,6 +29,8 @@ $requiredMarkers = @(
     "ZeroFreeBSTR",
     "Read-WifiPassword",
     "Confirm-PlainMqttOnly",
+    "Invoke-HttpRequestWithRetry",
+    "retry_exhausted",
     "Assert-LogHasNoSecrets",
     "SkipHttpErrorCheck",
     "provisioning-acceptance-"

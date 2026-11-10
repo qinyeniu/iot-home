@@ -317,3 +317,6 @@
   the app partition has 58% free.
 - The new ON artifact was not flashed. COM6 still runs the earlier ON image
   used for the H2/H3 hardware results.
+- At 22:24 the first `CompleteFlow` run timed out on the initial status GET
+  after 8 seconds, before credential entry. Added bounded retries for read-only
+  page/status requests; POST test/cancel/commit requests are not retried.

@@ -83,6 +83,9 @@
   the phase.
 - 2026-11-10 `CompleteFlow` added: one invocation runs H4, prompts for the
   reboot, verifies non-persistence, reuses the in-memory candidate, and runs H5.
+- 2026-11-10 first `CompleteFlow` run hit an 8-second initial status timeout;
+  read-only page/status GETs now retry up to the configured 45-second window,
+  while POSTs remain single-shot.
 - 2026-11-10 provisioning HTTP internal-error fallbacks now return JSON with
   no-store instead of ESP-IDF HTML errors; the static guard is in the 16/16
   host matrix and OFF/ON builds passed.

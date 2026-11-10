@@ -93,12 +93,42 @@ function Assert-IotHomeWifi {
     Write-Log "current_ssid=$ssid"
 }
 
+function Invoke-HttpRequestWithRetry {
+    param(
+        [hashtable]$Parameters,
+        [string]$Label,
+        [int]$TimeoutSec = $StateTimeoutSec
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $attempt = 0
+    while ($true) {
+        try {
+            return Invoke-WebRequest @Parameters
+        } catch {
+            $attempt++
+            if ((Get-Date) -ge $deadline) {
+                Write-Log "retry_exhausted label=$Label attempts=$attempt"
+                throw
+            }
+            $delaySec = [Math]::Min(3, $attempt)
+            Write-Log (
+                "retry label={0} attempt={1} error={2}" -f
+                $Label,
+                $attempt,
+                $_.Exception.Message)
+            Start-Sleep -Seconds $delaySec
+        }
+    }
+}
+
 function Invoke-JsonRequest {
     param(
         [string]$Method,
         [string]$Path,
         [string]$Body = $null,
-        [string]$ContentType = "application/json"
+        [string]$ContentType = "application/json",
+        [switch]$Retry
     )
 
     $started = [System.Diagnostics.Stopwatch]::StartNew()
@@ -116,7 +146,12 @@ function Invoke-JsonRequest {
     }
 
     Write-Log "request method=$Method path=$Path"
-    $response = Invoke-WebRequest @parameters
+    if ($Retry) {
+        $response = Invoke-HttpRequestWithRetry `
+            -Parameters $parameters -Label "$Method $Path"
+    } else {
+        $response = Invoke-WebRequest @parameters
+    }
     $started.Stop()
 
     $text = [string]$response.Content
@@ -178,7 +213,7 @@ function Get-ProvisioningStatus {
     param([switch]$NoLog)
 
     $response = Invoke-JsonRequest -Method "GET" `
-        -Path "/api/provision/status"
+        -Path "/api/provision/status" -Retry
     if ($response.StatusCode -ne 200 -or $null -eq $response.Data) {
         throw "Provisioning status did not return HTTP 200 JSON"
     }
@@ -392,8 +427,14 @@ function Read-CandidateBody {
 function Invoke-ReadOnlyChecks {
     Assert-IotHomeWifi
 
-    $page = Invoke-WebRequest -Uri "$BaseUri/" `
-        -TimeoutSec $HttpTimeoutSec -NoProxy -ErrorAction "Stop"
+    $pageParameters = @{
+        Uri = "$BaseUri/"
+        TimeoutSec = $HttpTimeoutSec
+        NoProxy = $true
+        ErrorAction = "Stop"
+    }
+    $page = Invoke-HttpRequestWithRetry `
+        -Parameters $pageParameters -Label "GET /page"
     if ([int]$page.StatusCode -ne 200) {
         throw "Page returned HTTP $($page.StatusCode)"
     }

@@ -192,6 +192,9 @@ Run these checks immediately before the authorized window:
   generic password-length error.
 - New local-only error-fallback build: OFF 1,468,400 B and ON 1,549,584 B.
   Neither was flashed; COM6 still runs the earlier ON image tested for H2/H3.
+- The first `CompleteFlow` attempt saw an initial status HTTP timeout and did
+  not submit credentials. Read-only requests now retry within a 45-second
+  window; write requests remain single-shot.
 
 ## Rollback
 

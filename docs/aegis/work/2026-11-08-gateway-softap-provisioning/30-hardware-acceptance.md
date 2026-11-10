@@ -184,6 +184,8 @@ Run these checks immediately before the authorized window:
   required 8-63 UTF-8 byte range.
 - H5 blocked before HTTP: the selected MQTT TLS mode is not supported by this
   MVP. Retry with `mqtt_tls=false`.
+- The helper now retries an invalid WPA2 password up to three times and
+  re-prompts after a TLS `Y` selection.
 - The acceptance logs contain no password values; the only matching text is the
   generic password-length error.
 

@@ -293,6 +293,8 @@
   because it was outside 8-63 UTF-8 bytes.
 - H5 did not reach HTTP: MQTT TLS was selected, but this MVP only supports
   plain MQTT (`mqtt_tls=false`).
+- Follow-up UX hardening: WPA2 input retries up to three times, and TLS `Y`
+  produces a warning plus a new prompt instead of aborting the whole phase.
 - Secret scan: no password values appear in the logs; only the generic
   password-length validation message matched the word `password`.
 - No persistent commit occurred. COM6 remains in provisioning mode with no

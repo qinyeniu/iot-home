@@ -77,6 +77,9 @@
   post-reboot checks remained in provisioning with commit disabled.
 - 2026-11-10 H4/H5 were blocked before HTTP: WPA2 password failed local 8-63
   byte validation, and the selected MQTT TLS mode is unsupported by this MVP.
+- 2026-11-10 acceptance helper input recovery improved: Wi-Fi password retries
+  up to three times; selecting MQTT TLS warns and re-prompts instead of ending
+  the phase.
 
 ## Blockers
 

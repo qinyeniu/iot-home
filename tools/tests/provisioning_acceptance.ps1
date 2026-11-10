@@ -302,6 +302,43 @@ function Read-PlainSecret {
     }
 }
 
+function Read-WifiPassword {
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $value = Read-PlainSecret "Wi-Fi password (blank for open)"
+        if ([string]::IsNullOrEmpty($value)) {
+            return ""
+        }
+
+        $byteCount = [System.Text.Encoding]::UTF8.GetByteCount($value)
+        if ($byteCount -ge 8 -and $byteCount -le 63) {
+            Add-UserSensitiveValue $value
+            return $value
+        }
+
+        Write-Warning (
+            "WPA2 password must be 8 to 63 UTF-8 bytes; attempt {0}/3" -f
+            $attempt)
+        $value = $null
+    }
+    throw "WPA2 password was not accepted after 3 attempts"
+}
+
+function Confirm-PlainMqttOnly {
+    while ($true) {
+        $tlsText = Read-DefaultValue "Use MQTT TLS (y/N)" "N"
+        if ($tlsText -match "^(?i)n$") {
+            return
+        }
+        if ($tlsText -match "^(?i)y$") {
+            Write-Warning (
+                "This MVP build does not support MQTT TLS during provisioning")
+            Write-Host "Choose N to continue with plain MQTT."
+            continue
+        }
+        Write-Warning "Enter Y or N."
+    }
+}
+
 function Read-CandidateBody {
     Write-Host "Enter a 2.4 GHz Wi-Fi and reachable plain MQTT broker."
     Write-Host "Passwords are prompted securely and are not written to the log."
@@ -312,16 +349,8 @@ function Read-CandidateBody {
     }
     Add-UserSensitiveValue $wifiSsid
 
-    $wifiPassword = Read-PlainSecret "Wi-Fi password (blank for open)"
-    Add-UserSensitiveValue $wifiPassword
-
+    $wifiPassword = Read-WifiPassword
     $openNetwork = [string]::IsNullOrEmpty($wifiPassword)
-    if (-not $openNetwork) {
-        $passwordBytes = [System.Text.Encoding]::UTF8.GetByteCount($wifiPassword)
-        if ($passwordBytes -lt 8 -or $passwordBytes -gt 63) {
-            throw "WPA2 password must be 8 to 63 UTF-8 bytes"
-        }
-    }
 
     $mqttHost = (Read-Host "MQTT host").Trim()
     if ([string]::IsNullOrWhiteSpace($mqttHost)) {
@@ -336,10 +365,7 @@ function Read-CandidateBody {
         throw "MQTT port is invalid"
     }
 
-    $tlsText = Read-DefaultValue "Use MQTT TLS (y/N)" "N"
-    if ($tlsText -match "^(?i)y") {
-        throw "This MVP build does not support MQTT TLS during provisioning"
-    }
+    Confirm-PlainMqttOnly
 
     $mqttUsername = (Read-Host "MQTT username (blank allowed)").Trim()
     Add-UserSensitiveValue $mqttUsername

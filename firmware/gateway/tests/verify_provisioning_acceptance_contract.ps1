@@ -24,6 +24,8 @@ $requiredMarkers = @(
     "/api/provision/cancel",
     "Read-Host `$Prompt -AsSecureString",
     "ZeroFreeBSTR",
+    "Read-WifiPassword",
+    "Confirm-PlainMqttOnly",
     "Assert-LogHasNoSecrets",
     "SkipHttpErrorCheck",
     "provisioning-acceptance-"

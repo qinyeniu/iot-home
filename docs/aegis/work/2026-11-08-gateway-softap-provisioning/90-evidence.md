@@ -332,3 +332,6 @@
 - A `-SkipSerial` run at 22:59 found host SSID `CU_0D84_5G`, five visible
   networks, no provisioning AP, and no credential fields. This is not H6 pass
   because no serial boot was captured.
+- At 23:06 the full run failed before capture because COM6 was not enumerated;
+  only COM1, COM2, COM8, and COM9 were present. The device connection must be
+  restored before H6 can continue.

@@ -91,6 +91,9 @@
   markers, and scans all logs for credential field names.
 - 2026-11-10 at 22:59 the AP was absent from a normal-Wi-Fi scan, but no serial
   capture has confirmed a normal boot yet.
+- 2026-11-10 at 23:06 the full post-commit script could not open COM6 because
+  Windows only enumerated COM1/COM2/COM8/COM9. H6 is blocked on restoring the
+  gateway's USB/power connection.
 - 2026-11-10 provisioning HTTP internal-error fallbacks now return JSON with
   no-store instead of ESP-IDF HTML errors; the static guard is in the 16/16
   host matrix and OFF/ON builds passed.

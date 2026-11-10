@@ -197,6 +197,9 @@ Run these checks immediately before the authorized window:
   window; write requests remain single-shot.
 - The 22:59 normal-Wi-Fi scan found no `IoT-Home-*` AP (5 visible networks),
   but normal boot is not yet confirmed because serial capture was skipped.
+- At 23:06 the full post-commit capture failed because COM6 was absent; the host
+  enumerated only COM1/COM2/COM8/COM9. Restore USB/power and confirm COM6 before
+  retrying H6.
 
 ## Rollback
 

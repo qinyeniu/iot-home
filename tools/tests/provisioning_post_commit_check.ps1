@@ -91,9 +91,10 @@ function Invoke-BootCapture {
     $capturePath = Join-Path $PSScriptRoot "logs" (
         "provisioning-normal-boot-$BootNumber-$stamp.log")
 
-    Write-Host (
+    $captureMessage = (
         "Capturing boot {0}/{1} on {2} for {3}s. " +
-        "The capture opens the port and may reset the board." -f
+        "The capture opens the port and may reset the board.")
+    Write-Host ($captureMessage -f
         $BootNumber, $BootCount, $Port, $CaptureSec)
     & python (Join-Path $PSScriptRoot "..\capture_serial_stream.py") `
         $Port $capturePath $CaptureSec | Out-Null

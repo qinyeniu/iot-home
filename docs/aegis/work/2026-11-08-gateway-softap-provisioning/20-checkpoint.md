@@ -2,8 +2,9 @@
 
 ## Current Todo
 
-- Hardware acceptance is partially complete: H1 passed; H2-H7 require the user
-  to operate the client device.
+- Hardware acceptance is partially complete: H0-H3 checks passed, including
+  two reboot persistence checks; H4/H5 need corrected user input, and H6/H7
+  remain pending after a successful commit.
 
 ## Active Slice
 
@@ -69,16 +70,23 @@
 - 2026-11-10 user-side acceptance script completed with phased H2/H3/H4/H5
   modes, SecureString prompts, local redacted logs, and a WLAN-mutation ban
   enforced by the host contract.
+- 2026-11-10 H2 passed on hardware: page and status returned HTTP 200 with
+  `Cache-Control: no-store`; initial state was `waiting`.
+- 2026-11-10 H3 passed twice on hardware: failure mapped to
+  `WIFI_ASSOC_TIMEOUT:wifi_ssid`, cancel returned to `waiting`, and both
+  post-reboot checks remained in provisioning with commit disabled.
+- 2026-11-10 H4/H5 were blocked before HTTP: WPA2 password failed local 8-63
+  byte validation, and the selected MQTT TLS mode is unsupported by this MVP.
 
 ## Blockers
 
-- H2-H7 are blocked on manual user interaction. The agent must not change the
-  host PC WLAN or its saved wireless profiles.
+- H4/H5 still require user input: an 8-63 byte WPA2 password (or open network)
+  and `mqtt_tls=false`. H6/H7 require a successful commit first.
 
 ## Next Step
 
-- Wait for the user's non-secret observations from `IoT-Home-90DD` and continue
-  only from an authorized serial/log side.
+- Rerun `SuccessNoCommit`, verify after reboot, then rerun `Commit` with plain
+  MQTT. The agent must not change the host PC WLAN.
 
 ## Drift Check
 

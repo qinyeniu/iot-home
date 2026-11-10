@@ -7,10 +7,12 @@ The ON image was written to COM6 with `app-flash`, entered provisioning mode,
 and started DHCP on `192.168.4.1`. The gateway broadcasts the open
 `IoT-Home-90DD` SoftAP.
 
-Case H1 passed at the serial/boot level. H2-H7 are suspended until the user
-performs the wireless-side interaction. The user explicitly prohibited the
-agent from switching the host PC WLAN, disconnecting its network, or modifying
-wireless profiles because that can break the agent connection.
+Case H1 passed at the serial/boot level. H2 and H3 passed through the user-run
+acceptance script, including two reboot persistence checks. H4/H5 were blocked
+before HTTP by local input validation, and H6/H7 remain pending. The user
+explicitly prohibited the agent from switching the host PC WLAN, disconnecting
+its network, or modifying wireless profiles because that can break the agent
+connection.
 
 Current hardware state: COM6 runs the ON image with no valid A/B product
 bundle, so normal gateway startup remains deferred and the provisioning SoftAP
@@ -171,6 +173,19 @@ Run these checks immediately before the authorized window:
   with the other user-operated wireless cases.
 - Later 2026-11-10 maintainability build: the new ON artifact was built locally
   but not flashed. COM6 remains on the previously recorded ON image.
+- H2 PASS: page HTTP 200 with `Cache-Control: no-store`, status HTTP 200,
+  initial `waiting`, commit disabled.
+- H3 failure/timeout PASS: `test_failed`, `WIFI_ASSOC_TIMEOUT:wifi_ssid`, commit
+  disabled.
+- H3 cancel PASS: API returned to `waiting/idle/idle/idle`.
+- H3 reboot persistence PASS twice: each reboot still entered provisioning with
+  `waiting` and `can_commit=False`.
+- H4 blocked before HTTP: the local helper rejected a WPA2 password outside the
+  required 8-63 UTF-8 byte range.
+- H5 blocked before HTTP: the selected MQTT TLS mode is not supported by this
+  MVP. Retry with `mqtt_tls=false`.
+- The acceptance logs contain no password values; the only matching text is the
+  generic password-length error.
 
 ## Rollback
 

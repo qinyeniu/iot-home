@@ -276,3 +276,24 @@
 - `ValidateOnly` passed, the static WLAN/file-safety contract passed, and a
   guarded `ReadOnly` run correctly refused to issue HTTP while the host was not
   connected to `IoT-Home-*`.
+
+## Hardware Wireless Acceptance: 2026-11-10
+
+- H2 PASS: `IoT-Home-90DD`, page HTTP 200, `Cache-Control: no-store`, status
+  HTTP 200, state `waiting`, `can_commit=False`.
+- H3 failure/timeout PASS: test ID `tmp-221d48829aea8199` reached
+  `test_failed` with `WIFI_ASSOC_TIMEOUT:wifi_ssid`; commit stayed disabled.
+- H3 cancel PASS: test ID `tmp-00e52c32fe6c0bad` returned 202, cancel returned
+  200, and state returned to `waiting/idle/idle/idle`.
+- H3 reboot persistence PASS twice: after restart the device still served the
+  provisioning AP and reported `waiting` with commit disabled.
+- A second failure/cancel pass produced the same result with test IDs
+  `tmp-5ba27c977c9fe90c` and `tmp-04d201c4570b26c4`.
+- H4 did not reach HTTP: local validation rejected the entered WPA2 password
+  because it was outside 8-63 UTF-8 bytes.
+- H5 did not reach HTTP: MQTT TLS was selected, but this MVP only supports
+  plain MQTT (`mqtt_tls=false`).
+- Secret scan: no password values appear in the logs; only the generic
+  password-length validation message matched the word `password`.
+- No persistent commit occurred. COM6 remains in provisioning mode with no
+  usable A/B bundle.

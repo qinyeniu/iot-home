@@ -55,6 +55,7 @@
   enabled the DHCP server required by the SoftAP.
 - 2026-11-10 H1 passed at the serial/boot level: DHCP on `192.168.4.1`, open
   `IoT-Home-90DD`, normal gateway startup deferred.
+- 2026-11-10 client smoke helper and its static safety contract completed.
 
 ## Blockers
 

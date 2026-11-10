@@ -71,6 +71,10 @@ Run these checks immediately before the authorized window:
 - Require a real page response with `Cache-Control: no-store`.
 - Require status, test, commit, and cancel requests to use the four real API
   endpoints and return JSON without credentials.
+- After connecting the client device manually, run:
+  `powershell -ExecutionPolicy Bypass -File tools\tests\provisioning_client_smoke.ps1`.
+  This helper only reads the current SSID and issues HTTP GET requests; it
+  never connects, disconnects, adds, deletes, or modifies WLAN profiles.
 
 ### H3: Failed or cancelled candidate configuration
 
@@ -145,6 +149,9 @@ Run these checks immediately before the authorized window:
 - SSID scan: `IoT-Home-90DD`, open authentication, 2.4 GHz, BSSID
   `98:88:e0:70:90:dd`.
 - Client page and API interaction: not executed by the agent.
+- Client helper: contract passed; it refuses to issue HTTP requests unless the
+  current SSID starts with `IoT-Home-`. `-ValidateOnly` and the SSID guard were
+  verified without changing the host WLAN.
 - Host protection: temporary Windows WLAN profiles were removed; the original
   `CU_0D84_5G` connection was restored. No Wi-Fi or MQTT password was changed
   or read.

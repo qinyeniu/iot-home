@@ -203,3 +203,8 @@
 - Policy correction: the agent must not switch or disconnect the host WLAN.
   Wireless-side provisioning tests must be performed by the user unless a
   later instruction explicitly authorizes that specific action.
+- User-side smoke helper: `tools/tests/provisioning_client_smoke.ps1`.
+- Static safety contract: `firmware/gateway/tests/verify_provisioning_client_smoke_contract.ps1`.
+  It forbids WLAN connect/disconnect/profile mutation and file writes.
+- Helper validation: `-ValidateOnly` passed; with the host on `CU_0D84_5G`, the
+  SSID guard refused to issue HTTP requests. No WLAN state changed.

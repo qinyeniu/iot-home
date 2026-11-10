@@ -223,3 +223,24 @@
   file access occurred.
 - Boundary: this is a source-level guard. H7 hardware log and HTTP response
   inspection still requires the user-operated wireless session.
+
+## Worker Maintainability Split: 2026-11-10
+
+- Moved credential clearing, Wi-Fi/MQTT failure recording, and STA config
+  save/restore from `iot_provisioning_runtime_worker.c` into
+  `iot_provisioning_runtime_worker_support.c`.
+- `iot_provisioning_runtime_worker.c`: 894 lines before, 800 lines after.
+- `iot_provisioning_runtime_worker_support.c`: 133 lines.
+- Added the support source to the component CMake sources.
+- Host matrix: 13/13 passed, including `secret_logging`.
+- Page, boot-gate, and client-smoke contracts passed.
+- Default OFF build passed: 1,468,400 B, SHA256
+  `C6F026695C4175FC60454A74FB207656811555D7D40671181423B134EA3B0B40`.
+- Provisioning ON build passed: 1,549,504 B, SHA256
+  `ACB84E856184B94757EE86F3FB70CDE4029B81C36D0D4FF0C3FF2B1D7AC9836A`.
+- The support source appears in ON `compile_commands.json` and is absent from
+  OFF. ON grew by 16 B; the app partition still has 58% free.
+- No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or secret
+  file access occurred.
+- Boundary: COM6 still runs the earlier ON image with SHA256
+  `8770D3DA91F2D51E3D382F5F6AB0521C2737A676DB9873CADD0753FABB105D4C`.

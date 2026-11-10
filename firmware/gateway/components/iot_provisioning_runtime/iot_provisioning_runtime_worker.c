@@ -17,6 +17,7 @@
 #include "iot_provisioning_runtime_http.h"
 #include "iot_provisioning_runtime_mqtt.h"
 #include "iot_provisioning_runtime_worker_policy.h"
+#include "iot_provisioning_runtime_worker_support.h"
 #include "iot_provisioning_session.h"
 #include "iot_provisioning_wifi_event.h"
 #include "iot_provisioning_wifi_owner.h"
@@ -47,8 +48,7 @@ static bool s_mqtt_testing;
 static bool s_accepting;
 static bool s_stopping;
 
-static wifi_config_t s_original_sta_config;
-static bool s_original_sta_valid;
+static iot_provisioning_runtime_worker_saved_sta_t s_saved_sta;
 static bool s_candidate_active;
 
 static esp_timer_handle_t s_timer;
@@ -57,47 +57,6 @@ static esp_event_handler_instance_t s_wifi_handler;
 static esp_event_handler_instance_t s_ip_handler;
 static bool s_wifi_handler_registered;
 static bool s_ip_handler_registered;
-
-static uint32_t worker_now_ms(void)
-{
-    return (uint32_t)(esp_timer_get_time() / 1000LL);
-}
-
-static void clear_wifi_test_config(iot_prov_wifi_test_config_t *config)
-{
-    volatile unsigned char *p = (volatile unsigned char *)config;
-
-    if (config == NULL) {
-        return;
-    }
-    for (size_t i = 0U; i < sizeof(*config); ++i) {
-        p[i] = 0U;
-    }
-}
-
-static void clear_wifi_driver_config(wifi_config_t *config)
-{
-    volatile unsigned char *p = (volatile unsigned char *)config;
-
-    if (config == NULL) {
-        return;
-    }
-    for (size_t i = 0U; i < sizeof(*config); ++i) {
-        p[i] = 0U;
-    }
-}
-
-static void clear_mqtt_test_config(iot_prov_mqtt_test_config_t *config)
-{
-    volatile unsigned char *p = (volatile unsigned char *)config;
-
-    if (config == NULL) {
-        return;
-    }
-    for (size_t i = 0U; i < sizeof(*config); ++i) {
-        p[i] = 0U;
-    }
-}
 
 static bool post_command(const iot_prov_command_t *command,
                          TickType_t wait_ticks)
@@ -133,71 +92,6 @@ static void timer_callback(void *arg)
     iot_provisioning_runtime_http_unlock();
 }
 
-static bool note_wifi_failure(const char *test_id, iot_prov_error_t error)
-{
-    const uint32_t now_ms = worker_now_ms();
-    iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
-    iot_prov_field_t field = IOT_PROV_FIELD_NONE;
-    iot_prov_error_t result;
-
-    if (adapter == NULL || test_id == NULL) {
-        return false;
-    }
-    if (!iot_provisioning_runtime_http_lock()) {
-        return false;
-    }
-    if (error == IOT_PROV_ERR_WIFI_AUTH_FAILED) {
-        field = IOT_PROV_FIELD_WIFI_PASSWORD;
-    } else if (error == IOT_PROV_ERR_WIFI_ASSOC_TIMEOUT) {
-        field = IOT_PROV_FIELD_WIFI_SSID;
-    }
-    result = iot_prov_note_wifi_result(
-        iot_http_adapter_session(adapter), test_id, now_ms, false, error,
-        field);
-    iot_provisioning_runtime_http_unlock();
-    return result == IOT_PROV_OK;
-}
-
-static bool note_mqtt_failure(const char *test_id, iot_prov_error_t error)
-{
-    const uint32_t now_ms = worker_now_ms();
-    iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
-    iot_prov_error_t result;
-
-    if (adapter == NULL || test_id == NULL) {
-        return false;
-    }
-    if (!iot_provisioning_runtime_http_lock()) {
-        return false;
-    }
-    result = iot_prov_note_mqtt_result(
-        iot_http_adapter_session(adapter), test_id, now_ms, false, error,
-        IOT_PROV_FIELD_MQTT_HOST);
-    iot_provisioning_runtime_http_unlock();
-    return result == IOT_PROV_OK;
-}
-
-static void restore_sta_config(void)
-{
-    (void)esp_wifi_disconnect();
-
-    if (s_original_sta_valid &&
-        s_original_sta_config.sta.ssid[0] != '\0') {
-        if (esp_wifi_set_config(WIFI_IF_STA, &s_original_sta_config) ==
-            ESP_OK) {
-            (void)esp_wifi_connect();
-        }
-    } else {
-        wifi_config_t empty_config = {0};
-
-        (void)esp_wifi_set_config(WIFI_IF_STA, &empty_config);
-        clear_wifi_driver_config(&empty_config);
-    }
-
-    clear_wifi_driver_config(&s_original_sta_config);
-    s_original_sta_valid = false;
-}
-
 static void release_provision_state(bool cancel_session)
 {
     iot_http_adapter_t *adapter = iot_provisioning_runtime_http_adapter();
@@ -208,7 +102,7 @@ static void release_provision_state(bool cancel_session)
     if (iot_provisioning_runtime_http_lock()) {
         if (cancel_session && adapter != NULL && adapter->initialized) {
             (void)iot_prov_cancel(iot_http_adapter_session(adapter), NULL,
-                                  worker_now_ms());
+                                  iot_provisioning_runtime_worker_now_ms());
         }
         if (iot_wifi_owner_is_provision(&s_owner)) {
             (void)iot_wifi_owner_release(&s_owner, s_owner_generation);
@@ -229,7 +123,7 @@ static void release_provision_state(bool cancel_session)
     }
 
     if (restore_candidate) {
-        restore_sta_config();
+        iot_provisioning_runtime_worker_restore_sta_config(&s_saved_sta);
     }
 }
 
@@ -263,13 +157,16 @@ static void start_mqtt_test(const char *test_id)
         return;
     }
     ret = iot_prov_copy_mqtt_test_config(
-              iot_http_adapter_session(adapter), test_id, worker_now_ms(),
+              iot_http_adapter_session(adapter), test_id,
+              iot_provisioning_runtime_worker_now_ms(),
               &config) == IOT_PROV_OK
               ? ESP_OK
               : ESP_FAIL;
     if (ret == ESP_OK) {
         s_mqtt_testing = true;
-        s_mqtt_deadline_ms = worker_now_ms() + PROVISIONING_MQTT_TIMEOUT_MS;
+        s_mqtt_deadline_ms =
+            iot_provisioning_runtime_worker_now_ms() +
+            PROVISIONING_MQTT_TIMEOUT_MS;
     }
     iot_provisioning_runtime_http_unlock();
 
@@ -277,14 +174,14 @@ static void start_mqtt_test(const char *test_id)
         ret = iot_provisioning_runtime_mqtt_start(
             &config, mqtt_event_callback, NULL);
     }
-    clear_mqtt_test_config(&config);
+    iot_provisioning_runtime_worker_clear_mqtt_test_config(&config);
     if (ret != ESP_OK) {
         if (iot_provisioning_runtime_http_lock()) {
             s_mqtt_testing = false;
             s_mqtt_deadline_ms = 0U;
             iot_provisioning_runtime_http_unlock();
         }
-        note_mqtt_failure(
+        iot_provisioning_runtime_worker_note_mqtt_failure(
             test_id, ret == ESP_ERR_NOT_SUPPORTED
                          ? IOT_PROV_ERR_TLS_NOT_CONFIGURED
                          : IOT_PROV_ERR_MQTT_CONNECT_FAILED);
@@ -312,12 +209,14 @@ static void handle_start_test(const iot_prov_command_t *command)
     }
     session = iot_http_adapter_session(adapter);
     if (iot_prov_copy_wifi_test_config(
-            session, command->test_id, worker_now_ms(), &candidate) !=
+            session, command->test_id,
+            iot_provisioning_runtime_worker_now_ms(), &candidate) !=
             IOT_PROV_OK ||
         iot_prov_start_queued(session, command->test_id,
-                              worker_now_ms()) != IOT_PROV_OK) {
+                              iot_provisioning_runtime_worker_now_ms()) !=
+            IOT_PROV_OK) {
         iot_provisioning_runtime_http_unlock();
-        clear_wifi_test_config(&candidate);
+        iot_provisioning_runtime_worker_clear_wifi_test_config(&candidate);
         return;
     }
     session_started = true;
@@ -331,8 +230,9 @@ static void handle_start_test(const iot_prov_command_t *command)
         iot_wifi_owner_acquire(&s_owner, command->test_id, generation) !=
             IOT_WIFI_OWNER_OK) {
         iot_provisioning_runtime_http_unlock();
-        note_wifi_failure(command->test_id, IOT_PROV_ERR_INTERNAL);
-        clear_wifi_test_config(&candidate);
+        iot_provisioning_runtime_worker_note_wifi_failure(
+            command->test_id, IOT_PROV_ERR_INTERNAL);
+        iot_provisioning_runtime_worker_clear_wifi_test_config(&candidate);
         release_provision_state(false);
         return;
     }
@@ -344,19 +244,17 @@ static void handle_start_test(const iot_prov_command_t *command)
     (void)iot_prov_wifi_phase_init(&s_phase);
     (void)iot_prov_wifi_phase_apply(
         &s_phase, IOT_PROV_WIFI_PHASE_EVENT_CONNECT_REQUESTED);
-    s_test_deadline_ms = worker_now_ms() + PROVISIONING_WIFI_TIMEOUT_MS;
+    s_test_deadline_ms = iot_provisioning_runtime_worker_now_ms() +
+                         PROVISIONING_WIFI_TIMEOUT_MS;
     s_wifi_passed = false;
     iot_provisioning_runtime_http_unlock();
 
     if (!owner_ready || !session_started) {
-        clear_wifi_test_config(&candidate);
+        iot_provisioning_runtime_worker_clear_wifi_test_config(&candidate);
         return;
     }
 
-    memset(&s_original_sta_config, 0, sizeof(s_original_sta_config));
-    s_original_sta_valid =
-        esp_wifi_get_config(WIFI_IF_STA, &s_original_sta_config) == ESP_OK &&
-        s_original_sta_config.sta.ssid[0] != '\0';
+    iot_provisioning_runtime_worker_save_sta_config(&s_saved_sta);
 
     sta_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
     sta_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
@@ -368,15 +266,16 @@ static void handle_start_test(const iot_prov_command_t *command)
             sizeof(sta_config.sta.ssid));
     strlcpy((char *)sta_config.sta.password, candidate.password,
             sizeof(sta_config.sta.password));
-    clear_wifi_test_config(&candidate);
+    iot_provisioning_runtime_worker_clear_wifi_test_config(&candidate);
 
     ret = esp_wifi_set_config(WIFI_IF_STA, &sta_config);
-    clear_wifi_driver_config(&sta_config);
+    iot_provisioning_runtime_worker_clear_wifi_driver_config(&sta_config);
     if (ret == ESP_OK) {
         ret = esp_wifi_connect();
     }
     if (ret != ESP_OK) {
-        note_wifi_failure(command->test_id, IOT_PROV_ERR_INTERNAL);
+        iot_provisioning_runtime_worker_note_wifi_failure(
+            command->test_id, IOT_PROV_ERR_INTERNAL);
         release_provision_state(false);
         return;
     }
@@ -388,7 +287,8 @@ static void handle_start_test(const iot_prov_command_t *command)
         s_timer_running = ret == ESP_OK;
     }
     if (!s_timer_running) {
-        note_wifi_failure(command->test_id, IOT_PROV_ERR_INTERNAL);
+        iot_provisioning_runtime_worker_note_wifi_failure(
+            command->test_id, IOT_PROV_ERR_INTERNAL);
         release_provision_state(false);
     }
 }
@@ -437,7 +337,8 @@ static void handle_wifi_event(const iot_prov_command_t *command)
                             ? command->wifi_error
                             : IOT_PROV_ERR_INTERNAL;
         iot_provisioning_runtime_http_unlock();
-        noted = note_wifi_failure(command->test_id, timeout_error);
+        noted = iot_provisioning_runtime_worker_note_wifi_failure(
+            command->test_id, timeout_error);
         release_provision_state(!noted);
         return;
     }
@@ -453,7 +354,7 @@ static void handle_wifi_event(const iot_prov_command_t *command)
         if (adapter != NULL) {
             (void)iot_prov_note_wifi_result(
                 iot_http_adapter_session(adapter), command->test_id,
-                worker_now_ms(), true, IOT_PROV_OK,
+                iot_provisioning_runtime_worker_now_ms(), true, IOT_PROV_OK,
                 IOT_PROV_FIELD_NONE);
         }
     }
@@ -481,7 +382,7 @@ static void handle_mqtt_event(const iot_prov_command_t *command)
         if (adapter != NULL) {
             (void)iot_prov_note_mqtt_result(
                 iot_http_adapter_session(adapter), command->test_id,
-                worker_now_ms(), true, IOT_PROV_OK,
+                iot_provisioning_runtime_worker_now_ms(), true, IOT_PROV_OK,
                 IOT_PROV_FIELD_NONE);
         }
         s_mqtt_testing = false;
@@ -493,8 +394,9 @@ static void handle_mqtt_event(const iot_prov_command_t *command)
 
     iot_provisioning_runtime_http_unlock();
     {
-        const bool noted = note_mqtt_failure(
-            command->test_id, IOT_PROV_ERR_MQTT_CONNECT_FAILED);
+        const bool noted =
+            iot_provisioning_runtime_worker_note_mqtt_failure(
+                command->test_id, IOT_PROV_ERR_MQTT_CONNECT_FAILED);
 
         release_provision_state(!noted);
     }
@@ -508,7 +410,7 @@ static void handle_timer_tick(void)
     if (s_mqtt_testing) {
         char test_id[IOT_PROV_TEST_ID_MAX_LEN + 1];
 
-        if (worker_now_ms() < s_mqtt_deadline_ms) {
+        if (iot_provisioning_runtime_worker_now_ms() < s_mqtt_deadline_ms) {
             return;
         }
         if (!iot_provisioning_runtime_http_lock()) {
@@ -517,8 +419,9 @@ static void handle_timer_tick(void)
         (void)snprintf(test_id, sizeof(test_id), "%s", s_active_test_id);
         iot_provisioning_runtime_http_unlock();
         if (test_id[0] != '\0') {
-            const bool noted = note_mqtt_failure(
-                test_id, IOT_PROV_ERR_MQTT_CONNECT_FAILED);
+            const bool noted =
+                iot_provisioning_runtime_worker_note_mqtt_failure(
+                    test_id, IOT_PROV_ERR_MQTT_CONNECT_FAILED);
 
             release_provision_state(!noted);
         }
@@ -537,7 +440,8 @@ static void handle_timer_tick(void)
             return;
         }
         if (iot_prov_get_status(iot_http_adapter_session(adapter),
-                                worker_now_ms(), &status) == IOT_PROV_OK &&
+                                iot_provisioning_runtime_worker_now_ms(),
+                                &status) == IOT_PROV_OK &&
             (status.state == IOT_PROV_STATE_WAITING ||
              status.state == IOT_PROV_STATE_TEST_FAILED ||
              status.state == IOT_PROV_STATE_ERROR)) {
@@ -549,7 +453,7 @@ static void handle_timer_tick(void)
         }
         return;
     }
-    if (worker_now_ms() < s_test_deadline_ms) {
+    if (iot_provisioning_runtime_worker_now_ms() < s_test_deadline_ms) {
         return;
     }
     if (!iot_provisioning_runtime_http_lock()) {
@@ -563,7 +467,9 @@ static void handle_timer_tick(void)
         return;
     }
     {
-        const bool noted = note_wifi_failure(test_id, timeout_error);
+        const bool noted =
+            iot_provisioning_runtime_worker_note_wifi_failure(
+                test_id, timeout_error);
 
         release_provision_state(!noted);
     }
@@ -754,13 +660,13 @@ esp_err_t iot_provisioning_runtime_worker_start(void)
     }
     s_owner_generation = 0U;
     s_candidate_active = false;
-    s_original_sta_valid = false;
+    s_saved_sta.valid = false;
     s_wifi_passed = false;
     s_mqtt_testing = false;
     s_mqtt_deadline_ms = 0U;
     s_timer_running = false;
     memset(s_active_test_id, 0, sizeof(s_active_test_id));
-    memset(&s_original_sta_config, 0, sizeof(s_original_sta_config));
+    memset(&s_saved_sta, 0, sizeof(s_saved_sta));
 
     s_queue = xQueueCreateStatic(
         IOT_PROV_COMMAND_QUEUE_CAPACITY, sizeof(iot_prov_command_t),

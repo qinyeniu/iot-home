@@ -158,6 +158,8 @@ Run these checks immediately before the authorized window:
 - H7 static guard: production provisioning and product-config sources contain
   no direct logging primitives. Hardware serial/HTTP evidence remains pending
   with the other user-operated wireless cases.
+- Later 2026-11-10 maintainability build: the new ON artifact was built locally
+  but not flashed. COM6 remains on the previously recorded ON image.
 
 ## Rollback
 

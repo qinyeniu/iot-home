@@ -4,6 +4,7 @@ idf_component_register(SRCS "iot_provisioning_runtime.c"
                             "iot_provisioning_runtime_http.c"
                             "iot_provisioning_runtime_mqtt.c"
                             "iot_provisioning_runtime_worker.c"
+                            "iot_provisioning_runtime_worker_support.c"
                             "iot_provisioning_runtime_worker_policy.c"
                        INCLUDE_DIRS "include"
                        REQUIRES esp_common esp_event esp_hw_support esp_http_server

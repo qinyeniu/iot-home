@@ -187,3 +187,6 @@ Write-Output "PASS secret_logging"
 
 & (Join-Path $PSScriptRoot "verify_provisioning_acceptance_contract.ps1")
 Write-Output "PASS acceptance_script"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_http_fallbacks.ps1")
+Write-Output "PASS http_fallbacks"

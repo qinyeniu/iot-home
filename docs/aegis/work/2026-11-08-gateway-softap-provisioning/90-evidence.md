@@ -217,7 +217,8 @@
 - It rejects direct `ESP_LOG*`, `printf`, `fprintf`, `fputs`, `puts`, and
   `syslog` calls so future changes cannot add unfiltered credential output.
 - Wired the contract into `run_provisioning_host_tests.ps1`; the host matrix now
-  passes 15/15 with `secret_logging` and `acceptance_script`.
+  passes 16/16 with `secret_logging`, `acceptance_script`, and
+  `http_fallbacks`.
 - Page, boot-gate, and client-smoke contracts also passed.
 - No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or secret
   file access occurred.
@@ -232,8 +233,8 @@
 - `iot_provisioning_runtime_worker.c`: 894 lines before, 800 lines after.
 - `iot_provisioning_runtime_worker_support.c`: 133 lines.
 - Added the support source to the component CMake sources.
-- Host matrix: 15/15 passed, including `worker_support`, `secret_logging`, and
-  `acceptance_script`.
+- Host matrix: 16/16 passed, including `worker_support`, `secret_logging`,
+  `acceptance_script`, and `http_fallbacks`.
 - Added `test_iot_provisioning_worker_support.c` plus minimal ESP timer/Wi-Fi/
   netif headers. It covers ms conversion, full secret-buffer clearing,
   Wi-Fi/MQTT failure-field mapping, and STA save/restore success/failure paths.
@@ -299,3 +300,18 @@
   password-length validation message matched the word `password`.
 - No persistent commit occurred. COM6 remains in provisioning mode with no
   usable A/B bundle.
+
+## Provisioning HTTP Error Fallback: 2026-11-10
+
+- `api_handler` body-read, lock, and dispatch failures now return JSON with
+  `Cache-Control: no-store` instead of `httpd_resp_send_err` HTML.
+- Added `verify_provisioning_http_fallbacks.ps1` to the host matrix; it rejects
+  any future `httpd_resp_send_err` use in the provisioning HTTP adapter.
+- Host matrix: 16/16 passed.
+- Default OFF build: 1,468,400 B, SHA256
+  `1B2515F46E351BF7D539D8DDB9EBA3E8087520DE053957F38B65AE8B26C7C177`.
+- Provisioning ON build: 1,549,584 B, SHA256
+  `A41EB80EA3A5DCF7678E5879B4DB60D63EB7A38ADB500FA0C9B0F2C77EEBA7A2`;
+  the app partition has 58% free.
+- The new ON artifact was not flashed. COM6 still runs the earlier ON image
+  used for the H2/H3 hardware results.

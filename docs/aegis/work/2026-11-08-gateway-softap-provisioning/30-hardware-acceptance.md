@@ -188,6 +188,8 @@ Run these checks immediately before the authorized window:
   re-prompts after a TLS `Y` selection.
 - The acceptance logs contain no password values; the only matching text is the
   generic password-length error.
+- New local-only error-fallback build: OFF 1,468,400 B and ON 1,549,584 B.
+  Neither was flashed; COM6 still runs the earlier ON image tested for H2/H3.
 
 ## Rollback
 

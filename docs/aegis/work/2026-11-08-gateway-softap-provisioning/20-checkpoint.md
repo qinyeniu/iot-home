@@ -59,7 +59,8 @@
 - 2026-11-10 client smoke helper and its static safety contract completed.
 - 2026-11-10 H7 static guard completed: production provisioning and product
   config sources are checked for direct logging primitives, and the host
-  matrix now passes 15/15 including `secret_logging` and `acceptance_script`.
+  matrix now passes 16/16 including `secret_logging`, `acceptance_script`, and
+  `http_fallbacks`.
 - 2026-11-10 worker maintainability split completed: credential clearing,
   failure recording, and STA save/restore moved to a support module; the main
   worker dropped from 894 to 800 lines and OFF/ON builds passed.
@@ -80,6 +81,9 @@
 - 2026-11-10 acceptance helper input recovery improved: Wi-Fi password retries
   up to three times; selecting MQTT TLS warns and re-prompts instead of ending
   the phase.
+- 2026-11-10 provisioning HTTP internal-error fallbacks now return JSON with
+  no-store instead of ESP-IDF HTML errors; the static guard is in the 16/16
+  host matrix and OFF/ON builds passed.
 
 ## Blockers
 

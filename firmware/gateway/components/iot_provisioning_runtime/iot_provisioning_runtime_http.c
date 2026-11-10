@@ -106,6 +106,16 @@ static esp_err_t send_adapter_response(httpd_req_t *request,
                            (ssize_t)response->body_len);
 }
 
+static esp_err_t send_json_error(httpd_req_t *request,
+                                 const char *status,
+                                 const char *body)
+{
+    httpd_resp_set_status(request, status);
+    httpd_resp_set_type(request, "application/json");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return httpd_resp_send(request, body, HTTPD_RESP_USE_STRLEN);
+}
+
 static esp_err_t read_request_body(httpd_req_t *request, char **body)
 {
     char *buffer;
@@ -184,8 +194,10 @@ static esp_err_t api_handler(httpd_req_t *request)
 
     ret = read_request_body(request, &body);
     if (ret != ESP_OK) {
-        return httpd_resp_send_err(request, HTTPD_400_BAD_REQUEST,
-                                   "request body read failed");
+        return send_json_error(
+            request, "400 Bad Request",
+            "{\"state\":\"error\",\"errors\":[{\"code\":"
+            "\"REQUEST_BODY_READ_FAILED\",\"field\":\"\"}]}");
     }
     adapter_request.body = body;
 
@@ -194,8 +206,10 @@ static esp_err_t api_handler(httpd_req_t *request)
             memset(body, 0, request->content_len + 1U);
             free(body);
         }
-        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                   "provisioning lock failed");
+        return send_json_error(
+            request, "500 Internal Server Error",
+            "{\"state\":\"error\",\"errors\":[{\"code\":"
+            "\"INTERNAL_ERROR\",\"field\":\"\"}]}");
     }
     const iot_prov_error_t dispatch_result = iot_http_dispatch(
         &s_adapter, &adapter_request, &adapter_response);
@@ -206,8 +220,10 @@ static esp_err_t api_handler(httpd_req_t *request)
             memset(body, 0, request->content_len + 1U);
             free(body);
         }
-        return httpd_resp_send_err(request, HTTPD_500_INTERNAL_SERVER_ERROR,
-                                   "provisioning request failed");
+        return send_json_error(
+            request, "500 Internal Server Error",
+            "{\"state\":\"error\",\"errors\":[{\"code\":"
+            "\"INTERNAL_ERROR\",\"field\":\"\"}]}");
     }
 
     if (body != NULL) {

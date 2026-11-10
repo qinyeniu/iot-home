@@ -195,6 +195,8 @@ Run these checks immediately before the authorized window:
 - The first `CompleteFlow` attempt saw an initial status HTTP timeout and did
   not submit credentials. Read-only requests now retry within a 45-second
   window; write requests remain single-shot.
+- The 22:59 normal-Wi-Fi scan found no `IoT-Home-*` AP (5 visible networks),
+  but normal boot is not yet confirmed because serial capture was skipped.
 
 ## Rollback
 

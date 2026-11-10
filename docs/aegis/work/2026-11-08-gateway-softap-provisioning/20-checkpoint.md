@@ -59,8 +59,8 @@
 - 2026-11-10 client smoke helper and its static safety contract completed.
 - 2026-11-10 H7 static guard completed: production provisioning and product
   config sources are checked for direct logging primitives, and the host
-  matrix now passes 16/16 including `secret_logging`, `acceptance_script`, and
-  `http_fallbacks`.
+  matrix now passes 17/17 including `secret_logging`, `acceptance_script`,
+  `http_fallbacks`, and `post_commit_script`.
 - 2026-11-10 worker maintainability split completed: credential clearing,
   failure recording, and STA save/restore moved to a support module; the main
   worker dropped from 894 to 800 lines and OFF/ON builds passed.
@@ -86,6 +86,11 @@
 - 2026-11-10 first `CompleteFlow` run hit an 8-second initial status timeout;
   read-only page/status GETs now retry up to the configured 45-second window,
   while POSTs remain single-shot.
+- 2026-11-10 post-commit script added for H6/H7: verifies the provisioning AP
+  is absent, captures two normal boots from COM6, checks A/B/Wi-Fi/gateway
+  markers, and scans all logs for credential field names.
+- 2026-11-10 at 22:59 the AP was absent from a normal-Wi-Fi scan, but no serial
+  capture has confirmed a normal boot yet.
 - 2026-11-10 provisioning HTTP internal-error fallbacks now return JSON with
   no-store instead of ESP-IDF HTML errors; the static guard is in the 16/16
   host matrix and OFF/ON builds passed.

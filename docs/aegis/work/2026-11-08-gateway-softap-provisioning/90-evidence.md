@@ -217,8 +217,8 @@
 - It rejects direct `ESP_LOG*`, `printf`, `fprintf`, `fputs`, `puts`, and
   `syslog` calls so future changes cannot add unfiltered credential output.
 - Wired the contract into `run_provisioning_host_tests.ps1`; the host matrix now
-  passes 16/16 with `secret_logging`, `acceptance_script`, and
-  `http_fallbacks`.
+  passes 17/17 with `secret_logging`, `acceptance_script`, `http_fallbacks`, and
+  `post_commit_script`.
 - Page, boot-gate, and client-smoke contracts also passed.
 - No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or secret
   file access occurred.
@@ -233,8 +233,8 @@
 - `iot_provisioning_runtime_worker.c`: 894 lines before, 800 lines after.
 - `iot_provisioning_runtime_worker_support.c`: 133 lines.
 - Added the support source to the component CMake sources.
-- Host matrix: 16/16 passed, including `worker_support`, `secret_logging`,
-  `acceptance_script`, and `http_fallbacks`.
+- Host matrix: 17/17 passed, including `worker_support`, `secret_logging`,
+  `acceptance_script`, `http_fallbacks`, and `post_commit_script`.
 - Added `test_iot_provisioning_worker_support.c` plus minimal ESP timer/Wi-Fi/
   netif headers. It covers ms conversion, full secret-buffer clearing,
   Wi-Fi/MQTT failure-field mapping, and STA save/restore success/failure paths.
@@ -309,7 +309,7 @@
   `Cache-Control: no-store` instead of `httpd_resp_send_err` HTML.
 - Added `verify_provisioning_http_fallbacks.ps1` to the host matrix; it rejects
   any future `httpd_resp_send_err` use in the provisioning HTTP adapter.
-- Host matrix: 16/16 passed.
+- Host matrix: 17/17 passed.
 - Default OFF build: 1,468,400 B, SHA256
   `1B2515F46E351BF7D539D8DDB9EBA3E8087520DE053957F38B65AE8B26C7C177`.
 - Provisioning ON build: 1,549,584 B, SHA256
@@ -320,3 +320,15 @@
 - At 22:24 the first `CompleteFlow` run timed out on the initial status GET
   after 8 seconds, before credential entry. Added bounded retries for read-only
   page/status requests; POST test/cancel/commit requests are not retried.
+
+## Post-Commit H6/H7 Script: 2026-11-10
+
+- Added `tools/tests/provisioning_post_commit_check.ps1` for use after a
+  successful H5 commit and a return to normal Wi-Fi.
+- It scans visible SSIDs for the absence of `IoT-Home-*`, captures two 90-second
+  COM6 boots, and requires A/B bundle, Wi-Fi, and `Gateway ready` markers.
+- It rejects provisioning-mode markers and scans every `.log` for
+  `wifi_password`/`mqtt_password` fields.
+- A `-SkipSerial` run at 22:59 found host SSID `CU_0D84_5G`, five visible
+  networks, no provisioning AP, and no credential fields. This is not H6 pass
+  because no serial boot was captured.

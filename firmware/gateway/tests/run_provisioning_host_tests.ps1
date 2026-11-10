@@ -190,3 +190,6 @@ Write-Output "PASS acceptance_script"
 
 & (Join-Path $PSScriptRoot "verify_provisioning_http_fallbacks.ps1")
 Write-Output "PASS http_fallbacks"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_post_commit_contract.ps1")
+Write-Output "PASS post_commit_script"

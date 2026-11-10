@@ -149,6 +149,15 @@ $cases = @(
         )
         Test = "firmware/gateway/components/iot_provisioning_runtime/tests/test_iot_provisioning_runtime_commit_map.c"
         Flags = @()
+    },
+    @{
+        Name = "worker_support"
+        Includes = @($runtimeTestInc, $runtimeInc, $sessionInc, $httpInc)
+        Sources = @(
+            "firmware/gateway/components/iot_provisioning_runtime/iot_provisioning_runtime_worker_support.c"
+        )
+        Test = "firmware/gateway/components/iot_provisioning_runtime/tests/test_iot_provisioning_worker_support.c"
+        Flags = @()
     }
 )
 

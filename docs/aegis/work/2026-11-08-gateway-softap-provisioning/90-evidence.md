@@ -217,7 +217,7 @@
 - It rejects direct `ESP_LOG*`, `printf`, `fprintf`, `fputs`, `puts`, and
   `syslog` calls so future changes cannot add unfiltered credential output.
 - Wired the contract into `run_provisioning_host_tests.ps1`; the host matrix now
-  passes 13/13 with `secret_logging`.
+  passes 14/14 with `secret_logging`.
 - Page, boot-gate, and client-smoke contracts also passed.
 - No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or secret
   file access occurred.
@@ -232,7 +232,10 @@
 - `iot_provisioning_runtime_worker.c`: 894 lines before, 800 lines after.
 - `iot_provisioning_runtime_worker_support.c`: 133 lines.
 - Added the support source to the component CMake sources.
-- Host matrix: 13/13 passed, including `secret_logging`.
+- Host matrix: 14/14 passed, including `worker_support` and `secret_logging`.
+- Added `test_iot_provisioning_worker_support.c` plus minimal ESP timer/Wi-Fi/
+  netif headers. It covers ms conversion, full secret-buffer clearing,
+  Wi-Fi/MQTT failure-field mapping, and STA save/restore success/failure paths.
 - Page, boot-gate, and client-smoke contracts passed.
 - Default OFF build passed: 1,468,400 B, SHA256
   `C6F026695C4175FC60454A74FB207656811555D7D40671181423B134EA3B0B40`.

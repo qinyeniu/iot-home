@@ -81,6 +81,8 @@
 - 2026-11-10 acceptance helper input recovery improved: Wi-Fi password retries
   up to three times; selecting MQTT TLS warns and re-prompts instead of ending
   the phase.
+- 2026-11-10 `CompleteFlow` added: one invocation runs H4, prompts for the
+  reboot, verifies non-persistence, reuses the in-memory candidate, and runs H5.
 - 2026-11-10 provisioning HTTP internal-error fallbacks now return JSON with
   no-store instead of ESP-IDF HTML errors; the static guard is in the 16/16
   host matrix and OFF/ON builds passed.

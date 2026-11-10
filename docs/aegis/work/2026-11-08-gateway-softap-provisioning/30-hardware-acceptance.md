@@ -121,6 +121,8 @@ Run these checks immediately before the authorized window:
   not by printing credentials.
 - The helper's `Commit` mode performs the explicit final commit only after the
   positive test reaches `test_passed`.
+- `CompleteFlow` combines H4, the manual reboot non-persistence check, and H5
+  with one credential prompt while preserving the same WLAN safety boundary.
 
 ### H6: A/B readback
 

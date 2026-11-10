@@ -277,6 +277,8 @@
 - `ValidateOnly` passed, the static WLAN/file-safety contract passed, and a
   guarded `ReadOnly` run correctly refused to issue HTTP while the host was not
   connected to `IoT-Home-*`.
+- `CompleteFlow` added for one-pass H4, manual reboot, non-persistence check,
+  and H5 using the same in-memory credentials; no secret is logged.
 
 ## Hardware Wireless Acceptance: 2026-11-10
 

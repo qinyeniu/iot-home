@@ -8,6 +8,7 @@ param(
         "Failure",
         "SuccessNoCommit",
         "Commit",
+        "CompleteFlow",
         "VerifyProvisioning",
         "ValidateOnly"
     )]
@@ -437,16 +438,22 @@ function Invoke-FailureFlow {
     Write-Log "H3 cancel PASS test_id=$cancelTestId"
 }
 
-function Invoke-SuccessTest {
+function Invoke-SuccessTestWithBody {
+    param([string]$Body)
+
     Ensure-Waiting
+    $testId = Invoke-TestRequest -Body $Body
+    $passed = Wait-ForState -ExpectedState "test_passed" -TimeoutSec 60
+    if (-not [bool]$passed.can_commit) {
+        throw "Passed test did not enable commit"
+    }
+    return $testId
+}
+
+function Invoke-SuccessTest {
     $candidateBody = Read-CandidateBody
     try {
-        $testId = Invoke-TestRequest -Body $candidateBody
-        $passed = Wait-ForState -ExpectedState "test_passed" -TimeoutSec 60
-        if (-not [bool]$passed.can_commit) {
-            throw "Passed test did not enable commit"
-        }
-        return $testId
+        return Invoke-SuccessTestWithBody -Body $candidateBody
     } finally {
         $candidateBody = $null
         [GC]::Collect()
@@ -460,9 +467,8 @@ function Invoke-SuccessNoCommitFlow {
     Write-Log "Reboot the gateway before checking that this test was not persisted"
 }
 
-function Invoke-CommitFlow {
-    Assert-IotHomeWifi
-    $testId = Invoke-SuccessTest
+function Invoke-CommitForTest {
+    param([string]$TestId)
 
     $commitBody = @{ test_id = $testId } | ConvertTo-Json -Compress
     $response = Invoke-JsonRequest -Method "POST" `
@@ -477,9 +483,68 @@ function Invoke-CommitFlow {
             $response.Data.state,
             $response.Data.can_commit)
     }
-    Write-Log "H5 commit request PASS test_id=$testId"
+    Write-Log "H5 commit request PASS test_id=$TestId"
     Write-Log "The device should reboot in about 2 seconds"
     Start-Sleep -Seconds 5
+}
+
+function Invoke-CommitFlow {
+    Assert-IotHomeWifi
+    $testId = Invoke-SuccessTest
+    Invoke-CommitForTest -TestId $testId
+}
+
+function Wait-ForIotHomeReconnect {
+    param([int]$TimeoutSec = 90)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    do {
+        try {
+            $ssid = Get-CurrentSsid
+            if ($ssid.StartsWith(
+                    $ExpectedSsidPrefix,
+                    [System.StringComparison]::Ordinal)) {
+                Write-Log "reconnected_ssid=$ssid"
+                return
+            }
+        } catch {
+            # The AP can briefly disappear while the gateway reboots.
+        }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out waiting for $ExpectedSsidPrefix connection"
+}
+
+function Invoke-CompleteFlow {
+    Assert-IotHomeWifi
+    Ensure-Waiting
+    $candidateBody = Read-CandidateBody
+    try {
+        $firstTestId = Invoke-SuccessTestWithBody -Body $candidateBody
+        Write-Log "H4 success-without-commit PASS test_id=$firstTestId"
+
+        Write-Host (
+            "Reboot the gateway now. Reconnect this PC to " +
+            "$ExpectedSsidPrefix* after it returns, then press Enter.")
+        $null = Read-Host
+        Wait-ForIotHomeReconnect -TimeoutSec 90
+
+        $null = Invoke-ReadOnlyChecks
+        $afterReboot = Get-ProvisioningStatus
+        if ([string]$afterReboot.state -ne "waiting") {
+            throw "After H4 reboot expected waiting, got $($afterReboot.state)"
+        }
+        if ([bool]$afterReboot.can_commit) {
+            throw "After H4 reboot commit should be disabled"
+        }
+        Write-Log "H4 reboot non-persistence PASS"
+
+        $secondTestId = Invoke-SuccessTestWithBody -Body $candidateBody
+        Invoke-CommitForTest -TestId $secondTestId
+    } finally {
+        $candidateBody = $null
+        [GC]::Collect()
+    }
 }
 
 function Invoke-PostRebootCheck {
@@ -501,7 +566,8 @@ function Select-InteractionMode {
     Write-Host "3. H4 successful test without commit"
     Write-Host "4. H5 successful test and commit"
     Write-Host "5. Verify provisioning after reboot"
-    $selection = Read-Host "Select [1-5]"
+    Write-Host "6. Complete H4, manual reboot check, then H5 in one run"
+    $selection = Read-Host "Select [1-6]"
 
     switch ($selection.Trim()) {
         "1" { return "ReadOnly" }
@@ -509,6 +575,7 @@ function Select-InteractionMode {
         "3" { return "SuccessNoCommit" }
         "4" { return "Commit" }
         "5" { return "VerifyProvisioning" }
+        "6" { return "CompleteFlow" }
         default { throw "Invalid selection" }
     }
 }
@@ -521,6 +588,7 @@ function Invoke-SelectedMode {
         "Failure" { Invoke-FailureFlow }
         "SuccessNoCommit" { Invoke-SuccessNoCommitFlow }
         "Commit" { Invoke-CommitFlow }
+        "CompleteFlow" { Invoke-CompleteFlow }
         "VerifyProvisioning" { Invoke-PostRebootCheck }
         default { throw "Unknown mode $SelectedMode" }
     }

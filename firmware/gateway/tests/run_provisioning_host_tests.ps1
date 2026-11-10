@@ -172,3 +172,6 @@ foreach ($case in $cases) {
     }
     Write-Output "PASS $($case.Name)"
 }
+
+& (Join-Path $PSScriptRoot "verify_provisioning_secret_logging.ps1")
+Write-Output "PASS secret_logging"

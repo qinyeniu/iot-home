@@ -208,3 +208,18 @@
   It forbids WLAN connect/disconnect/profile mutation and file writes.
 - Helper validation: `-ValidateOnly` passed; with the host on `CU_0D84_5G`, the
   SSID guard refused to issue HTTP requests. No WLAN state changed.
+
+## H7 Static Guard: 2026-11-10
+
+- Added `firmware/gateway/tests/verify_provisioning_secret_logging.ps1`.
+- The contract scans production `.c` and `.h` files in the provisioning
+  components plus `iot_product_config`, excluding test directories.
+- It rejects direct `ESP_LOG*`, `printf`, `fprintf`, `fputs`, `puts`, and
+  `syslog` calls so future changes cannot add unfiltered credential output.
+- Wired the contract into `run_provisioning_host_tests.ps1`; the host matrix now
+  passes 13/13 with `secret_logging`.
+- Page, boot-gate, and client-smoke contracts also passed.
+- No COM6/COM7 port was opened; no flash, reboot, host WLAN change, or secret
+  file access occurred.
+- Boundary: this is a source-level guard. H7 hardware log and HTTP response
+  inspection still requires the user-operated wireless session.

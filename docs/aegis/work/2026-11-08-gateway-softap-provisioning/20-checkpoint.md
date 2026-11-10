@@ -56,6 +56,9 @@
 - 2026-11-10 H1 passed at the serial/boot level: DHCP on `192.168.4.1`, open
   `IoT-Home-90DD`, normal gateway startup deferred.
 - 2026-11-10 client smoke helper and its static safety contract completed.
+- 2026-11-10 H7 static guard completed: production provisioning and product
+  config sources are checked for direct logging primitives, and the host
+  matrix now passes 13/13 including `secret_logging`.
 
 ## Blockers
 
@@ -69,8 +72,8 @@
 
 ## Drift Check
 
-- Scope: Task 8 added the host-test runner and documentation/evidence only; no
-  runtime behavior changed.
+- Scope: Task 8 added the host-test runner; 2026-11-10 added the H7 static
+  logging guard. Runtime behavior did not change.
 - Compatibility: default OFF build passes and excludes the runtime component.
 - Retirement: valid bundle uses the existing normal gateway path; provisioning
   returns immediately without constructing normal Wi-Fi/MQTT/Zigbee services.

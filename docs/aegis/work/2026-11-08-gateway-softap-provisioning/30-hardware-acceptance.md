@@ -155,6 +155,9 @@ Run these checks immediately before the authorized window:
 - Host protection: temporary Windows WLAN profiles were removed; the original
   `CU_0D84_5G` connection was restored. No Wi-Fi or MQTT password was changed
   or read.
+- H7 static guard: production provisioning and product-config sources contain
+  no direct logging primitives. Hardware serial/HTTP evidence remains pending
+  with the other user-operated wireless cases.
 
 ## Rollback
 

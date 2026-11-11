@@ -96,7 +96,7 @@ function Invoke-BootCapture {
         "The capture opens the port and may reset the board.")
     Write-Host ($captureMessage -f
         $BootNumber, $BootCount, $Port, $CaptureSec)
-    & python (Join-Path $PSScriptRoot "..\capture_serial_stream.py") `
+    & python (Join-Path $PSScriptRoot "..\capture_serial_no_reset.py") `
         $Port $capturePath $CaptureSec | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Serial capture failed for boot $BootNumber"
@@ -106,6 +106,9 @@ function Invoke-BootCapture {
     }
 
     $text = Get-Content -LiteralPath $capturePath -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        throw "Serial capture is empty for boot $BootNumber"
+    }
     $forbidden = @(
         "No usable A/B product bundle",
         "Provisioning mode active; normal gateway startup deferred",
@@ -178,7 +181,12 @@ try {
     }
 
     Assert-LogsHaveNoCredentialFields
-    Write-Report "RESULT PASS"
+    if ($SkipSerial) {
+        Write-Report "RESULT INCOMPLETE serial_capture_required_for_H6"
+        $exitCode = 2
+    } else {
+        Write-Report "RESULT PASS"
+    }
     Write-Host "Report: $script:ReportPath"
 } catch {
     $message = $_.Exception.Message

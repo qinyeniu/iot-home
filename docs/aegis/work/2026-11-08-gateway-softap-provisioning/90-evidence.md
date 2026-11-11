@@ -335,3 +335,20 @@
 - At 23:06 the full run failed before capture because COM6 was not enumerated;
   only COM1, COM2, COM8, and COM9 were present. The device connection must be
   restored before H6 can continue.
+
+## Cross-Day Hardware Recheck: 2026-11-11
+
+- Port enumeration now includes COM6 and COM7.
+- COM6 parent MAC is `98:88:E0:71:32:CC`; passive capture reports
+  `Project name: iot-home-gateway`, so COM6 is the gateway.
+- COM7 parent MAC is `98:88:E0:70:90:DC`; passive capture reports
+  `Project name: iot-home-switch-node`, so COM7 is node B.
+- COM6 boot log reports `No usable A/B product bundle`, DHCP
+  `192.168.4.1`, `Provisioning mode active`, and `Returned from app_main()`.
+- The post-commit helper now uses `capture_serial_no_reset.py`; reset-style
+  capture was discarded as unreliable because it missed boot output.
+- An empty serial log is now a hard failure, and `-SkipSerial` returns
+  `RESULT INCOMPLETE` with exit code 2 instead of a false PASS.
+- A 30-second COM6 capture correctly failed H6 because the gateway entered
+  provisioning. H4/H5 are still not committed and must be run by the user after
+  connecting to `IoT-Home-90DD`.

@@ -3,8 +3,8 @@
 ## Current Todo
 
 - Hardware acceptance is partially complete: H0-H3 checks passed, including
-  two reboot persistence checks; H4/H5 need corrected user input, and H6/H7
-  remain pending after a successful commit.
+  two reboot persistence checks. Port mapping was re-confirmed: COM6 is the
+  gateway and COM7 is node B. H4/H5 still need user input; H6/H7 remain pending.
 
 ## Active Slice
 
@@ -95,13 +95,19 @@
   Windows only enumerated COM1/COM2/COM8/COM9. H6 is blocked on restoring the
   gateway's USB/power connection.
 - 2026-11-10 provisioning HTTP internal-error fallbacks now return JSON with
-  no-store instead of ESP-IDF HTML errors; the static guard is in the 16/16
+  no-store instead of ESP-IDF HTML errors; the static guard is in the 17/17
   host matrix and OFF/ON builds passed.
+- 2026-11-11 cross-day hardware check: COM6 gateway and COM7 node B are both
+  enumerated. A passive COM6 capture shows `iot-home-gateway`, no usable A/B
+  bundle, DHCP on `192.168.4.1`, and provisioning mode active.
+- 2026-11-11 post-commit script fixed to use passive capture, handle empty
+  captures, and return INCOMPLETE when serial is skipped.
 
 ## Blockers
 
-- H4/H5 still require user input: an 8-63 byte WPA2 password (or open network)
-  and `mqtt_tls=false`. H6/H7 require a successful commit first.
+- H4/H5 still require the user to connect the host to `IoT-Home-90DD`: an
+  8-63 byte WPA2 password (or open network) and `mqtt_tls=false`. H6/H7 require
+  a successful commit first.
 
 ## Next Step
 

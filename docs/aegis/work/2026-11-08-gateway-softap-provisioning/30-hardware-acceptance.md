@@ -200,6 +200,11 @@ Run these checks immediately before the authorized window:
 - At 23:06 the full post-commit capture failed because COM6 was absent; the host
   enumerated only COM1/COM2/COM8/COM9. Restore USB/power and confirm COM6 before
   retrying H6.
+- 2026-11-11 port mapping re-confirmed: COM6 is `iot-home-gateway`; COM7 is
+  `iot-home-switch-node`. Passive COM6 capture shows no A/B bundle, DHCP
+  `192.168.4.1`, and `Provisioning mode active`.
+- The post-commit helper now uses passive capture, rejects empty logs, and
+  returns INCOMPLETE for `-SkipSerial`; H6 remains blocked until H4/H5 commit.
 
 ## Rollback
 

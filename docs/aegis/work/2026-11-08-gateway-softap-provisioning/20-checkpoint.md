@@ -102,6 +102,9 @@
   bundle, DHCP on `192.168.4.1`, and provisioning mode active.
 - 2026-11-11 post-commit script fixed to use passive capture, handle empty
   captures, and return INCOMPLETE when serial is skipped.
+- 2026-11-12 COM6 gateway was captured again: `iot-home-gateway`, no A/B
+  bundle, DHCP `192.168.4.1`, provisioning active. H4/H5 remain blocked on the
+  user's WLAN switch.
 
 ## Blockers
 

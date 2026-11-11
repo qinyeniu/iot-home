@@ -352,3 +352,11 @@
 - A 30-second COM6 capture correctly failed H6 because the gateway entered
   provisioning. H4/H5 are still not committed and must be run by the user after
   connecting to `IoT-Home-90DD`.
+
+## 2026-11-12 Recheck
+
+- Passive COM6 capture again reports `Project name: iot-home-gateway`.
+- The boot log contains `No usable A/B product bundle`, DHCP on
+  `192.168.4.1`, `Provisioning mode active`, and `Returned from app_main()`.
+- Host WLAN remains `CU_0D84_5G`; no WLAN state was changed by the agent.
+- H4/H5 remain pending, and H6/H7 cannot pass until a real commit succeeds.

@@ -203,6 +203,8 @@ Run these checks immediately before the authorized window:
 - 2026-11-11 port mapping re-confirmed: COM6 is `iot-home-gateway`; COM7 is
   `iot-home-switch-node`. Passive COM6 capture shows no A/B bundle, DHCP
   `192.168.4.1`, and `Provisioning mode active`.
+- 2026-11-12 repeat COM6 capture confirmed the same provisioning state. No
+  commit has been persisted and H4/H5 are still pending.
 - The post-commit helper now uses passive capture, rejects empty logs, and
   returns INCOMPLETE for `-SkipSerial`; H6 remains blocked until H4/H5 commit.
 

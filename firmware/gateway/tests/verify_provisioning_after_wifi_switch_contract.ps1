@@ -20,6 +20,9 @@ $requiredMarkers = @(
     "provisioning_acceptance.ps1",
     "provisioning_post_commit_check.ps1",
     "CompleteFlow",
+    "-MqttHostPreset",
+    "-MqttUsernamePreset",
+    "-GatewayIdPreset",
     "provisioning-wifi-switch-runner-",
     "provisioning-wifi-switch-result-"
 )

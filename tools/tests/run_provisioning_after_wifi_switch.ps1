@@ -5,6 +5,10 @@ param(
     [string]$Port = "COM6",
     [string]$BaseUri = "http://192.168.4.1",
     [string]$ExpectedApPrefix = "IoT-Home-",
+    [string]$MqttHost = "8.163.110.27",
+    [int]$MqttPort = 1883,
+    [string]$MqttUsername = "iot_user",
+    [string]$GatewayId = "gw-001",
     [int]$NormalWifiWaitSec = 600,
     [int]$CaptureSec = 90,
     [int]$BootCount = 2,
@@ -194,7 +198,11 @@ try {
         -Arguments @(
             "-Mode", "CompleteFlow",
             "-BaseUri", $BaseUri,
-            "-ExpectedSsidPrefix", $ExpectedApPrefix
+            "-ExpectedSsidPrefix", $ExpectedApPrefix,
+            "-MqttHostPreset", $MqttHost,
+            "-MqttPortPreset", [string]$MqttPort,
+            "-MqttUsernamePreset", $MqttUsername,
+            "-GatewayIdPreset", $GatewayId
         )
     $acceptanceLog = Find-LatestChildLog `
         -Pattern "provisioning-acceptance-CompleteFlow-*.log" `

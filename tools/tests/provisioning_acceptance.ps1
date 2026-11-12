@@ -16,7 +16,11 @@ param(
     [string]$BaseUri = "http://192.168.4.1",
     [string]$ExpectedSsidPrefix = "IoT-Home-",
     [int]$HttpTimeoutSec = 8,
-    [int]$StateTimeoutSec = 45
+    [int]$StateTimeoutSec = 45,
+    [string]$MqttHostPreset = "",
+    [int]$MqttPortPreset = 0,
+    [string]$MqttUsernamePreset = "",
+    [string]$GatewayIdPreset = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -391,28 +395,55 @@ function Read-CandidateBody {
     $wifiPassword = Read-WifiPassword
     $openNetwork = [string]::IsNullOrEmpty($wifiPassword)
 
-    $mqttHost = (Read-Host "MQTT host").Trim()
+    $mqttHost = $MqttHostPreset.Trim()
     if ([string]::IsNullOrWhiteSpace($mqttHost)) {
-        throw "MQTT host must not be empty"
+        $mqttHost = (Read-Host "MQTT host").Trim()
+        if ([string]::IsNullOrWhiteSpace($mqttHost)) {
+            throw "MQTT host must not be empty"
+        }
     }
     Add-UserSensitiveValue $mqttHost
 
-    $portText = Read-DefaultValue "MQTT port" "1883"
-    $mqttPort = 0
-    if (-not [int]::TryParse($portText, [ref]$mqttPort) -or
-        $mqttPort -lt 1 -or $mqttPort -gt 65535) {
+    $mqttPort = $MqttPortPreset
+    if ($mqttPort -le 0) {
+        $portText = Read-DefaultValue "MQTT port" "1883"
+        if (-not [int]::TryParse($portText, [ref]$mqttPort) -or
+            $mqttPort -lt 1 -or $mqttPort -gt 65535) {
+            throw "MQTT port is invalid"
+        }
+    } elseif ($mqttPort -gt 65535) {
         throw "MQTT port is invalid"
     }
 
     Confirm-PlainMqttOnly
 
-    $mqttUsername = (Read-Host "MQTT username (blank allowed)").Trim()
+    $mqttUsername = $MqttUsernamePreset.Trim()
+    if ([string]::IsNullOrWhiteSpace($mqttUsername)) {
+        $mqttUsername = (Read-Host "MQTT username (blank allowed)").Trim()
+    }
     Add-UserSensitiveValue $mqttUsername
     $mqttPassword = Read-PlainSecret "MQTT password (blank allowed)"
     Add-UserSensitiveValue $mqttPassword
-    $gatewayId = (Read-DefaultValue "Gateway ID" "gw-001").Trim()
+    $gatewayId = $GatewayIdPreset.Trim()
+    if ([string]::IsNullOrWhiteSpace($gatewayId)) {
+        $gatewayId = (Read-DefaultValue "Gateway ID" "gw-001").Trim()
+    }
     Add-UserSensitiveValue $gatewayId
 
+    $presetFields = @()
+    if (-not [string]::IsNullOrWhiteSpace($MqttHostPreset)) {
+        $presetFields += "host"
+    }
+    if ($MqttPortPreset -gt 0) {
+        $presetFields += "port"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($MqttUsernamePreset)) {
+        $presetFields += "username"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($GatewayIdPreset)) {
+        $presetFields += "gateway_id"
+    }
+    Write-Log "candidate_presets=$($presetFields -join ',')"
     return (
         [ordered]@{
             wifi_ssid = $wifiSsid

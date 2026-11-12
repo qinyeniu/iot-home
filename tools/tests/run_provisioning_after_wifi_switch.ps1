@@ -23,6 +23,7 @@ $ErrorActionPreference = "Stop"
 $script:LogPath = $null
 $script:ResultPath = $null
 $script:StartedAt = Get-Date
+$script:LastChildExitCode = $null
 
 function Write-RunnerLog {
     param([string]$Message)
@@ -198,9 +199,8 @@ function Invoke-ChildPowerShell {
     )
 
     $pwshPath = (Get-Command pwsh -ErrorAction Stop).Source
-    & $pwshPath -NoProfile -ExecutionPolicy Bypass -File $FilePath @Arguments |
-        Out-Host
-    return [int]$LASTEXITCODE
+    & $pwshPath -NoProfile -ExecutionPolicy Bypass -File $FilePath @Arguments
+    $script:LastChildExitCode = [int]$LASTEXITCODE
 }
 
 function Find-LatestChildLog {
@@ -289,14 +289,14 @@ if ($ValidateOnly) {
             throw "缺少依赖脚本: $dependency"
         }
     }
-    $acceptanceValidation = Invoke-ChildPowerShell `
+    Invoke-ChildPowerShell `
         -FilePath $acceptanceScript -Arguments @("-Mode", "ValidateOnly")
-    if ($acceptanceValidation -ne 0) {
+    if ($script:LastChildExitCode -ne 0) {
         throw "provisioning_acceptance.ps1 ValidateOnly 失败"
     }
-    $postCommitValidation = Invoke-ChildPowerShell `
+    Invoke-ChildPowerShell `
         -FilePath $postCommitScript -Arguments @("-ValidateOnly")
-    if ($postCommitValidation -ne 0) {
+    if ($script:LastChildExitCode -ne 0) {
         throw "provisioning_post_commit_check.ps1 ValidateOnly 失败"
     }
     if ($MqttPort -lt 1 -or $MqttPort -gt 65535) {
@@ -346,7 +346,7 @@ try {
 
     $acceptanceStarted = Get-Date
     Write-Host "开始 H4/H5：成功测试、重启保持检查和提交。"
-    $acceptanceExitCode = Invoke-ChildPowerShell `
+    Invoke-ChildPowerShell `
         -FilePath $acceptanceScript `
         -Arguments @(
             "-Mode", "CompleteFlow",
@@ -359,6 +359,7 @@ try {
             "-GatewayIdPreset", $GatewayId,
             "-PlainMqttPreset"
         )
+    $acceptanceExitCode = $script:LastChildExitCode
     $acceptanceLog = Find-LatestChildLog `
         -Pattern "provisioning-acceptance-CompleteFlow-*.log" `
         -Since $acceptanceStarted
@@ -377,13 +378,14 @@ try {
 
     $postCommitStarted = Get-Date
     Write-Host "开始 H6/H7：检查 AP 消失、两次 COM6 启动和日志脱敏。"
-    $postCommitExitCode = Invoke-ChildPowerShell `
+    Invoke-ChildPowerShell `
         -FilePath $postCommitScript `
         -Arguments @(
             "-Port", $Port,
             "-CaptureSec", [string]$CaptureSec,
             "-BootCount", [string]$BootCount
         )
+    $postCommitExitCode = $script:LastChildExitCode
     $postCommitLog = Find-LatestChildLog `
         -Pattern "provisioning-post-commit-*.log" `
         -Since $postCommitStarted

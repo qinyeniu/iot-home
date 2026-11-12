@@ -27,6 +27,7 @@ $requiredMarkers = @(
     "/api/provision/commit",
     "/api/provision/cancel",
     "Read-Host `$Prompt -AsSecureString",
+    "Secure input is unavailable",
     "ZeroFreeBSTR",
     "Read-WifiPassword",
     "Confirm-PlainMqttOnly",

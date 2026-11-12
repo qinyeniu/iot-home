@@ -394,6 +394,12 @@
 - The ON candidate built successfully at 1,549,600 B with SHA256
   `CDC1688D5605952EF5849607F07B3A141DFCCCFA3EC95081BF8348DA59A24C78`.
   It was not flashed, and the boot-gate contract passed.
+- Two later attempts at 21:51 and 21:52 passed the portal gate with
+  `192.168.4.2` and HTTP 200, then failed with `句柄无效` while reading a
+  secure password. No test request was submitted.
+- The runner now invokes child PowerShell without piping its output, preserving
+  the console input handle. A standalone PTY check confirmed SecureString
+  reading works; host tests still pass 18/18.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

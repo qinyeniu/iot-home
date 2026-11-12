@@ -338,7 +338,15 @@ function Read-PlainSecret {
     param([string]$Prompt)
 
     $secure = Read-Host $Prompt -AsSecureString
+    if ($null -eq $secure) {
+        throw (
+            "Secure input is unavailable. Run the .cmd from Windows " +
+            "Terminal so the password prompt has an interactive console.")
+    }
     $bstr = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    if ($bstr -eq [IntPtr]::Zero) {
+        throw "Unable to allocate secure password input"
+    }
     try {
         return [System.Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
     } finally {

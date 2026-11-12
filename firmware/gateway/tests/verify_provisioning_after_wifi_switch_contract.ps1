@@ -20,6 +20,7 @@ $requiredMarkers = @(
     "Get-NetIPAddress",
     "waiting_dhcp",
     "portal_ready",
+    "LastChildExitCode",
     "-StateTimeoutSec",
     "Invoke-ChildPowerShell",
     "Wait-ForNormalWifi",

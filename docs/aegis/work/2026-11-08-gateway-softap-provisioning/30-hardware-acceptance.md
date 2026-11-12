@@ -147,6 +147,9 @@ Run these checks immediately before the authorized window:
 - Portal preflight waits up to 180 seconds for `IoT-Home-*`, a host IPv4 in
   `192.168.4.x`, and a valid status JSON response that remains stable for five
   seconds. It never prompts for credentials or starts H4/H5 before this gate.
+- The runner invokes child PowerShell directly in the current console so
+  `Read-Host -AsSecureString` keeps a valid interactive input handle. Secure
+  input failures are reported explicitly instead of surfacing `句柄无效`.
 - It only reads `netsh wlan show interfaces`; it never connects, disconnects,
   adds, deletes, or changes a wireless profile.
 - Machine-readable result:

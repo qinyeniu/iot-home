@@ -391,9 +391,11 @@
   scans from 21:40:05 through 21:41:04.
 - A reconnect-resilience candidate increases SoftAP `max_connection` from 1
   to 4 so rapid Windows/DHCP reconnects do not contend for one stale slot.
-- The ON candidate built successfully at 1,549,600 B with SHA256
-  `CDC1688D5605952EF5849607F07B3A141DFCCCFA3EC95081BF8348DA59A24C78`.
+- The ON candidate built successfully at 1,550,768 B with SHA256
+  `FEDE380BE6D6867F9EC03AD79E7A67EEFF7DC0DCCD9EBDCE0545B802AB95FE03`.
   It was not flashed, and the boot-gate contract passed.
+- The candidate also pins the provisioning AP to 802.11b/g compatibility mode
+  after `esp_wifi_set_config`, before `esp_wifi_start`.
 - Default OFF regression also built successfully at 1,468,400 B with SHA256
   `1348ED05506E24F5AB298BA94306372E1E8A3430C9249D76FEF0496512865219`.
 - Two later attempts at 21:51 and 21:52 passed the portal gate with

@@ -30,7 +30,7 @@ Provisioning AP reconnect-resilience candidate, built but not flashed on
 
 | Variant | Binary | Size | SHA256 |
 | --- | --- | ---: | --- |
-| Provisioning ON + 4 AP slots | `build-prov/iot-home-gateway.bin` | 1,549,600 B | `CDC1688D5605952EF5849607F07B3A141DFCCCFA3EC95081BF8348DA59A24C78` |
+| Provisioning ON + 4 AP slots + 802.11b/g | `build-prov/iot-home-gateway.bin` | 1,550,768 B | `FEDE380BE6D6867F9EC03AD79E7A67EEFF7DC0DCCD9EBDCE0545B802AB95FE03` |
 
 Use the ON image for acceptance. Use only `app-flash` to preserve the existing
 bootloader, partition table, and non-application NVS contents.

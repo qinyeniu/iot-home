@@ -425,3 +425,9 @@
 - Verification without hardware: PowerShell parse checks passed, dependency
   `ValidateOnly` checks passed, the new contract passed, and the host matrix
   reached 18/18 PASS. A normal-Wi-Fi run was rejected with exit code 1.
+- First post-flash run on 2026-11-13 started at 00:20:43. The portal was
+  ready at 00:20:52 with `192.168.4.2`, but Windows WLAN events show the
+  AX211 driver disconnected `IoT-Home-90DD` at 00:21:10 and Windows then
+  associated with `CU_0D84_5G`. The acceptance process timed out after nine
+  status retries and wrote FAIL at 00:24:54. No test, candidate, or commit
+  request was sent, so H4 did not start and no credentials were applied.

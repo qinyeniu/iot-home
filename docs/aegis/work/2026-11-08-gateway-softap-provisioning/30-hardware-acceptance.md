@@ -25,6 +25,13 @@ remains active.
 | Default OFF | `build/iot-home-gateway.bin` | 1,468,400 B | `7E6BBA591B8B29D4927745E7B45734F9E3649F9728F10CAA0F9FBD69EA4EF28F` |
 | Provisioning ON | `build-prov/iot-home-gateway.bin` | 1,549,488 B | `8770D3DA91F2D51E3D382F5F6AB0521C2737A676DB9873CADD0753FABB105D4C` |
 
+Provisioning AP reconnect-resilience candidate, built but not flashed on
+2026-11-12:
+
+| Variant | Binary | Size | SHA256 |
+| --- | --- | ---: | --- |
+| Provisioning ON + 4 AP slots | `build-prov/iot-home-gateway.bin` | 1,549,600 B | `CDC1688D5605952EF5849607F07B3A141DFCCCFA3EC95081BF8348DA59A24C78` |
+
 Use the ON image for acceptance. Use only `app-flash` to preserve the existing
 bootloader, partition table, and non-application NVS contents.
 

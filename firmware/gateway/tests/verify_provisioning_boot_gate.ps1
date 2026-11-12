@@ -1,6 +1,9 @@
 param(
     [string]$MainPath = (Join-Path $PSScriptRoot "..\main\main.c"),
     [string]$MainCMakePath = (Join-Path $PSScriptRoot "..\main\CMakeLists.txt"),
+    [string]$RuntimePath = (
+        Join-Path $PSScriptRoot `
+            "..\components\iot_provisioning_runtime\iot_provisioning_runtime.c"),
     [string]$OffCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build\compile_commands.json"),
     [string]$OnCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build-prov\compile_commands.json"),
     [string]$SdkconfigDefaultsPath = (Join-Path $PSScriptRoot "..\sdkconfig.defaults"),
@@ -11,6 +14,7 @@ $ErrorActionPreference = "Stop"
 
 $main = Get-Content -LiteralPath $MainPath -Raw
 $mainCMake = Get-Content -LiteralPath $MainCMakePath -Raw
+$runtime = Get-Content -LiteralPath $RuntimePath -Raw
 $sdkconfigDefaults = Get-Content -LiteralPath $SdkconfigDefaultsPath -Raw
 
 $requiredMarkers = @(
@@ -41,6 +45,10 @@ foreach ($marker in $cmakeMarkers) {
 
 if (-not $sdkconfigDefaults.Contains("CONFIG_LWIP_DHCPS=y")) {
     throw "Provisioning AP requires CONFIG_LWIP_DHCPS=y in sdkconfig.defaults"
+}
+
+if (-not $runtime.Contains("ap_config.ap.max_connection = 4;")) {
+    throw "Provisioning AP must reserve multiple station slots for reconnects"
 }
 
 if (Test-Path -LiteralPath $OffCommandsPath) {

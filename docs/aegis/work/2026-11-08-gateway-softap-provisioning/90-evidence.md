@@ -387,6 +387,13 @@
   MQTT configuration rejection.
 - The runner now gates on SSID, host IPv4, and stable status API readiness for
   up to 180 seconds before entering H4/H5.
+- AP visibility was intermittent: visible at 21:36, then absent for all 20
+  scans from 21:40:05 through 21:41:04.
+- A reconnect-resilience candidate increases SoftAP `max_connection` from 1
+  to 4 so rapid Windows/DHCP reconnects do not contend for one stale slot.
+- The ON candidate built successfully at 1,549,600 B with SHA256
+  `CDC1688D5605952EF5849607F07B3A141DFCCCFA3EC95081BF8348DA59A24C78`.
+  It was not flashed, and the boot-gate contract passed.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

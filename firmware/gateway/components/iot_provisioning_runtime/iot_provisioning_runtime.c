@@ -93,7 +93,8 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
     memcpy(ap_config.ap.ssid, ssid, ap_config.ap.ssid_len);
     ap_config.ap.channel = 1;
     ap_config.ap.authmode = WIFI_AUTH_OPEN;
-    ap_config.ap.max_connection = 1;
+    /* Keep spare station slots for rapid client reconnects during provisioning. */
+    ap_config.ap.max_connection = 4;
     ap_config.ap.pmf_cfg.required = false;
 
     ret = esp_wifi_set_config(WIFI_IF_AP, &ap_config);

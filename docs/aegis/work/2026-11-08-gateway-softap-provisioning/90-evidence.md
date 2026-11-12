@@ -372,6 +372,11 @@
   prompts only for the MQTT password.
 - Preflight verifies `COM6` and Python `pyserial` before credential entry;
   plain MQTT is selected without an extra TLS prompt.
+- Post-commit verification now waits up to 60 seconds for the provisioning AP
+  to disappear instead of failing on one stale scan.
+- At 09:22 the host briefly saw `IoT-Home-90DD`, which disappeared about
+  59 seconds later and remained absent at 09:25. H4/H5 had not run, so this is
+  not commit evidence. No COM port was opened.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

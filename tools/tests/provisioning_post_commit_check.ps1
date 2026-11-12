@@ -71,17 +71,42 @@ function Assert-NormalWlan {
 }
 
 function Assert-ProvisioningApAbsent {
-    $visible = Get-VisibleSsids
-    $provisioning = @(
-        $visible | Where-Object {
-            $_.StartsWith(
-                $ExpectedApPrefix,
-                [System.StringComparison]::Ordinal)
-        })
-    if ($provisioning.Count -gt 0) {
-        throw "Provisioning AP still visible: $($provisioning -join ', ')"
-    }
-    Write-Report "visible_ssids=$($visible.Count) provisioning_ap_absent=true"
+    param([int]$TimeoutSec = 60)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $lastSummary = ""
+    do {
+        try {
+            $visible = Get-VisibleSsids
+            $provisioning = @(
+                $visible | Where-Object {
+                    $_.StartsWith(
+                        $ExpectedApPrefix,
+                        [System.StringComparison]::Ordinal)
+                })
+            $summary = "visible_ssids={0} provisioning_aps={1}" -f
+                $visible.Count,
+                ($provisioning -join ',')
+            if ($summary -ne $lastSummary) {
+                Write-Report "ap_wait $summary"
+                $lastSummary = $summary
+            }
+            if ($provisioning.Count -eq 0) {
+                Write-Report (
+                    "visible_ssids={0} provisioning_ap_absent=true" -f
+                    $visible.Count)
+                return
+            }
+        } catch {
+            if ($lastSummary -ne "scan_retry") {
+                Write-Report "ap_wait scan_retry"
+                $lastSummary = "scan_retry"
+            }
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+
+    throw "Provisioning AP remained visible for $TimeoutSec seconds"
 }
 
 function Invoke-BootCapture {

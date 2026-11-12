@@ -402,6 +402,14 @@
 - The runner now invokes child PowerShell without piping its output, preserving
   the console input handle. A standalone PTY check confirmed SecureString
   reading works; host tests still pass 18/18.
+- At 23:09 the AP lease reached `192.168.4.2`, but the status API alternated
+  between ready and error. Windows returned to `CU_0D84_5G` at 23:11:04.
+- A second attempt at 23:11:41 got the lease immediately, then the driver
+  disconnected `IoT-Home-90DD` one second later and Windows auto-connected to
+  `CU_0D84_5G`.
+- WLAN operational events show security/association start-stop pairs every
+  1-3 seconds throughout 23:09-23:11. This is link-layer instability, not a
+  provisioning HTTP failure. The 4-slot ON candidate remains unflashed.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

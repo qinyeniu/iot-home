@@ -124,6 +124,20 @@ Run these checks immediately before the authorized window:
 - `CompleteFlow` combines H4, the manual reboot non-persistence check, and H5
   with one credential prompt while preserving the same WLAN safety boundary.
 
+### One-shot user runner after Wi-Fi switch
+
+- User entry point:
+  `tools\tests\run_provisioning_after_wifi_switch.cmd`.
+- It refuses to start unless the host is already connected to `IoT-Home-*`.
+- It runs H4/H5 through `CompleteFlow`, then waits for the gateway to return
+  with fresh provisioning state after the user-triggered reboot.
+- After H5 commit, the user manually switches back to normal Wi-Fi. The runner
+  detects that switch and executes the post-commit H6/H7 script automatically.
+- It only reads `netsh wlan show interfaces`; it never connects, disconnects,
+  adds, deletes, or changes a wireless profile.
+- Machine-readable result:
+  `tools\tests\logs\provisioning-wifi-switch-result-*.json`.
+
 ### H6: A/B readback
 
 - User action for the client-side check; the agent may inspect serial startup
@@ -207,6 +221,9 @@ Run these checks immediately before the authorized window:
   commit has been persisted and H4/H5 are still pending.
 - The post-commit helper now uses passive capture, rejects empty logs, and
   returns INCOMPLETE for `-SkipSerial`; H6 remains blocked until H4/H5 commit.
+- 2026-11-12: added the one-shot Wi-Fi-switch runner, automatic H4 reboot
+  detection, and a runner contract in the host matrix (18/18 PASS). No real
+  wireless acceptance, serial access, flashing, or WLAN change was performed.
 
 ## Rollback
 

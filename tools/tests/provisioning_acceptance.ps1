@@ -210,10 +210,13 @@ function Format-StatusSummary {
 }
 
 function Get-ProvisioningStatus {
-    param([switch]$NoLog)
+    param(
+        [switch]$NoLog,
+        [int]$TimeoutSec = $StateTimeoutSec
+    )
 
     $response = Invoke-JsonRequest -Method "GET" `
-        -Path "/api/provision/status" -Retry
+        -Path "/api/provision/status" -Retry -TimeoutSec $TimeoutSec
     if ($response.StatusCode -ne 200 -or $null -eq $response.Data) {
         throw "Provisioning status did not return HTTP 200 JSON"
     }
@@ -556,6 +559,37 @@ function Wait-ForIotHomeReconnect {
     throw "Timed out waiting for $ExpectedSsidPrefix connection"
 }
 
+function Wait-ForPostRebootProvisioning {
+    param([int]$TimeoutSec = 180)
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $lastSummary = ""
+    do {
+        try {
+            $status = Get-ProvisioningStatus -NoLog -TimeoutSec 3
+            $summary = Format-StatusSummary $status
+            if ($summary -ne $lastSummary) {
+                Write-Log "post_reboot_wait $summary"
+                $lastSummary = $summary
+            }
+            if ([string]$status.state -eq "waiting" -and
+                -not [bool]$status.can_commit) {
+                Write-Log "post_reboot_wait PASS"
+                return $status
+            }
+        } catch {
+            $summary = "post_reboot_wait device_unreachable"
+            if ($summary -ne $lastSummary) {
+                Write-Log $summary
+                $lastSummary = $summary
+            }
+        }
+        Start-Sleep -Seconds 1
+    } while ((Get-Date) -lt $deadline)
+
+    throw "Timed out waiting for provisioning to return after H4 reboot"
+}
+
 function Invoke-CompleteFlow {
     Assert-IotHomeWifi
     Ensure-Waiting
@@ -565,10 +599,10 @@ function Invoke-CompleteFlow {
         Write-Log "H4 success-without-commit PASS test_id=$firstTestId"
 
         Write-Host (
-            "Reboot the gateway now. Reconnect this PC to " +
-            "$ExpectedSsidPrefix* after it returns, then press Enter.")
-        $null = Read-Host
-        Wait-ForIotHomeReconnect -TimeoutSec 90
+            "Reboot the gateway now. The script will wait for the AP to " +
+            "return and continue automatically.")
+        Write-Log "H4 reboot requested; waiting for fresh provisioning state"
+        $null = Wait-ForPostRebootProvisioning -TimeoutSec 180
 
         $null = Invoke-ReadOnlyChecks
         $afterReboot = Get-ProvisioningStatus

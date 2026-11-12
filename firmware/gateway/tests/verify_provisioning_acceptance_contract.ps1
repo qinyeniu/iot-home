@@ -20,6 +20,7 @@ $requiredMarkers = @(
     "CompleteFlow",
     "Invoke-CompleteFlow",
     "Wait-ForIotHomeReconnect",
+    "Wait-ForPostRebootProvisioning",
     "VerifyProvisioning",
     "/api/provision/status",
     "/api/provision/test",

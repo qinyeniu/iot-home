@@ -360,3 +360,18 @@
   `192.168.4.1`, `Provisioning mode active`, and `Returned from app_main()`.
 - Host WLAN remains `CU_0D84_5G`; no WLAN state was changed by the agent.
 - H4/H5 remain pending, and H6/H7 cannot pass until a real commit succeeds.
+
+## One-Shot Wi-Fi-Switch Runner: 2026-11-12
+
+- Added `tools/tests/run_provisioning_after_wifi_switch.ps1` plus a `.cmd`
+  entry point for users who have already connected to `IoT-Home-90DD`.
+- The runner executes H4/H5, waits for the post-H4 reboot to return a fresh
+  `waiting/can_commit=false` state, then waits for the user's manual switch
+  back to normal Wi-Fi before running H6/H7.
+- The WLAN boundary remains read-only: no connect, disconnect, profile add,
+  profile delete, or auto-connect change exists in the runner.
+- Results and child-log paths are written to
+  `tools/tests/logs/provisioning-wifi-switch-result-*.json`.
+- Verification without hardware: PowerShell parse checks passed, dependency
+  `ValidateOnly` checks passed, the new contract passed, and the host matrix
+  reached 18/18 PASS. A normal-Wi-Fi run was rejected with exit code 1.

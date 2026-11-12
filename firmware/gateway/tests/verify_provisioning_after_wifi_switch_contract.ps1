@@ -1,0 +1,57 @@
+param(
+    [string]$ScriptPath = (
+        Join-Path $PSScriptRoot `
+            "..\..\..\tools\tests\run_provisioning_after_wifi_switch.ps1")
+)
+
+$ErrorActionPreference = "Stop"
+
+if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
+    throw "Provisioning Wi-Fi switch runner is missing: $ScriptPath"
+}
+
+$script = Get-Content -LiteralPath $ScriptPath -Raw
+$requiredMarkers = @(
+    "#requires -Version 7.0",
+    "ValidateOnly",
+    "Assert-ProvisioningWifi",
+    "Invoke-ChildPowerShell",
+    "Wait-ForNormalWifi",
+    "provisioning_acceptance.ps1",
+    "provisioning_post_commit_check.ps1",
+    "CompleteFlow",
+    "provisioning-wifi-switch-runner-",
+    "provisioning-wifi-switch-result-"
+)
+
+foreach ($marker in $requiredMarkers) {
+    if (-not $script.Contains($marker)) {
+        throw "Provisioning Wi-Fi switch marker missing: $marker"
+    }
+}
+
+$forbiddenPatterns = @(
+    "netsh\s+wlan\s+(connect|disconnect|add|delete)",
+    "netsh\s+wlan\s+set\s+profileparameter",
+    "Set-NetConnectionProfile",
+    "New-NetConnection",
+    "Start-Process",
+    "Start-Transcript",
+    "esptool",
+    "idf\.py.*flash",
+    "erase_flash",
+    "erase-flash"
+)
+
+foreach ($pattern in $forbiddenPatterns) {
+    if ($script -match $pattern) {
+        throw "Provisioning Wi-Fi switch runner contains a forbidden operation: $pattern"
+    }
+}
+
+& $ScriptPath -ValidateOnly
+if ($LASTEXITCODE -ne 0) {
+    throw "Provisioning Wi-Fi switch runner ValidateOnly failed"
+}
+
+Write-Output "provisioning Wi-Fi switch runner contract passed"

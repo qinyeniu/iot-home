@@ -137,6 +137,9 @@ Run these checks immediately before the authorized window:
   MQTT, and `gw-001`; the user is prompted only for the MQTT password.
 - Preflight checks `COM6` and Python `pyserial` before prompting for
   credentials, and the plain-MQTT choice no longer requires a TLS prompt.
+- Portal preflight waits up to 180 seconds for `IoT-Home-*`, a host IPv4 in
+  `192.168.4.x`, and a valid status JSON response that remains stable for five
+  seconds. It never prompts for credentials or starts H4/H5 before this gate.
 - It only reads `netsh wlan show interfaces`; it never connects, disconnects,
   adds, deletes, or changes a wireless profile.
 - Machine-readable result:

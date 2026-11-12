@@ -377,6 +377,16 @@
 - At 09:22 the host briefly saw `IoT-Home-90DD`, which disappeared about
   59 seconds later and remained absent at 09:25. H4/H5 had not run, so this is
   not commit evidence. No COM port was opened.
+- First real runner attempt at 21:24:18 connected to `IoT-Home-90DD` and passed
+  COM6/pyserial preflight, but `/api/provision/status` timed out five times.
+  Windows WLAN events show repeated association/security transitions, and
+  DHCP never issued a `192.168.4.x` lease.
+- A 20-second passive COM6 capture at 21:28 showed a normal provisioning boot
+  with `DHCP server started ... 192.168.4.1`; no second reset occurred during
+  the capture. This failure is before credential submission, not a Wi-Fi or
+  MQTT configuration rejection.
+- The runner now gates on SSID, host IPv4, and stable status API readiness for
+  up to 180 seconds before entering H4/H5.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

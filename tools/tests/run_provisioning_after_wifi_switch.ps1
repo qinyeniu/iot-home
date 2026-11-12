@@ -9,6 +9,9 @@ param(
     [int]$MqttPort = 1883,
     [string]$MqttUsername = "iot_user",
     [string]$GatewayId = "gw-001",
+    [int]$PortalReadyTimeoutSec = 180,
+    [int]$PortalStableSec = 5,
+    [int]$StateTimeoutSec = 90,
     [int]$NormalWifiWaitSec = 600,
     [int]$CaptureSec = 90,
     [int]$BootCount = 2,
@@ -78,6 +81,114 @@ function Assert-RunnerPreflight {
         throw "Python 环境缺少 pyserial，无法执行 H6 串口采集"
     }
     Write-RunnerLog "preflight_pyserial=true"
+}
+
+function Wait-ForProvisioningPortal {
+    param(
+        [int]$TimeoutSec = 180,
+        [int]$StableSec = 5
+    )
+
+    $parsedUri = [uri]$BaseUri
+    $portalIp = $parsedUri.Host
+    $octets = $portalIp.Split(".")
+    if ($octets.Count -ne 4) {
+        throw "BaseUri 必须使用 IPv4 地址，当前为 $BaseUri"
+    }
+    $subnetPrefix = "{0}.{1}.{2}." -f $octets[0], $octets[1], $octets[2]
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $readySince = $null
+    $lastSummary = ""
+    $lastDetail = ""
+    do {
+        $ssid = $null
+        $localIp = $null
+        $apiState = "not_checked"
+        try {
+            $ssid = Get-CurrentSsid
+            $ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+                Where-Object {
+                    $_.IPAddress.StartsWith(
+                        $subnetPrefix,
+                        [System.StringComparison]::Ordinal) -and
+                    $_.IPAddress -ne $portalIp -and
+                    $_.AddressState -ne "Tentative"
+                } |
+                Select-Object -First 1
+            if ($null -ne $ip) {
+                $localIp = $ip.IPAddress
+            }
+
+            if ($ssid.StartsWith(
+                    $ExpectedApPrefix,
+                    [System.StringComparison]::Ordinal) -and
+                -not [string]::IsNullOrWhiteSpace($localIp)) {
+                $request = @{
+                    Uri = "$BaseUri/api/provision/status"
+                    TimeoutSec = 5
+                    NoProxy = $true
+                    SkipHttpErrorCheck = $true
+                    ErrorAction = "Stop"
+                }
+                $response = Invoke-WebRequest @request
+                if ([int]$response.StatusCode -eq 200 -and
+                    -not [string]::IsNullOrWhiteSpace([string]$response.Content)) {
+                    $status = [string]$response.Content | ConvertFrom-Json
+                    if (-not [string]::IsNullOrWhiteSpace([string]$status.state)) {
+                        $apiState = "ready"
+                    } else {
+                        $apiState = "invalid_json"
+                    }
+                } else {
+                    $apiState = "http_$([int]$response.StatusCode)"
+                }
+            } elseif (-not $ssid.StartsWith(
+                    $ExpectedApPrefix,
+                    [System.StringComparison]::Ordinal)) {
+                $apiState = "not_provisioning_ssid"
+            } else {
+                $apiState = "waiting_dhcp"
+            }
+        } catch {
+            $apiState = "error"
+            $lastDetail = $_.Exception.Message
+        }
+
+        $summary = "ssid={0} ipv4={1} api={2}" -f
+            $ssid,
+            ($(if ($localIp) { $localIp } else { "none" })),
+            $apiState
+        if ($summary -ne $lastSummary) {
+            Write-RunnerLog "portal_wait $summary"
+            Write-Host "等待配网页面: SSID=$ssid IPv4=$localIp API=$apiState"
+            $lastSummary = $summary
+        }
+
+        if ($apiState -eq "ready") {
+            if ($null -eq $readySince) {
+                $readySince = Get-Date
+            }
+            if (((Get-Date) - $readySince).TotalSeconds -ge $StableSec) {
+                Write-RunnerLog (
+                    "portal_ready ssid={0} ipv4={1} stable_sec={2}" -f
+                    $ssid, $localIp, $StableSec)
+                return
+            }
+        } else {
+            $readySince = $null
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+
+    $detailText = ""
+    if (-not [string]::IsNullOrWhiteSpace($lastDetail)) {
+        $detailText = " last_error=$lastDetail"
+    }
+    throw (
+        "配网页面在 {0} 秒内未稳定可用；请断开并重新连接 {1}*，" +
+        "确认电脑获得 192.168.4.x 地址后再运行。{2}" -f
+        $TimeoutSec, $ExpectedApPrefix, $detailText)
 }
 
 function Invoke-ChildPowerShell {
@@ -200,6 +311,15 @@ if ($ValidateOnly) {
     if ([string]::IsNullOrWhiteSpace($GatewayId)) {
         throw "GatewayId 不能为空"
     }
+    if ($PortalReadyTimeoutSec -lt 30) {
+        throw "PortalReadyTimeoutSec 不能小于 30"
+    }
+    if ($PortalStableSec -lt 1 -or $PortalStableSec -gt 30) {
+        throw "PortalStableSec 必须在 1-30 之间"
+    }
+    if ($StateTimeoutSec -lt 30) {
+        throw "StateTimeoutSec 不能小于 30"
+    }
     Write-Output "provisioning Wi-Fi switch runner validation passed"
     exit 0
 }
@@ -217,6 +337,9 @@ try {
     Write-RunnerLog "runner_start port=$Port expected_ap_prefix=$ExpectedApPrefix"
     Assert-ProvisioningWifi
     Assert-RunnerPreflight
+    Wait-ForProvisioningPortal `
+        -TimeoutSec $PortalReadyTimeoutSec `
+        -StableSec $PortalStableSec
     Write-Host (
         "MQTT 非敏感配置: host={0} port={1} tls=off username={2} gateway_id={3}" -f
         $MqttHost, $MqttPort, $MqttUsername, $GatewayId)
@@ -229,6 +352,7 @@ try {
             "-Mode", "CompleteFlow",
             "-BaseUri", $BaseUri,
             "-ExpectedSsidPrefix", $ExpectedApPrefix,
+            "-StateTimeoutSec", [string]$StateTimeoutSec,
             "-MqttHostPreset", $MqttHost,
             "-MqttPortPreset", [string]$MqttPort,
             "-MqttUsernamePreset", $MqttUsername,

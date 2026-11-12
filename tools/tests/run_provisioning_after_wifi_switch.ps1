@@ -66,6 +66,20 @@ function Assert-ProvisioningWifi {
     Write-RunnerLog "current_ssid=$ssid"
 }
 
+function Assert-RunnerPreflight {
+    $ports = [System.IO.Ports.SerialPort]::GetPortNames()
+    if ($ports -notcontains $Port) {
+        throw "未找到串口 $Port；请确认网关 USB 已连接后再运行"
+    }
+    Write-RunnerLog "preflight_port=$Port present=true"
+
+    & python -c "import serial" 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Python 环境缺少 pyserial，无法执行 H6 串口采集"
+    }
+    Write-RunnerLog "preflight_pyserial=true"
+}
+
 function Invoke-ChildPowerShell {
     param(
         [string]$FilePath,
@@ -174,6 +188,18 @@ if ($ValidateOnly) {
     if ($postCommitValidation -ne 0) {
         throw "provisioning_post_commit_check.ps1 ValidateOnly 失败"
     }
+    if ($MqttPort -lt 1 -or $MqttPort -gt 65535) {
+        throw "MqttPort 必须在 1-65535 之间"
+    }
+    if ([string]::IsNullOrWhiteSpace($MqttHost)) {
+        throw "MqttHost 不能为空"
+    }
+    if ([string]::IsNullOrWhiteSpace($MqttUsername)) {
+        throw "MqttUsername 不能为空"
+    }
+    if ([string]::IsNullOrWhiteSpace($GatewayId)) {
+        throw "GatewayId 不能为空"
+    }
     Write-Output "provisioning Wi-Fi switch runner validation passed"
     exit 0
 }
@@ -190,6 +216,10 @@ $errorMessage = $null
 try {
     Write-RunnerLog "runner_start port=$Port expected_ap_prefix=$ExpectedApPrefix"
     Assert-ProvisioningWifi
+    Assert-RunnerPreflight
+    Write-Host (
+        "MQTT 非敏感配置: host={0} port={1} tls=off username={2} gateway_id={3}" -f
+        $MqttHost, $MqttPort, $MqttUsername, $GatewayId)
 
     $acceptanceStarted = Get-Date
     Write-Host "开始 H4/H5：成功测试、重启保持检查和提交。"
@@ -202,7 +232,8 @@ try {
             "-MqttHostPreset", $MqttHost,
             "-MqttPortPreset", [string]$MqttPort,
             "-MqttUsernamePreset", $MqttUsername,
-            "-GatewayIdPreset", $GatewayId
+            "-GatewayIdPreset", $GatewayId,
+            "-PlainMqttPreset"
         )
     $acceptanceLog = Find-LatestChildLog `
         -Pattern "provisioning-acceptance-CompleteFlow-*.log" `

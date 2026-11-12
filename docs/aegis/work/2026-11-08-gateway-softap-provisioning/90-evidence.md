@@ -370,6 +370,8 @@
   back to normal Wi-Fi before running H6/H7.
 - The runner presets non-secret MQTT fields from the current deployment and
   prompts only for the MQTT password.
+- Preflight verifies `COM6` and Python `pyserial` before credential entry;
+  plain MQTT is selected without an extra TLS prompt.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

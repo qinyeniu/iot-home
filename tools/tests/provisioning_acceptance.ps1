@@ -20,7 +20,8 @@ param(
     [string]$MqttHostPreset = "",
     [int]$MqttPortPreset = 0,
     [string]$MqttUsernamePreset = "",
-    [string]$GatewayIdPreset = ""
+    [string]$GatewayIdPreset = "",
+    [switch]$PlainMqttPreset
 )
 
 $ErrorActionPreference = "Stop"
@@ -415,7 +416,9 @@ function Read-CandidateBody {
         throw "MQTT port is invalid"
     }
 
-    Confirm-PlainMqttOnly
+    if (-not $PlainMqttPreset) {
+        Confirm-PlainMqttOnly
+    }
 
     $mqttUsername = $MqttUsernamePreset.Trim()
     if ([string]::IsNullOrWhiteSpace($mqttUsername)) {

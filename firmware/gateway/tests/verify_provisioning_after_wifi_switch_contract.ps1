@@ -15,6 +15,7 @@ $requiredMarkers = @(
     "#requires -Version 7.0",
     "ValidateOnly",
     "Assert-ProvisioningWifi",
+    "Assert-RunnerPreflight",
     "Invoke-ChildPowerShell",
     "Wait-ForNormalWifi",
     "provisioning_acceptance.ps1",
@@ -23,6 +24,7 @@ $requiredMarkers = @(
     "-MqttHostPreset",
     "-MqttUsernamePreset",
     "-GatewayIdPreset",
+    "-PlainMqttPreset",
     "provisioning-wifi-switch-runner-",
     "provisioning-wifi-switch-result-"
 )

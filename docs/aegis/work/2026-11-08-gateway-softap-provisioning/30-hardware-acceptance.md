@@ -135,6 +135,8 @@ Run these checks immediately before the authorized window:
   detects that switch and executes the post-commit H6/H7 script automatically.
 - Non-secret MQTT fields default to `8.163.110.27:1883`, `iot_user`, plain
   MQTT, and `gw-001`; the user is prompted only for the MQTT password.
+- Preflight checks `COM6` and Python `pyserial` before prompting for
+  credentials, and the plain-MQTT choice no longer requires a TLS prompt.
 - It only reads `netsh wlan show interfaces`; it never connects, disconnects,
   adds, deletes, or changes a wireless profile.
 - Machine-readable result:

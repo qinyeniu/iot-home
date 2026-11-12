@@ -34,6 +34,7 @@ $requiredMarkers = @(
     "MqttPortPreset",
     "MqttUsernamePreset",
     "GatewayIdPreset",
+    "PlainMqttPreset",
     "Invoke-HttpRequestWithRetry",
     "retry_exhausted",
     "Assert-LogHasNoSecrets",

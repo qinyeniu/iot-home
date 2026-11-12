@@ -104,14 +104,6 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
         return ret;
     }
 
-    /* Provisioning needs compatibility, not 802.11n throughput. */
-    ret = esp_wifi_set_protocol(
-        WIFI_IF_AP, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G);
-    if (ret != ESP_OK) {
-        (void)runtime_platform_stop();
-        return ret;
-    }
-
     ret = esp_wifi_start();
     if (ret != ESP_OK) {
         (void)runtime_platform_stop();

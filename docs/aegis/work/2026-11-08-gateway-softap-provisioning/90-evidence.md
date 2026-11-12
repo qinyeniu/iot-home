@@ -391,11 +391,10 @@
   scans from 21:40:05 through 21:41:04.
 - A reconnect-resilience candidate increases SoftAP `max_connection` from 1
   to 4 so rapid Windows/DHCP reconnects do not contend for one stale slot.
-- The ON candidate built successfully at 1,550,768 B with SHA256
-  `FEDE380BE6D6867F9EC03AD79E7A67EEFF7DC0DCCD9EBDCE0545B802AB95FE03`.
-  It was not flashed, and the boot-gate contract passed.
-- The candidate also pins the provisioning AP to 802.11b/g compatibility mode
-  after `esp_wifi_set_config`, before `esp_wifi_start`.
+- The final ON image is 1,549,600 B with SHA256
+  `439F9D4F68B828FB96F411EED3007F8A1E43B0872FB2635E818B9581E7E800AC`.
+  It retains the default 802.11n AP protocol and changes only
+  `max_connection` to 4.
 - Default OFF regression also built successfully at 1,468,400 B with SHA256
   `1348ED05506E24F5AB298BA94306372E1E8A3430C9249D76FEF0496512865219`.
 - Two later attempts at 21:51 and 21:52 passed the portal gate with
@@ -411,7 +410,14 @@
   `CU_0D84_5G`.
 - WLAN operational events show security/association start-stop pairs every
   1-3 seconds throughout 23:09-23:11. This is link-layer instability, not a
-  provisioning HTTP failure. The 4-slot ON candidate remains unflashed.
+  provisioning HTTP failure.
+- The final 4-slot ON image was flashed only to app offset `0x10000`; esptool
+  reported a verified data hash. Boot reports app version `9612f56-dirty`,
+  compile time `Nov 12 2026 23:31:17`, no A/B bundle, DHCP `192.168.4.1`, and
+  provisioning active.
+- After flashing, a forced WLAN scan (`WlanScan`) found `IoT-Home-90DD` with
+  BSSID `98:88:e0:70:90:dd`, 2.4 GHz channel 1, and 86% signal. `netsh` alone
+  can return a stale list, so forced scanning is required for visibility proof.
 - The WLAN boundary remains read-only: no connect, disconnect, profile add,
   profile delete, or auto-connect change exists in the runner.
 - Results and child-log paths are written to

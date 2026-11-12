@@ -51,10 +51,6 @@ if (-not $runtime.Contains("ap_config.ap.max_connection = 4;")) {
     throw "Provisioning AP must reserve multiple station slots for reconnects"
 }
 
-if (-not $runtime.Contains("WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G")) {
-    throw "Provisioning AP should use compatibility 802.11b/g mode"
-}
-
 if (Test-Path -LiteralPath $OffCommandsPath) {
     $off = Get-Content -LiteralPath $OffCommandsPath -Raw
     if ($off.Contains("iot_provisioning_runtime")) {

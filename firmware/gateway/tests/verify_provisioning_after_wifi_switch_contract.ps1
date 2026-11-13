@@ -14,7 +14,6 @@ $script = Get-Content -LiteralPath $ScriptPath -Raw
 $requiredMarkers = @(
     "#requires -Version 7.0",
     "ValidateOnly",
-    "Assert-ProvisioningWifi",
     "Assert-RunnerPreflight",
     "Start-H4SerialCapture",
     "Stop-H4SerialCapture",
@@ -25,6 +24,7 @@ $requiredMarkers = @(
     "Get-NetIPAddress",
     "waiting_dhcp",
     "portal_ready",
+    "waiting_for_manual_provisioning_wifi",
     "LastChildExitCode",
     "-StateTimeoutSec",
     "Invoke-ChildPowerShell",
@@ -44,6 +44,19 @@ foreach ($marker in $requiredMarkers) {
     if (-not $script.Contains($marker)) {
         throw "Provisioning Wi-Fi switch marker missing: $marker"
     }
+}
+
+$captureIndex = $script.IndexOf(
+    'Start-H4SerialCapture -DurationSec $H4CaptureSec',
+    [System.StringComparison]::Ordinal)
+$portalIndex = $script.IndexOf(
+    'Wait-ForProvisioningPortal `',
+    [System.StringComparison]::Ordinal)
+if ($captureIndex -lt 0 -or $portalIndex -lt 0) {
+    throw "Provisioning Wi-Fi switch capture/portal calls are missing"
+}
+if ($captureIndex -ge $portalIndex) {
+    throw "Provisioning Wi-Fi switch must start serial capture before waiting for the portal"
 }
 
 $forbiddenPatterns = @(

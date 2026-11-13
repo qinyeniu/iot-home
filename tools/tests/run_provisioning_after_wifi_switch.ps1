@@ -64,16 +64,6 @@ function Get-CurrentSsid {
     return $match.Groups[1].Value.Trim()
 }
 
-function Assert-ProvisioningWifi {
-    $ssid = Get-CurrentSsid
-    if (-not $ssid.StartsWith(
-            $ExpectedApPrefix,
-            [System.StringComparison]::Ordinal)) {
-        throw "请先连接 ${ExpectedApPrefix}<设备后缀> 配网热点，再运行本脚本"
-    }
-    Write-RunnerLog "current_ssid=$ssid"
-}
-
 function Assert-RunnerPreflight {
     $ports = [System.IO.Ports.SerialPort]::GetPortNames()
     if ($ports -notcontains $Port) {
@@ -252,8 +242,8 @@ function Wait-ForProvisioningPortal {
         $detailText = " last_error=$lastDetail"
     }
     throw (
-        "配网页面在 {0} 秒内未稳定可用；请断开并重新连接 {1}*，" +
-        "确认电脑获得 192.168.4.x 地址后再运行。{2}" -f
+        "配网页面在 {0} 秒内未稳定可用；串口采集已经启动，请连接 " +
+        "{1}* 并保持连接，确认电脑获得 192.168.4.x 地址，无需重启脚本。{2}" -f
         $TimeoutSec, $ExpectedApPrefix, $detailText)
 }
 
@@ -407,9 +397,24 @@ $errorMessage = $null
 
 try {
     Write-RunnerLog "runner_start port=$Port expected_ap_prefix=$ExpectedApPrefix"
-    Assert-ProvisioningWifi
     Assert-RunnerPreflight
+
+    try {
+        Write-RunnerLog "initial_ssid=$(Get-CurrentSsid)"
+    } catch {
+        Write-RunnerLog "initial_ssid=<disconnected>"
+    }
+
+    # Opening COM6 can reset the gateway, so wait for the host to join the
+    # freshly restarted SoftAP only after serial capture has started.
     Start-H4SerialCapture -DurationSec $H4CaptureSec
+    Write-Host ""
+    Write-Host "COM6 采集已启动，网关可能刚刚复位。"
+    Write-Host "请现在连接 IoT-Home-90DD 并保持连接；如果热点暂时消失，稍等恢复后重新连接。"
+    Write-Host "脚本会自动等待配网页面，无需重新启动脚本。"
+    Write-RunnerLog (
+        "waiting_for_manual_provisioning_wifi prefix={0} timeout_sec={1}" -f
+        $ExpectedApPrefix, $PortalReadyTimeoutSec)
     Wait-ForProvisioningPortal `
         -TimeoutSec $PortalReadyTimeoutSec `
         -StableSec $PortalStableSec

@@ -442,3 +442,9 @@
   Windows returned to `CU_0D84_5G`. Status polling then exhausted retries,
   and the runner wrote FAIL at 08:08:28. Because ESP32-C6 supports only
   2.4 GHz, the candidate SSID must not be a 5 GHz SSID such as `CU_0D84_5G`.
+- NCSI and NetworkProfile logs do not support a no-Internet disconnect
+  theory: NetworkProfile still recorded an Internet connection profile at
+  08:06:10, and NCSI did not report a capability reset until 08:07:41, after
+  19 provisioning-AP security start/stop cycles and the driver-level link
+  loss. Windows returned to the known `CU_0D84_5G` profile only after the
+  provisioning AP link was lost.

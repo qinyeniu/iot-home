@@ -257,6 +257,22 @@ function Wait-ForState {
         if ([string]$status.state -eq $ExpectedState) {
             return $status
         }
+        if ($ExpectedState -eq "test_passed" -and
+            [string]$status.state -eq "test_failed") {
+            $errorDetail = @(
+                foreach ($item in @($status.errors)) {
+                    if ($null -ne $item) {
+                        "{0}:{1}" -f $item.code, $item.field
+                    }
+                }
+            ) -join ","
+            if ([string]::IsNullOrWhiteSpace($errorDetail)) {
+                $errorDetail = "unknown"
+            }
+            throw (
+                "Provisioning test entered test_failed before test_passed: " +
+                $errorDetail)
+        }
         Start-Sleep -Milliseconds 750
     } while ((Get-Date) -lt $deadline)
 

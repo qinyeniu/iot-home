@@ -19,6 +19,7 @@ $requiredMarkers = @(
     "Commit",
     "CompleteFlow",
     "Invoke-CompleteFlow",
+    "Provisioning test entered test_failed",
     "Wait-ForIotHomeReconnect",
     "Wait-ForPostRebootProvisioning",
     "VerifyProvisioning",

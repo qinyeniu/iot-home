@@ -448,3 +448,16 @@
   19 provisioning-AP security start/stop cycles and the driver-level link
   loss. Windows returned to the known `CU_0D84_5G` profile only after the
   provisioning AP link was lost.
+- A third run started at 08:16:55 on 2026-11-13 and passed the stable portal
+  gate. H4 was accepted at 08:17:21, then returned `test_failed` at 08:17:42
+  with step state `passed/failed/pending` and error `WIFI_NO_IP_ADDRESS`.
+  The target Wi-Fi association succeeded, but no DHCP address arrived within
+  20 seconds. MQTT and commit were not reached. The provisioning-AP WLAN
+  log showed nine security-layer rebuilds and no 8003 driver disconnect.
+  Status access to `192.168.4.1` was lost at 08:18:16 and the runner wrote
+  FAIL at 08:18:30.
+- `provisioning_acceptance.ps1` previously kept polling after observing
+  `test_failed`, so the real DHCP error was followed by a 60-second
+  `test_passed` timeout. `Wait-ForState` now fails immediately on
+  `test_failed` and reports the `code:field` error. The acceptance contract,
+  host matrix, boot gate, and runner `ValidateOnly` checks all pass.

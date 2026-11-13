@@ -13,6 +13,7 @@ param(
     [int]$PortalStableSec = 5,
     [int]$StateTimeoutSec = 90,
     [int]$NormalWifiWaitSec = 600,
+    [int]$H4CaptureSec = 240,
     [int]$CaptureSec = 90,
     [int]$BootCount = 2,
     [switch]$ValidateOnly
@@ -24,6 +25,9 @@ $script:LogPath = $null
 $script:ResultPath = $null
 $script:StartedAt = Get-Date
 $script:LastChildExitCode = $null
+$script:H4CaptureJob = $null
+$script:H4CaptureLog = $null
+$script:H4CaptureErrorLog = $null
 
 function Write-RunnerLog {
     param([string]$Message)
@@ -82,6 +86,67 @@ function Assert-RunnerPreflight {
         throw "Python 环境缺少 pyserial，无法执行 H6 串口采集"
     }
     Write-RunnerLog "preflight_pyserial=true"
+}
+
+function Start-H4SerialCapture {
+    param([int]$DurationSec)
+
+    $captureScript = Join-Path (Split-Path $PSScriptRoot -Parent) `
+        "capture_serial_no_reset.py"
+    if (-not (Test-Path -LiteralPath $captureScript -PathType Leaf)) {
+        throw "缺少串口采集脚本: $captureScript"
+    }
+
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $logDirectory = Join-Path $PSScriptRoot "logs"
+    $script:H4CaptureLog = Join-Path $logDirectory (
+        "provisioning-h4-serial-$stamp.log")
+    $script:H4CaptureErrorLog = Join-Path $logDirectory (
+        "provisioning-h4-serial-$stamp.err.log")
+
+    $pythonPath = (Get-Command python -ErrorAction Stop).Source
+    $script:H4CaptureJob = Start-Job -ArgumentList @(
+        $pythonPath,
+        $captureScript,
+        $Port,
+        $script:H4CaptureLog,
+        $DurationSec,
+        $script:H4CaptureErrorLog
+    ) -ScriptBlock {
+        param($PythonPath, $CaptureScript, $PortName, $OutputPath,
+              $Duration, $ErrorPath)
+
+        & $PythonPath $CaptureScript $PortName $OutputPath ([string]$Duration) `
+            2> $ErrorPath | Out-Null
+        exit $LASTEXITCODE
+    }
+
+    Start-Sleep -Milliseconds 750
+    if ($script:H4CaptureJob.State -eq "Failed") {
+        Write-RunnerLog (
+            "h4_serial_capture_failed log={0} error_log={1}" -f
+            $script:H4CaptureLog, $script:H4CaptureErrorLog)
+        return
+    }
+    Write-RunnerLog (
+        "h4_serial_capture_started port={0} duration_sec={1} log={2}" -f
+        $Port, $DurationSec, $script:H4CaptureLog)
+}
+
+function Stop-H4SerialCapture {
+    if ($null -eq $script:H4CaptureJob) {
+        return
+    }
+
+    $state = $script:H4CaptureJob.State
+    if ($state -eq "Running" -or $state -eq "NotStarted") {
+        Stop-Job -Job $script:H4CaptureJob
+    }
+    Remove-Job -Job $script:H4CaptureJob -Force
+    $script:H4CaptureJob = $null
+    Write-RunnerLog (
+        "h4_serial_capture_finished state={0} log={1} error_log={2}" -f
+        $state, $script:H4CaptureLog, $script:H4CaptureErrorLog)
 }
 
 function Wait-ForProvisioningPortal {
@@ -258,6 +323,8 @@ function Write-RunnerResult {
         [Nullable[int]]$PostCommitExitCode,
         [string]$NormalSsid,
         [string]$AcceptanceLog,
+        [string]$H4SerialLog,
+        [string]$H4SerialErrorLog,
         [string]$PostCommitLog,
         [string]$ErrorMessage
     )
@@ -272,6 +339,8 @@ function Write-RunnerResult {
         post_commit_exit_code = $PostCommitExitCode
         normal_ssid = $NormalSsid
         acceptance_log = $AcceptanceLog
+        h4_serial_log = $H4SerialLog
+        h4_serial_error_log = $H4SerialErrorLog
         post_commit_log = $PostCommitLog
         runner_log = $script:LogPath
         error = $ErrorMessage
@@ -320,6 +389,9 @@ if ($ValidateOnly) {
     if ($StateTimeoutSec -lt 30) {
         throw "StateTimeoutSec 不能小于 30"
     }
+    if ($H4CaptureSec -lt 30 -or $H4CaptureSec -gt 600) {
+        throw "H4CaptureSec 必须在 30-600 之间"
+    }
     Write-Output "provisioning Wi-Fi switch runner validation passed"
     exit 0
 }
@@ -337,6 +409,7 @@ try {
     Write-RunnerLog "runner_start port=$Port expected_ap_prefix=$ExpectedApPrefix"
     Assert-ProvisioningWifi
     Assert-RunnerPreflight
+    Start-H4SerialCapture -DurationSec $H4CaptureSec
     Wait-ForProvisioningPortal `
         -TimeoutSec $PortalReadyTimeoutSec `
         -StableSec $PortalStableSec
@@ -363,6 +436,7 @@ try {
     $acceptanceLog = Find-LatestChildLog `
         -Pattern "provisioning-acceptance-CompleteFlow-*.log" `
         -Since $acceptanceStarted
+    Stop-H4SerialCapture
     Write-RunnerLog (
         "acceptance_finished exit_code={0} log={1}" -f
         $acceptanceExitCode, $acceptanceLog)
@@ -403,6 +477,7 @@ try {
         $result = "FAIL"
     }
 } finally {
+        Stop-H4SerialCapture
     Write-RunnerLog (
         "RESULT {0} acceptance_exit={1} post_commit_exit={2}" -f
         $result, $acceptanceExitCode, $postCommitExitCode)
@@ -412,6 +487,8 @@ try {
         -PostCommitExitCode $postCommitExitCode `
         -NormalSsid $normalSsid `
         -AcceptanceLog $acceptanceLog `
+        -H4SerialLog $script:H4CaptureLog `
+        -H4SerialErrorLog $script:H4CaptureErrorLog `
         -PostCommitLog $postCommitLog `
         -ErrorMessage $errorMessage
 
@@ -424,6 +501,9 @@ try {
     Write-Host "结果 JSON: $script:ResultPath"
     if (-not [string]::IsNullOrWhiteSpace($acceptanceLog)) {
         Write-Host "配网验收日志: $acceptanceLog"
+    }
+    if (-not [string]::IsNullOrWhiteSpace($script:H4CaptureLog)) {
+        Write-Host "H4 串口日志: $script:H4CaptureLog"
     }
     if (-not [string]::IsNullOrWhiteSpace($postCommitLog)) {
         Write-Host "提交后检查日志: $postCommitLog"

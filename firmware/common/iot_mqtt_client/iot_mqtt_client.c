@@ -39,6 +39,23 @@ static void invoke_data(iot_mqtt_client_t *client,
     }
 }
 
+static void log_mqtt_error(const esp_mqtt_error_codes_t *error)
+{
+    if (error == NULL) {
+        ESP_LOGE(TAG, "MQTT error without diagnostic details");
+        return;
+    }
+
+    ESP_LOGE(
+        TAG,
+        "MQTT error: type=%d broker_code=%d tls_esp=%s tls_stack=%d "
+        "cert_flags=0x%x sock_errno=%d",
+        (int)error->error_type, (int)error->connect_return_code,
+        esp_err_to_name(error->esp_tls_last_esp_err), error->esp_tls_stack_err,
+        (unsigned)error->esp_tls_cert_verify_flags,
+        error->esp_transport_sock_errno);
+}
+
 static void mqtt_event_handler(void *arg,
                                esp_event_base_t event_base,
                                int32_t event_id,
@@ -54,6 +71,10 @@ static void mqtt_event_handler(void *arg,
     }
 
     switch (event_id) {
+    case MQTT_EVENT_BEFORE_CONNECT:
+        ESP_LOGI(TAG, "MQTT connecting");
+        break;
+
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI(TAG, "MQTT connected");
         client->connected = true;
@@ -64,6 +85,10 @@ static void mqtt_event_handler(void *arg,
         ESP_LOGW(TAG, "MQTT disconnected");
         client->connected = false;
         invoke_disconnected(client);
+        break;
+
+    case MQTT_EVENT_ERROR:
+        log_mqtt_error(event->error_handle);
         break;
 
     case MQTT_EVENT_DATA: {

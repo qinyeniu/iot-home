@@ -4,6 +4,9 @@ param(
     [string]$RuntimePath = (
         Join-Path $PSScriptRoot `
             "..\components\iot_provisioning_runtime\iot_provisioning_runtime.c"),
+    [string]$WorkerPath = (
+        Join-Path $PSScriptRoot `
+            "..\components\iot_provisioning_runtime\iot_provisioning_runtime_worker.c"),
     [string]$OffCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build\compile_commands.json"),
     [string]$OnCommandsPath = (Join-Path $PSScriptRoot "..\..\..\build-prov\compile_commands.json"),
     [string]$SdkconfigDefaultsPath = (Join-Path $PSScriptRoot "..\sdkconfig.defaults"),
@@ -15,6 +18,7 @@ $ErrorActionPreference = "Stop"
 $main = Get-Content -LiteralPath $MainPath -Raw
 $mainCMake = Get-Content -LiteralPath $MainCMakePath -Raw
 $runtime = Get-Content -LiteralPath $RuntimePath -Raw
+$worker = Get-Content -LiteralPath $WorkerPath -Raw
 $sdkconfigDefaults = Get-Content -LiteralPath $SdkconfigDefaultsPath -Raw
 
 $requiredMarkers = @(
@@ -59,6 +63,16 @@ $runtimeNetifMarkers = @(
 foreach ($marker in $runtimeNetifMarkers) {
     if (-not $runtime.Contains($marker)) {
         throw "Provisioning runtime STA netif marker missing: $marker"
+    }
+}
+
+$workerNetifMarkers = @(
+    'esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")',
+    "esp_netif_set_default_netif(sta_netif)"
+)
+foreach ($marker in $workerNetifMarkers) {
+    if (-not $worker.Contains($marker)) {
+        throw "Provisioning worker STA default-route marker missing: $marker"
     }
 }
 

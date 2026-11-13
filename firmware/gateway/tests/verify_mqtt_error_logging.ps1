@@ -18,7 +18,9 @@ $requiredMarkers = @(
     "error->esp_tls_last_esp_err",
     "error->esp_tls_stack_err",
     "error->esp_tls_cert_verify_flags",
-    "error->esp_transport_sock_errno"
+    "error->esp_transport_sock_errno",
+    "MQTT default netif=%s route_prio=%d",
+    "esp_netif_get_default_netif"
 )
 
 foreach ($marker in $requiredMarkers) {

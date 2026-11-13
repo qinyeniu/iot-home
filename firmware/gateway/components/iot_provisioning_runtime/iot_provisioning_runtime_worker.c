@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "esp_event.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
@@ -568,6 +569,13 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base,
     (void)event_data;
     if (event_base != IP_EVENT || event_id != IP_EVENT_STA_GOT_IP) {
         return;
+    }
+    {
+        esp_netif_t *sta_netif =
+            esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (sta_netif != NULL) {
+            (void)esp_netif_set_default_netif(sta_netif);
+        }
     }
     if (!iot_provisioning_runtime_http_lock()) {
         return;

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "mqtt_client.h"
 
 struct iot_mqtt_client {
@@ -54,6 +55,20 @@ static void log_mqtt_error(const esp_mqtt_error_codes_t *error)
         esp_err_to_name(error->esp_tls_last_esp_err), error->esp_tls_stack_err,
         (unsigned)error->esp_tls_cert_verify_flags,
         error->esp_transport_sock_errno);
+}
+
+static void log_default_netif(void)
+{
+    esp_netif_t *netif = esp_netif_get_default_netif();
+    if (netif == NULL) {
+        ESP_LOGW(TAG, "MQTT default netif unavailable");
+        return;
+    }
+
+    const char *if_key = esp_netif_get_ifkey(netif);
+    ESP_LOGI(TAG, "MQTT default netif=%s route_prio=%d",
+             if_key != NULL ? if_key : "unknown",
+             esp_netif_get_route_prio(netif));
 }
 
 static void mqtt_event_handler(void *arg,
@@ -170,6 +185,7 @@ esp_err_t iot_mqtt_client_start(iot_mqtt_client_t *client)
         return ESP_ERR_INVALID_STATE;
     }
 
+    log_default_netif();
     esp_err_t err = esp_mqtt_client_register_event(
         client->handle, ESP_EVENT_ANY_ID, mqtt_event_handler, client);
     if (err != ESP_OK) {

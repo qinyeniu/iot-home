@@ -51,6 +51,17 @@ if (-not $runtime.Contains("ap_config.ap.max_connection = 4;")) {
     throw "Provisioning AP must reserve multiple station slots for reconnects"
 }
 
+$runtimeNetifMarkers = @(
+    "s_sta_netif",
+    "esp_netif_create_default_wifi_sta",
+    "esp_netif_destroy_default_wifi(s_sta_netif)"
+)
+foreach ($marker in $runtimeNetifMarkers) {
+    if (-not $runtime.Contains($marker)) {
+        throw "Provisioning runtime STA netif marker missing: $marker"
+    }
+}
+
 if (Test-Path -LiteralPath $OffCommandsPath) {
     $off = Get-Content -LiteralPath $OffCommandsPath -Raw
     if ($off.Contains("iot_provisioning_runtime")) {

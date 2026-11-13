@@ -23,6 +23,7 @@ static bool s_owns_event_loop;
 static bool s_wifi_initialized;
 static bool s_wifi_started;
 static esp_netif_t *s_ap_netif;
+static esp_netif_t *s_sta_netif;
 
 static esp_err_t runtime_platform_stop(void);
 
@@ -54,6 +55,13 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
 
     s_ap_netif = esp_netif_create_default_wifi_ap();
     if (s_ap_netif == NULL) {
+        (void)runtime_platform_stop();
+        return ESP_FAIL;
+    }
+
+    /* Candidate Wi-Fi tests need their own DHCP client and got-IP events. */
+    s_sta_netif = esp_netif_create_default_wifi_sta();
+    if (s_sta_netif == NULL) {
         (void)runtime_platform_stop();
         return ESP_FAIL;
     }
@@ -169,6 +177,11 @@ static esp_err_t runtime_platform_stop(void)
             first_error = ret;
         }
         s_wifi_initialized = false;
+    }
+
+    if (s_sta_netif != NULL) {
+        esp_netif_destroy_default_wifi(s_sta_netif);
+        s_sta_netif = NULL;
     }
 
     if (s_ap_netif != NULL) {

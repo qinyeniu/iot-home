@@ -16,6 +16,8 @@ param(
     [int]$H4CaptureSec = 240,
     [int]$CaptureSec = 90,
     [int]$BootCount = 2,
+    [ValidateSet("CompleteFlow", "Commit")]
+    [string]$AcceptanceMode = "CompleteFlow",
     [switch]$ValidateOnly
 )
 
@@ -396,7 +398,9 @@ $postCommitLog = $null
 $errorMessage = $null
 
 try {
-    Write-RunnerLog "runner_start port=$Port expected_ap_prefix=$ExpectedApPrefix"
+    Write-RunnerLog (
+        "runner_start port={0} expected_ap_prefix={1} acceptance_mode={2}" -f
+        $Port, $ExpectedApPrefix, $AcceptanceMode)
     Assert-RunnerPreflight
 
     try {
@@ -423,14 +427,18 @@ try {
         $MqttHost, $MqttPort, $MqttUsername, $GatewayId)
 
     $acceptanceStarted = Get-Date
-    Write-Host "开始 H4/H5：成功测试、重启保持检查和提交。"
+    if ($AcceptanceMode -eq "Commit") {
+        Write-Host "开始 H4/H5：成功测试后立即提交，跳过重启后第二次测试。"
+    } else {
+        Write-Host "开始 H4/H5：成功测试、重启保持检查和提交。"
+    }
     Write-Host "注意：H4 连接 CU_0D84 后配网 AP 可能短暂消失。"
     Write-Host "如果电脑回到普通 Wi-Fi，请立即重新连接 IoT-Home-90DD；脚本会继续等待。"
     Write-RunnerLog "host_wifi_reconnect_watch_enabled"
     Invoke-ChildPowerShell `
         -FilePath $acceptanceScript `
         -Arguments @(
-            "-Mode", "CompleteFlow",
+            "-Mode", $AcceptanceMode,
             "-BaseUri", $BaseUri,
             "-ExpectedSsidPrefix", $ExpectedApPrefix,
             "-StateTimeoutSec", [string]$StateTimeoutSec,
@@ -442,7 +450,7 @@ try {
         )
     $acceptanceExitCode = $script:LastChildExitCode
     $acceptanceLog = Find-LatestChildLog `
-        -Pattern "provisioning-acceptance-CompleteFlow-*.log" `
+        -Pattern "provisioning-acceptance-$AcceptanceMode-*.log" `
         -Since $acceptanceStarted
     Stop-H4SerialCapture
     Write-RunnerLog (

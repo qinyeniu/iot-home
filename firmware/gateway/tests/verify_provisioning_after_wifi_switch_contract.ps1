@@ -32,6 +32,9 @@ $requiredMarkers = @(
     "provisioning_acceptance.ps1",
     "provisioning_post_commit_check.ps1",
     "CompleteFlow",
+    "Commit",
+    "AcceptanceMode",
+    "provisioning-acceptance-`$AcceptanceMode-*.log",
     "-MqttHostPreset",
     "-MqttUsernamePreset",
     "-GatewayIdPreset",
@@ -78,9 +81,23 @@ foreach ($pattern in $forbiddenPatterns) {
     }
 }
 
+$directCommitCmd = Join-Path (Split-Path $ScriptPath -Parent) `
+    "run_provisioning_direct_commit_after_wifi_switch.cmd"
+if (-not (Test-Path -LiteralPath $directCommitCmd -PathType Leaf)) {
+    throw "Direct-commit command entry is missing: $directCommitCmd"
+}
+$directCommitText = Get-Content -LiteralPath $directCommitCmd -Raw
+if (-not $directCommitText.Contains("-AcceptanceMode Commit")) {
+    throw "Direct-commit command entry must select Commit mode"
+}
+
 & $ScriptPath -ValidateOnly
 if ($LASTEXITCODE -ne 0) {
     throw "Provisioning Wi-Fi switch runner ValidateOnly failed"
+}
+& $ScriptPath -AcceptanceMode Commit -ValidateOnly
+if ($LASTEXITCODE -ne 0) {
+    throw "Provisioning Wi-Fi switch runner Commit ValidateOnly failed"
 }
 
 Write-Output "provisioning Wi-Fi switch runner contract passed"

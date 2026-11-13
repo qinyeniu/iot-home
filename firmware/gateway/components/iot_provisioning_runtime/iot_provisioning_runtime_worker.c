@@ -59,6 +59,16 @@ static esp_event_handler_instance_t s_ip_handler;
 static bool s_wifi_handler_registered;
 static bool s_ip_handler_registered;
 
+static void select_default_netif(const char *ifkey)
+{
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey(ifkey);
+
+    if (netif == NULL) {
+        return;
+    }
+    (void)esp_netif_set_default_netif(netif);
+}
+
 static bool post_command(const iot_prov_command_t *command,
                          TickType_t wait_ticks)
 {
@@ -99,6 +109,7 @@ static void release_provision_state(bool cancel_session)
     bool restore_candidate;
 
     (void)iot_provisioning_runtime_mqtt_stop();
+    select_default_netif("WIFI_AP_DEF");
     stop_test_timer();
     if (iot_provisioning_runtime_http_lock()) {
         if (cancel_session && adapter != NULL && adapter->initialized) {
@@ -172,6 +183,7 @@ static void start_mqtt_test(const char *test_id)
     iot_provisioning_runtime_http_unlock();
 
     if (ret == ESP_OK) {
+        select_default_netif("WIFI_STA_DEF");
         ret = iot_provisioning_runtime_mqtt_start(
             &config, mqtt_event_callback, NULL);
     }
@@ -390,6 +402,7 @@ static void handle_mqtt_event(const iot_prov_command_t *command)
         s_mqtt_deadline_ms = 0U;
         iot_provisioning_runtime_http_unlock();
         (void)iot_provisioning_runtime_mqtt_stop();
+        select_default_netif("WIFI_AP_DEF");
         return;
     }
 
@@ -570,13 +583,6 @@ static void ip_event_handler(void *arg, esp_event_base_t event_base,
     if (event_base != IP_EVENT || event_id != IP_EVENT_STA_GOT_IP) {
         return;
     }
-    {
-        esp_netif_t *sta_netif =
-            esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
-        if (sta_netif != NULL) {
-            (void)esp_netif_set_default_netif(sta_netif);
-        }
-    }
     if (!iot_provisioning_runtime_http_lock()) {
         return;
     }
@@ -722,6 +728,7 @@ esp_err_t iot_provisioning_runtime_worker_start(void)
 
     s_stopping = false;
     s_accepting = true;
+    select_default_netif("WIFI_AP_DEF");
     if (xTaskCreate(worker_task, "prov_worker", PROVISIONING_WORKER_STACK,
                     NULL, PROVISIONING_WORKER_PRIORITY, &s_task) != pdPASS) {
         s_accepting = false;

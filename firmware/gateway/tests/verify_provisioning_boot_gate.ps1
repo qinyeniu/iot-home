@@ -67,12 +67,13 @@ foreach ($marker in $runtimeNetifMarkers) {
 }
 
 $workerNetifMarkers = @(
-    'esp_netif_get_handle_from_ifkey("WIFI_STA_DEF")',
-    "esp_netif_set_default_netif(sta_netif)"
+    'select_default_netif("WIFI_STA_DEF")',
+    'select_default_netif("WIFI_AP_DEF")',
+    "esp_netif_set_default_netif(netif)"
 )
 foreach ($marker in $workerNetifMarkers) {
     if (-not $worker.Contains($marker)) {
-        throw "Provisioning worker STA default-route marker missing: $marker"
+        throw "Provisioning worker scoped default-route marker missing: $marker"
     }
 }
 

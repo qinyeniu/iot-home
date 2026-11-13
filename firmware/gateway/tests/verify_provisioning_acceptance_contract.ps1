@@ -8,6 +8,15 @@ if (-not (Test-Path -LiteralPath $ScriptPath -PathType Leaf)) {
     throw "Provisioning acceptance script is missing: $ScriptPath"
 }
 
+$setupScriptPath = Join-Path $PSScriptRoot "..\..\..\tools\tests\Set-ProvisioningLocalCandidate.ps1"
+if (-not (Test-Path -LiteralPath $setupScriptPath -PathType Leaf)) {
+    throw "Local candidate setup script is missing: $setupScriptPath"
+}
+$mqttImportPath = Join-Path $PSScriptRoot "..\..\..\tools\tests\Import-ProvisioningMqttFromServerEnv.cmd"
+if (-not (Test-Path -LiteralPath $mqttImportPath -PathType Leaf)) {
+    throw "MQTT local import entry is missing: $mqttImportPath"
+}
+
 $script = Get-Content -LiteralPath $ScriptPath -Raw
 $requiredMarkers = @(
     "#requires -Version 7.0",
@@ -31,6 +40,17 @@ $requiredMarkers = @(
     "Secure input is unavailable",
     "ZeroFreeBSTR",
     "Read-WifiPassword",
+    "WifiSsidPreset",
+    "CandidateConfigPath",
+    "Get-LocalProvisioningCandidatePath",
+    "Import-LocalProvisioningCandidate",
+    "System.Security.Cryptography.ProtectedData",
+    "DataProtectionScope",
+    "CurrentUser",
+    "USERPROFILE",
+    "provisioning-candidate.dat",
+    "wifi_password_configured",
+    "mqtt_password_configured",
     "Confirm-PlainMqttOnly",
     "MqttHostPreset",
     "MqttPortPreset",
@@ -67,9 +87,44 @@ foreach ($pattern in $forbiddenPatterns) {
     }
 }
 
+$setupScript = Get-Content -LiteralPath $setupScriptPath -Raw
+$setupMarkers = @(
+    "Set-ProvisioningLocalCandidate",
+    "Read-Host `$Prompt -AsSecureString",
+    "System.Security.Cryptography.ProtectedData",
+    "DataProtectionScope",
+    "CurrentUser",
+    "wifi_password_configured",
+    "mqtt_password_configured",
+    "MqttFromServerEnv",
+    "Read-DotEnvValues",
+    "MQTT_GATEWAY_PASSWORD",
+    "MQTT_PASSWORD",
+    "ValidateOnly"
+)
+foreach ($marker in $setupMarkers) {
+    if (-not $setupScript.Contains($marker)) {
+        throw "Local candidate setup marker missing: $marker"
+    }
+}
+if ($setupScript -match '\[string\]\$WifiPassword') {
+    throw "Local candidate setup must not accept Wi-Fi passwords as arguments"
+}
+if ($setupScript -match '\[string\]\$MqttPassword') {
+    throw "Local candidate setup must not accept MQTT passwords as arguments"
+}
+if ($setupScript -match 'Write-(Host|Output).*\$mqttPassword') {
+    throw "Local candidate setup must not print MQTT password values"
+}
+
 & $ScriptPath -Mode ValidateOnly
 if ($LASTEXITCODE -ne 0) {
     throw "Provisioning acceptance ValidateOnly mode failed"
+}
+
+& $setupScriptPath -ValidateOnly
+if ($LASTEXITCODE -ne 0) {
+    throw "Local candidate setup ValidateOnly mode failed"
 }
 
 Write-Output "provisioning acceptance contract passed"

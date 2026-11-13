@@ -17,10 +17,12 @@ param(
     [string]$ExpectedSsidPrefix = "IoT-Home-",
     [int]$HttpTimeoutSec = 8,
     [int]$StateTimeoutSec = 45,
+    [string]$WifiSsidPreset = "",
     [string]$MqttHostPreset = "",
     [int]$MqttPortPreset = 0,
     [string]$MqttUsernamePreset = "",
     [string]$GatewayIdPreset = "",
+    [string]$CandidateConfigPath = "",
     [switch]$PlainMqttPreset
 )
 
@@ -29,6 +31,59 @@ $ErrorActionPreference = "Stop"
 $script:LogPath = $null
 $script:UserSensitiveValues =
     [System.Collections.Generic.List[string]]::new()
+
+function Get-LocalProvisioningCandidatePath {
+    param([string]$OverridePath)
+
+    if (-not [string]::IsNullOrWhiteSpace($OverridePath)) {
+        return [System.IO.Path]::GetFullPath($OverridePath)
+    }
+    if ([string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        throw "USERPROFILE is unavailable; cannot resolve the local candidate"
+    }
+    return Join-Path $env:USERPROFILE ".iot-home\provisioning-candidate.dat"
+}
+
+function Get-LocalCandidateEntropy {
+    return [System.Text.Encoding]::UTF8.GetBytes(
+        "IoT-Home.ProvisioningCandidate.v1")
+}
+
+function Import-LocalProvisioningCandidate {
+    param([string]$Path)
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or
+        -not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        return $null
+    }
+
+    Add-Type -AssemblyName System.Security
+    $encryptedBytes = [System.IO.File]::ReadAllBytes($Path)
+    $plainBytes = $null
+    try {
+        $plainBytes = [System.Security.Cryptography.ProtectedData]::Unprotect(
+            $encryptedBytes,
+            (Get-LocalCandidateEntropy),
+            [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $json = [System.Text.Encoding]::UTF8.GetString($plainBytes)
+        $candidate = $json | ConvertFrom-Json
+    } catch {
+        throw (
+            "Local provisioning candidate cannot be decrypted for this " +
+            "Windows user; run Set-ProvisioningLocalCandidate.cmd again")
+    } finally {
+        if ($null -ne $plainBytes) {
+            [System.Array]::Clear($plainBytes, 0, $plainBytes.Length)
+        }
+        [System.Array]::Clear($encryptedBytes, 0, $encryptedBytes.Length)
+    }
+
+    if ($null -eq $candidate -or
+        -not ($candidate.PSObject.Properties.Name -contains "wifi_ssid")) {
+        throw "Local provisioning candidate has an unsupported format"
+    }
+    return $candidate
+}
 
 function Add-UserSensitiveValue {
     param([string]$Value)
@@ -370,15 +425,23 @@ function Read-PlainSecret {
     }
 }
 
+function Test-Wpa2Password {
+    param([string]$Value)
+
+    if ([string]::IsNullOrEmpty($Value)) {
+        return $false
+    }
+    $byteCount = [System.Text.Encoding]::UTF8.GetByteCount($Value)
+    return ($byteCount -ge 8 -and $byteCount -le 63)
+}
+
 function Read-WifiPassword {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $value = Read-PlainSecret "Wi-Fi password (blank for open)"
         if ([string]::IsNullOrEmpty($value)) {
             return ""
         }
-
-        $byteCount = [System.Text.Encoding]::UTF8.GetByteCount($value)
-        if ($byteCount -ge 8 -and $byteCount -le 63) {
+        if (Test-Wpa2Password $value) {
             Add-UserSensitiveValue $value
             return $value
         }
@@ -389,6 +452,13 @@ function Read-WifiPassword {
         $value = $null
     }
     throw "WPA2 password was not accepted after 3 attempts"
+}
+
+function Test-ObjectProperty {
+    param($Object, [string]$Name)
+
+    return ($null -ne $Object -and
+        ($Object.PSObject.Properties.Name -contains $Name))
 }
 
 function Confirm-PlainMqttOnly {
@@ -409,18 +479,55 @@ function Confirm-PlainMqttOnly {
 
 function Read-CandidateBody {
     Write-Host "Enter a 2.4 GHz Wi-Fi and reachable plain MQTT broker."
-    Write-Host "Passwords are prompted securely and are not written to the log."
+    Write-Host "Passwords are read from local DPAPI storage or prompted securely."
 
-    $wifiSsid = (Read-Host "Wi-Fi SSID").Trim()
+    $localCandidatePath = Get-LocalProvisioningCandidatePath `
+        -OverridePath $CandidateConfigPath
+    $localCandidate = Import-LocalProvisioningCandidate `
+        -Path $localCandidatePath
+    $localFields = @()
+
+    $wifiSsid = $WifiSsidPreset.Trim()
+    if ([string]::IsNullOrWhiteSpace($wifiSsid) -and
+        (Test-ObjectProperty $localCandidate "wifi_ssid")) {
+        $wifiSsid = ([string]$localCandidate.wifi_ssid).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($wifiSsid)) {
+            $localFields += "wifi_ssid"
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($wifiSsid)) {
+        $wifiSsid = (Read-Host "Wi-Fi SSID").Trim()
+    }
     if ([string]::IsNullOrWhiteSpace($wifiSsid)) {
         throw "Wi-Fi SSID must not be empty"
     }
     Add-UserSensitiveValue $wifiSsid
 
-    $wifiPassword = Read-WifiPassword
-    $openNetwork = [string]::IsNullOrEmpty($wifiPassword)
+    $wifiPassword = $null
+    $openNetwork = $false
+    if ((Test-ObjectProperty $localCandidate "wifi_password_configured") -and
+        [bool]$localCandidate.wifi_password_configured -and
+        (Test-ObjectProperty $localCandidate "wifi_password")) {
+        $wifiPassword = [string]$localCandidate.wifi_password
+        $openNetwork = [string]::IsNullOrEmpty($wifiPassword)
+        if (-not $openNetwork -and -not (Test-Wpa2Password $wifiPassword)) {
+            throw "Local Wi-Fi password must be 8 to 63 UTF-8 bytes"
+        }
+        Add-UserSensitiveValue $wifiPassword
+        $localFields += "wifi_password"
+    } else {
+        $wifiPassword = Read-WifiPassword
+        $openNetwork = [string]::IsNullOrEmpty($wifiPassword)
+    }
 
     $mqttHost = $MqttHostPreset.Trim()
+    if ([string]::IsNullOrWhiteSpace($mqttHost) -and
+        (Test-ObjectProperty $localCandidate "mqtt_host")) {
+        $mqttHost = ([string]$localCandidate.mqtt_host).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($mqttHost)) {
+            $localFields += "mqtt_host"
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($mqttHost)) {
         $mqttHost = (Read-Host "MQTT host").Trim()
         if ([string]::IsNullOrWhiteSpace($mqttHost)) {
@@ -430,6 +537,13 @@ function Read-CandidateBody {
     Add-UserSensitiveValue $mqttHost
 
     $mqttPort = $MqttPortPreset
+    if ($mqttPort -le 0 -and
+        (Test-ObjectProperty $localCandidate "mqtt_port")) {
+        $mqttPort = [int]$localCandidate.mqtt_port
+        if ($mqttPort -gt 0) {
+            $localFields += "mqtt_port"
+        }
+    }
     if ($mqttPort -le 0) {
         $portText = Read-DefaultValue "MQTT port" "1883"
         if (-not [int]::TryParse($portText, [ref]$mqttPort) -or
@@ -440,18 +554,49 @@ function Read-CandidateBody {
         throw "MQTT port is invalid"
     }
 
-    if (-not $PlainMqttPreset) {
+    $mqttTls = $true
+    if ((Test-ObjectProperty $localCandidate "mqtt_tls") -and
+        -not [bool]$localCandidate.mqtt_tls) {
+        $mqttTls = $false
+        $localFields += "mqtt_tls"
+    }
+    if (-not $PlainMqttPreset -and $mqttTls) {
         Confirm-PlainMqttOnly
+        $mqttTls = $false
+    } elseif (-not $PlainMqttPreset) {
+        $mqttTls = $false
     }
 
     $mqttUsername = $MqttUsernamePreset.Trim()
+    if ([string]::IsNullOrWhiteSpace($mqttUsername) -and
+        (Test-ObjectProperty $localCandidate "mqtt_username")) {
+        $mqttUsername = ([string]$localCandidate.mqtt_username).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($mqttUsername)) {
+            $localFields += "mqtt_username"
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($mqttUsername)) {
         $mqttUsername = (Read-Host "MQTT username (blank allowed)").Trim()
     }
     Add-UserSensitiveValue $mqttUsername
-    $mqttPassword = Read-PlainSecret "MQTT password (blank allowed)"
+    $mqttPassword = $null
+    if ((Test-ObjectProperty $localCandidate "mqtt_password_configured") -and
+        [bool]$localCandidate.mqtt_password_configured -and
+        (Test-ObjectProperty $localCandidate "mqtt_password")) {
+        $mqttPassword = [string]$localCandidate.mqtt_password
+        $localFields += "mqtt_password"
+    } else {
+        $mqttPassword = Read-PlainSecret "MQTT password (blank allowed)"
+    }
     Add-UserSensitiveValue $mqttPassword
     $gatewayId = $GatewayIdPreset.Trim()
+    if ([string]::IsNullOrWhiteSpace($gatewayId) -and
+        (Test-ObjectProperty $localCandidate "gateway_id")) {
+        $gatewayId = ([string]$localCandidate.gateway_id).Trim()
+        if (-not [string]::IsNullOrWhiteSpace($gatewayId)) {
+            $localFields += "gateway_id"
+        }
+    }
     if ([string]::IsNullOrWhiteSpace($gatewayId)) {
         $gatewayId = (Read-DefaultValue "Gateway ID" "gw-001").Trim()
     }
@@ -470,6 +615,9 @@ function Read-CandidateBody {
     if (-not [string]::IsNullOrWhiteSpace($GatewayIdPreset)) {
         $presetFields += "gateway_id"
     }
+    foreach ($field in $localFields) {
+        $presetFields += "local:$field"
+    }
     Write-Log "candidate_presets=$($presetFields -join ',')"
     return (
         [ordered]@{
@@ -478,7 +626,7 @@ function Read-CandidateBody {
             open_network = $openNetwork
             mqtt_host = $mqttHost
             mqtt_port = $mqttPort
-            mqtt_tls = $false
+            mqtt_tls = $mqttTls
             mqtt_username = $mqttUsername
             mqtt_password = $mqttPassword
             gateway_id = $gatewayId

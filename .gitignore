@@ -47,6 +47,8 @@ Thumbs.db
 # Local firmware secrets
 firmware/**/main/wifi_secrets.h
 firmware/**/main/mqtt_secrets.h
+# Local DPAPI-encrypted provisioning acceptance candidate
+**/provisioning-candidate.dat
 
 # One-off debugging backups (Git tags/commits are the version checkpoint)
 *.bak

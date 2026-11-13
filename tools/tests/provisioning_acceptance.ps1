@@ -16,7 +16,7 @@ param(
     [string]$BaseUri = "http://192.168.4.1",
     [string]$ExpectedSsidPrefix = "IoT-Home-",
     [int]$HttpTimeoutSec = 8,
-    [int]$StateTimeoutSec = 45,
+    [int]$StateTimeoutSec = 180,
     [string]$WifiSsidPreset = "",
     [string]$MqttHostPreset = "",
     [int]$MqttPortPreset = 0,
@@ -162,6 +162,7 @@ function Invoke-HttpRequestWithRetry {
 
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     $attempt = 0
+    $wifiHintShown = $false
     while ($true) {
         try {
             return Invoke-WebRequest @Parameters
@@ -170,6 +171,32 @@ function Invoke-HttpRequestWithRetry {
             if ((Get-Date) -ge $deadline) {
                 Write-Log "retry_exhausted label=$Label attempts=$attempt"
                 throw
+            }
+            $retrySsid = ""
+            try {
+                $retrySsid = Get-CurrentSsid
+            } catch {
+                $retrySsid = "<disconnected>"
+            }
+            $onExpectedWifi = $retrySsid.StartsWith(
+                $ExpectedSsidPrefix,
+                [System.StringComparison]::Ordinal)
+            if (-not $onExpectedWifi -and -not $wifiHintShown) {
+                $remainingSec = [Math]::Max(
+                    0,
+                    [int](($deadline - (Get-Date)).TotalSeconds))
+                Write-Log (
+                    "host_wifi_reconnect_required current_ssid={0} " +
+                    "expected_prefix={1} remaining_sec={2}" -f
+                    $retrySsid, $ExpectedSsidPrefix, $remainingSec)
+                Write-Host ""
+                Write-Host "网关切换 Wi-Fi 信道后，配网 AP 可能暂时断开。"
+                Write-Host "请立即重新连接 ${ExpectedSsidPrefix}* 并保持连接；当前仍会等待约 $remainingSec 秒。"
+                Write-Host "仍可直接按当前控制台继续，不需要重启脚本。"
+                $wifiHintShown = $true
+            } elseif ($onExpectedWifi -and $wifiHintShown) {
+                Write-Log "host_wifi_reconnected ssid=$retrySsid"
+                $wifiHintShown = $false
             }
             $delaySec = [Math]::Min(3, $attempt)
             Write-Log (
@@ -770,6 +797,7 @@ function Wait-ForPostRebootProvisioning {
 
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
     $lastSummary = ""
+    $wifiHintShown = $false
     do {
         try {
             $status = Get-ProvisioningStatus -NoLog -TimeoutSec 3
@@ -784,6 +812,31 @@ function Wait-ForPostRebootProvisioning {
                 return $status
             }
         } catch {
+            $retrySsid = ""
+            try {
+                $retrySsid = Get-CurrentSsid
+            } catch {
+                $retrySsid = "<disconnected>"
+            }
+            $onExpectedWifi = $retrySsid.StartsWith(
+                $ExpectedSsidPrefix,
+                [System.StringComparison]::Ordinal)
+            if (-not $onExpectedWifi -and -not $wifiHintShown) {
+                $remainingSec = [Math]::Max(
+                    0,
+                    [int](($deadline - (Get-Date)).TotalSeconds))
+                Write-Log (
+                    "host_wifi_reconnect_required stage=post_reboot " +
+                    "current_ssid={0} remaining_sec={1}" -f
+                    $retrySsid, $remainingSec)
+                Write-Host ""
+                Write-Host "网关正在重启，配网 AP 返回后请立即重新连接 ${ExpectedSsidPrefix}*。"
+                Write-Host "当前仍会等待约 $remainingSec 秒，不需要重启脚本。"
+                $wifiHintShown = $true
+            } elseif ($onExpectedWifi -and $wifiHintShown) {
+                Write-Log "host_wifi_reconnected stage=post_reboot ssid=$retrySsid"
+                $wifiHintShown = $false
+            }
             $summary = "post_reboot_wait device_unreachable"
             if ($summary -ne $lastSummary) {
                 Write-Log $summary

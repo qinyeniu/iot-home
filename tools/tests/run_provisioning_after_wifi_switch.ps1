@@ -11,7 +11,7 @@ param(
     [string]$GatewayId = "gw-001",
     [int]$PortalReadyTimeoutSec = 180,
     [int]$PortalStableSec = 5,
-    [int]$StateTimeoutSec = 90,
+    [int]$StateTimeoutSec = 180,
     [int]$NormalWifiWaitSec = 600,
     [int]$H4CaptureSec = 240,
     [int]$CaptureSec = 90,
@@ -424,6 +424,9 @@ try {
 
     $acceptanceStarted = Get-Date
     Write-Host "开始 H4/H5：成功测试、重启保持检查和提交。"
+    Write-Host "注意：H4 连接 CU_0D84 后配网 AP 可能短暂消失。"
+    Write-Host "如果电脑回到普通 Wi-Fi，请立即重新连接 IoT-Home-90DD；脚本会继续等待。"
+    Write-RunnerLog "host_wifi_reconnect_watch_enabled"
     Invoke-ChildPowerShell `
         -FilePath $acceptanceScript `
         -Arguments @(

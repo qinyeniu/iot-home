@@ -67,6 +67,8 @@ $requiredMarkers = @(
     "GatewayIdPreset",
     "PlainMqttPreset",
     "Invoke-HttpRequestWithRetry",
+    "host_wifi_reconnect_required",
+    "host_wifi_reconnected",
     "retry_exhausted",
     "Assert-LogHasNoSecrets",
     "SkipHttpErrorCheck",

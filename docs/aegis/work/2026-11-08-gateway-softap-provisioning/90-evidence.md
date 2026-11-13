@@ -431,3 +431,14 @@
   associated with `CU_0D84_5G`. The acceptance process timed out after nine
   status retries and wrote FAIL at 00:24:54. No test, candidate, or commit
   request was sent, so H4 did not start and no credentials were applied.
+- A second run started at 08:05:59 on 2026-11-13 and passed the portal gate.
+  The H4 test was accepted with HTTP 202 at 08:06:28. It reached
+  `test_failed` with step state `passed/failed/pending` and error
+  `WIFI_ASSOC_TIMEOUT:wifi_ssid`. The host step passed, but the gateway
+  failed to associate to the candidate Wi-Fi within the 20-second timeout.
+  MQTT was not reached, and no candidate or commit request was sent.
+- From 08:06:55 the AX211 repeatedly rebuilt its association with the
+  provisioning AP. At 08:07:41 the driver disconnected `IoT-Home-90DD` and
+  Windows returned to `CU_0D84_5G`. Status polling then exhausted retries,
+  and the runner wrote FAIL at 08:08:28. Because ESP32-C6 supports only
+  2.4 GHz, the candidate SSID must not be a 5 GHz SSID such as `CU_0D84_5G`.

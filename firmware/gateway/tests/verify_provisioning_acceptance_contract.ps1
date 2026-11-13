@@ -17,6 +17,15 @@ if (-not (Test-Path -LiteralPath $mqttImportPath -PathType Leaf)) {
     throw "MQTT local import entry is missing: $mqttImportPath"
 }
 
+$mqttPathProbe = Join-Path $PSScriptRoot "..\..\..\tools\tests\Test-ProvisioningMqttPath.ps1"
+if (-not (Test-Path -LiteralPath $mqttPathProbe -PathType Leaf)) {
+    throw "MQTT network path probe is missing: $mqttPathProbe"
+}
+$mqttPathProbeCmd = Join-Path $PSScriptRoot "..\..\..\tools\tests\Test-ProvisioningMqttPath.cmd"
+if (-not (Test-Path -LiteralPath $mqttPathProbeCmd -PathType Leaf)) {
+    throw "MQTT network path probe entry is missing: $mqttPathProbeCmd"
+}
+
 $script = Get-Content -LiteralPath $ScriptPath -Raw
 $requiredMarkers = @(
     "#requires -Version 7.0",
@@ -125,6 +134,11 @@ if ($LASTEXITCODE -ne 0) {
 & $setupScriptPath -ValidateOnly
 if ($LASTEXITCODE -ne 0) {
     throw "Local candidate setup ValidateOnly mode failed"
+}
+
+& $mqttPathProbe -ValidateOnly
+if ($LASTEXITCODE -ne 0) {
+    throw "MQTT network path probe ValidateOnly mode failed"
 }
 
 Write-Output "provisioning acceptance contract passed"

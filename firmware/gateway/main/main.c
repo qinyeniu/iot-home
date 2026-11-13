@@ -1505,6 +1505,69 @@ static bool rf_command_get_i8(cJSON *holder, const char *key, int8_t *value)
     return true;
 }
 
+#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
+#define REPROVISION_REBOOT_DELAY_MS 1500
+
+static bool s_reprovision_requested;
+
+static void gateway_publish_self_cmd_ack(const char *request_id,
+                                         const char *command,
+                                         const char *status)
+{
+    char payload[192];
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return;
+    }
+    if (request_id != NULL) {
+        cJSON_AddStringToObject(root, "request_id", request_id);
+    }
+    cJSON_AddStringToObject(root, "device", "gw-001");
+    cJSON_AddStringToObject(root, "command", command);
+    cJSON_AddStringToObject(root, "status", status);
+    char *data = cJSON_PrintUnformatted(root);
+    if (data != NULL) {
+        snprintf(payload, sizeof(payload), "{\"data\":%s}", data);
+        mqtt_pub("nodes/gw-001/cmd_ack", payload);
+        cJSON_free(data);
+    }
+    cJSON_Delete(root);
+}
+
+static void gateway_reprovision_restart_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(REPROVISION_REBOOT_DELAY_MS));
+    esp_restart();
+}
+
+static void gateway_handle_reprovision_request(const char *request_id)
+{
+    if (s_reprovision_requested) {
+        gateway_publish_self_cmd_ack(request_id, "reprovision", "failed");
+        return;
+    }
+
+    s_reprovision_requested = true;
+    esp_err_t err = iot_product_config_clear_bundle();
+    if (err != ESP_OK) {
+        s_reprovision_requested = false;
+        ESP_LOGE(TAG, "Reprovision clear failed: %s", esp_err_to_name(err));
+        gateway_publish_self_cmd_ack(request_id, "reprovision", "failed");
+        return;
+    }
+
+    ESP_LOGW(TAG, "Reprovision accepted; product bundle cleared, restarting");
+    gateway_publish_self_cmd_ack(request_id, "reprovision", "success");
+    if (xTaskCreate(gateway_reprovision_restart_task, "prov_restart", 2048,
+                    NULL, 5, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "Reprovision restart task creation failed");
+        vTaskDelay(pdMS_TO_TICKS(REPROVISION_REBOOT_DELAY_MS));
+        esp_restart();
+    }
+}
+#endif
+
 // Forward a cloud command delivered over MQTT to a Zigbee node as a
 // standard ZCL On/Off cluster command. Topic convention:
 //   {prefix}/{gateway}/nodes/{node}/cmd
@@ -1530,7 +1593,8 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
     node[node_len] = '\0';
 
     // Gateway self-command topic: {prefix}/gw-001/nodes/gw-001/cmd.
-    // Currently supports only permit_join; all other commands are ignored.
+    // Supports permit_join and, in provisioning builds, a controlled
+    // reprovision request that clears only the product A/B bundle.
     if (strcmp(node, "gw-001") == 0) {
         cJSON *root = cJSON_Parse(payload);
         if (root == NULL) {
@@ -1549,7 +1613,15 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
             // but it gives operators a visible confirmation on the broker.
             mqtt_pub("nodes/gw-001/cmd_ack",
                      "{\"data\":{\"command\":\"permit_join\",\"status\":\"success\"}}");
-        } else {
+        }
+#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
+        else if (cJSON_IsString(command) &&
+                 strcmp(command->valuestring, "reprovision") == 0) {
+            ESP_LOGI(TAG, "CMD: gw-001 reprovision");
+            gateway_handle_reprovision_request(request_id);
+        }
+#endif
+        else {
             ESP_LOGW(TAG, "CMD: unsupported gw-001 command");
         }
         cJSON_Delete(root);

@@ -199,3 +199,6 @@ Write-Output "PASS post_commit_script"
 
 & (Join-Path $PSScriptRoot "verify_provisioning_after_wifi_switch_contract.ps1")
 Write-Output "PASS wifi_switch_runner"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_reprovision_command.ps1")
+Write-Output "PASS reprovision_command"

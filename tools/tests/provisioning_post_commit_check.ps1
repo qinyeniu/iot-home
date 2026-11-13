@@ -195,7 +195,6 @@ $exitCode = 0
 try {
     Initialize-Report
     Assert-NormalWlan
-    Assert-ProvisioningApAbsent
 
     if (-not $SkipSerial) {
         for ($boot = 1; $boot -le $BootCount; $boot++) {
@@ -205,6 +204,8 @@ try {
         Write-Report "serial_capture=skipped"
     }
 
+    # Boot captures refresh Windows' stale pre-commit SoftAP scan cache.
+    Assert-ProvisioningApAbsent
     Assert-LogsHaveNoCredentialFields
     if ($SkipSerial) {
         Write-Report "RESULT INCOMPLETE serial_capture_required_for_H6"

@@ -26,6 +26,17 @@ foreach ($marker in $requiredMarkers) {
     }
 }
 
+$bootCaptureCall = $script.IndexOf(
+    'Invoke-BootCapture -BootNumber $boot',
+    [System.StringComparison]::Ordinal)
+$apAbsenceCall = $script.LastIndexOf(
+    "Assert-ProvisioningApAbsent",
+    [System.StringComparison]::Ordinal)
+if ($bootCaptureCall -lt 0 -or $apAbsenceCall -lt 0 -or
+    $apAbsenceCall -lt $bootCaptureCall) {
+    throw "Post-commit AP scan must run after normal boot captures"
+}
+
 $forbiddenPatterns = @(
     "netsh\s+wlan\s+(connect|disconnect|add|delete)",
     "netsh\s+wlan\s+set\s+profileparameter",

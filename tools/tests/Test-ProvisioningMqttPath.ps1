@@ -115,6 +115,7 @@ $mqttUsername = [string]$candidate.mqtt_username
 $mqttPassword = [string]$candidate.mqtt_password
 $mqttTls = [bool]$candidate.mqtt_tls
 $currentSsid = Get-CurrentWifiSsid
+$startedAt = Get-Date
 
 if ([string]::IsNullOrWhiteSpace($mqttHost) -or $mqttPort -le 0) {
     throw "Local provisioning candidate has invalid MQTT host or port"
@@ -142,6 +143,19 @@ try {
     $candidate = $null
 }
 
-Write-Output "current_ssid=$currentSsid"
-$probeOutput | ForEach-Object { Write-Output $_ }
+$logLines = @(
+    "IoT-Home provisioning MQTT path probe",
+    "started_at=$($startedAt.ToString('o'))",
+    "current_ssid=$currentSsid"
+) + @($probeOutput | ForEach-Object { [string]$_ })
+$logDirectory = Join-Path $PSScriptRoot "logs"
+New-Item -ItemType Directory -Force -Path $logDirectory | Out-Null
+$logPath = Join-Path $logDirectory (
+    "provisioning-mqtt-path-$($startedAt.ToString('yyyyMMdd-HHmmss')).log")
+[System.IO.File]::WriteAllLines(
+    $logPath,
+    $logLines,
+    [System.Text.UTF8Encoding]::new($false))
+$logLines | ForEach-Object { Write-Output $_ }
+Write-Output "log_path=$logPath"
 exit $probeExitCode

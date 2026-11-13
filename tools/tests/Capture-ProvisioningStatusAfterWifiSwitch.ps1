@@ -126,13 +126,11 @@ do {
                 raw_status = $rawText
             })
             Write-CaptureLog (
-                "sample={0} http={1} state={2} started_at_ms={3} " +
-                "expires_at_ms={4}" -f
+                "sample={0} http={1} state={2} test_expires_at={3}" -f
                 $samples.Count,
                 [int]$response.StatusCode,
                 $statusData.state,
-                $statusData.started_at_ms,
-                $statusData.expires_at_ms)
+                $statusData.test_expires_at)
             if ($samples.Count -ge $StableSamples) {
                 break
             }

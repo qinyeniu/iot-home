@@ -26,6 +26,7 @@
 #include "driver/i2c_master.h"
 #include "iot_i2c_bus.h"
 #include "iot_sensor_aht21.h"
+#include "iot_sensor_bh1750.h"
 #include "driver/gpio.h"
 #include "bmp280.h"
 #include "ens160.h"
@@ -48,6 +49,7 @@
 #define AHT20_ADDR              0x38
 #define BH1750_ADDR             0x23
 #define AHT20_USE_DRIVER        1
+#define BH1750_USE_DRIVER       1
 
 #define AHT20_STATUS_BUSY       0x80
 #define AHT20_STATUS_CALIBRATED 0x08
@@ -443,13 +445,19 @@ static uint32_t s_report_rounds = 0;
 static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+static iot_i2c_bus_t s_sensor_bus;
+#endif
 #if AHT20_USE_DRIVER
-static iot_i2c_bus_t s_aht_bus;
 static iot_aht21_handle_t s_aht21 = NULL;
 #else
 static i2c_master_dev_handle_t s_aht20_dev = NULL;
 #endif
+#if BH1750_USE_DRIVER
+static iot_bh1750_handle_t s_bh1750 = NULL;
+#else
 static i2c_master_dev_handle_t s_bh1750_dev = NULL;
+#endif
 static bmp280_handle_t s_bmp280 = NULL;
 static ens160_handle_t s_ens160 = NULL;
 static mpu6050_handle_t s_mpu6050 = NULL;
@@ -476,15 +484,30 @@ static void i2c_sensor_bus_deinit(void)
         }
         s_aht21 = NULL;
     }
+#endif
 
-    if (s_aht_bus.initialized || s_aht_bus.handle != NULL) {
-        err = iot_i2c_bus_deinit(&s_aht_bus);
+#if BH1750_USE_DRIVER
+    if (s_bh1750 != NULL) {
+        err = iot_bh1750_deinit(s_bh1750);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "I2C: detach AHT21 bus failed: %s",
+            ESP_LOGE(TAG, "I2C: remove BH1750 driver failed: %s",
+                     esp_err_to_name(err));
+        }
+        s_bh1750 = NULL;
+    }
+#endif
+
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+    if (s_sensor_bus.initialized || s_sensor_bus.handle != NULL) {
+        err = iot_i2c_bus_deinit(&s_sensor_bus);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C: detach sensor driver bus failed: %s",
                      esp_err_to_name(err));
         }
     }
-#else
+#endif
+
+#if !AHT20_USE_DRIVER
     if (s_aht20_dev != NULL) {
         err = i2c_master_bus_rm_device(s_aht20_dev);
         if (err == ESP_OK) {
@@ -495,6 +518,7 @@ static void i2c_sensor_bus_deinit(void)
     }
 #endif
 
+#if !BH1750_USE_DRIVER
     if (s_bh1750_dev != NULL) {
         err = i2c_master_bus_rm_device(s_bh1750_dev);
         if (err == ESP_OK) {
@@ -503,6 +527,7 @@ static void i2c_sensor_bus_deinit(void)
             ESP_LOGE(TAG, "I2C: remove BH1750 device failed: %s", esp_err_to_name(err));
         }
     }
+#endif
 
     if (s_i2c_bus != NULL) {
         err = i2c_del_master_bus(s_i2c_bus);
@@ -526,8 +551,8 @@ static esp_err_t i2c_sensor_bus_init(void)
         .trans_queue_depth = 0,
         .flags.enable_internal_pullup = true,
     };
-#if AHT20_USE_DRIVER
-    iot_i2c_bus_config_t aht_bus_config = {
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+    iot_i2c_bus_config_t driver_bus_config = {
         .port = I2C_NUM_0,
         .sda_gpio = I2C_SDA_PIN,
         .scl_gpio = I2C_SCL_PIN,
@@ -536,11 +561,13 @@ static esp_err_t i2c_sensor_bus_init(void)
         .enable_internal_pullup = true,
     };
 #endif
+#if !BH1750_USE_DRIVER
     i2c_device_config_t bh1750_config = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = BH1750_ADDR,
         .scl_speed_hz = I2C_FREQ_HZ,
     };
+#endif
     esp_err_t err;
 
     // Rebuilding is only called from the sensor task, but make repeated calls
@@ -554,14 +581,17 @@ static esp_err_t i2c_sensor_bus_init(void)
         return err;
     }
 
-#if AHT20_USE_DRIVER
-    err = iot_i2c_bus_attach(&s_aht_bus, s_i2c_bus, &aht_bus_config);
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+    err = iot_i2c_bus_attach(&s_sensor_bus, s_i2c_bus, &driver_bus_config);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "I2C: attach AHT21 bus failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "I2C: attach sensor driver bus failed: %s",
+                 esp_err_to_name(err));
         i2c_sensor_bus_deinit();
         return err;
     }
-#else
+#endif
+
+#if !AHT20_USE_DRIVER
     i2c_device_config_t aht20_config = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = AHT20_ADDR,
@@ -575,23 +605,39 @@ static esp_err_t i2c_sensor_bus_init(void)
     }
 #endif
 
+#if !BH1750_USE_DRIVER
     err = i2c_master_bus_add_device(s_i2c_bus, &bh1750_config, &s_bh1750_dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: add BH1750 failed: %s", esp_err_to_name(err));
         i2c_sensor_bus_deinit();
         return err;
     }
+#endif
 
     return ESP_OK;
 }
 
 static bool i2c_sensor_bus_ready(void)
 {
-#if AHT20_USE_DRIVER
-    return s_i2c_bus != NULL && s_aht_bus.initialized && s_bh1750_dev != NULL;
-#else
-    return s_i2c_bus != NULL && s_aht20_dev != NULL && s_bh1750_dev != NULL;
+    if (s_i2c_bus == NULL) {
+        return false;
+    }
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+    if (!s_sensor_bus.initialized) {
+        return false;
+    }
 #endif
+#if !AHT20_USE_DRIVER
+    if (s_aht20_dev == NULL) {
+        return false;
+    }
+#endif
+#if !BH1750_USE_DRIVER
+    if (s_bh1750_dev == NULL) {
+        return false;
+    }
+#endif
+    return true;
 }
 
 static esp_err_t i2c_sensor_bus_rebuild(const char *reason)
@@ -609,6 +655,7 @@ static esp_err_t i2c_sensor_bus_rebuild(const char *reason)
     return err;
 }
 
+#if !AHT20_USE_DRIVER || !BH1750_USE_DRIVER
 static void i2c_maybe_recover_bus(const char *sensor, esp_err_t err)
 {
     if (err != ESP_ERR_TIMEOUT || s_i2c_bus == NULL) {
@@ -624,6 +671,7 @@ static void i2c_maybe_recover_bus(const char *sensor, esp_err_t err)
                  sensor, esp_err_to_name(reset_err));
     }
 }
+#endif
 
 // ==================== AHT20 ====================
 
@@ -631,7 +679,7 @@ static void i2c_maybe_recover_bus(const char *sensor, esp_err_t err)
 static bool aht20_init(void)
 {
     iot_aht21_config_t config = {
-        .bus = &s_aht_bus,
+        .bus = &s_sensor_bus,
         .address = AHT20_ADDR,
         .scl_speed_hz = I2C_FREQ_HZ,
         .timeout_ms = I2C_TIMEOUT_MS,
@@ -784,6 +832,71 @@ static sensor_read_status_t aht20_read(float *temp, float *hum)
 
 // ==================== BH1750 ====================
 
+#if BH1750_USE_DRIVER
+static bool bh1750_init(void)
+{
+    iot_bh1750_config_t config = {
+        .bus = &s_sensor_bus,
+        .address = BH1750_ADDR,
+        .scl_speed_hz = I2C_FREQ_HZ,
+        .timeout_ms = I2C_TIMEOUT_MS,
+        .mode = IOT_BH1750_MODE_CONTINUOUS_H,
+    };
+    esp_err_t err;
+
+    if (s_bh1750 != NULL) {
+        err = iot_bh1750_recover(s_bh1750);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "BH1750: driver recover failed: %s",
+                     esp_err_to_name(err));
+            return false;
+        }
+        ESP_LOGI(TAG, "BH1750: driver recovered");
+        return true;
+    }
+
+    err = iot_bh1750_init(&config, &s_bh1750);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "BH1750: driver init failed: %s",
+                 esp_err_to_name(err));
+        return false;
+    }
+
+    ESP_LOGI(TAG, "BH1750: driver ready (addr=0x%02x)", BH1750_ADDR);
+    return true;
+}
+
+static sensor_read_status_t bh1750_read(float *lux)
+{
+    iot_bh1750_sample_t sample;
+    esp_err_t err;
+
+    if (s_bh1750 == NULL) {
+        return SENSOR_READ_BUS_ERROR;
+    }
+
+    err = iot_bh1750_read(s_bh1750, &sample);
+    if (err == ESP_OK) {
+        *lux = sample.lux;
+        if (sample.saturated) {
+            ESP_LOGW(TAG, "BH1750: sensor saturated, lux=%.1f", sample.lux);
+        }
+        return SENSOR_READ_OK;
+    }
+    if (err == ESP_ERR_INVALID_CRC || err == ESP_ERR_INVALID_RESPONSE) {
+        ESP_LOGW(TAG, "BH1750: invalid sample: %s", esp_err_to_name(err));
+        return SENSOR_READ_INVALID;
+    }
+
+    ESP_LOGW(TAG, "BH1750: read failed: %s", esp_err_to_name(err));
+    return SENSOR_READ_BUS_ERROR;
+}
+#else
+static bool bh1750_init(void)
+{
+    return s_bh1750_dev != NULL;
+}
+
 static sensor_read_status_t bh1750_read(float *lux)
 {
     uint8_t cmd = 0x10;
@@ -820,6 +933,7 @@ static sensor_read_status_t bh1750_read(float *lux)
     *lux = measured_lux;
     return SENSOR_READ_OK;
 }
+#endif
 
 // ==================== Zigbee endpoint / clusters ====================
 
@@ -2832,9 +2946,13 @@ static void sensor_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(5000));
 
     bool aht20_ready = false;
+    bool bh1750_ready = false;
     if (i2c_sensor_bus_ready()) {
         aht20_ready = aht20_init();
+        bh1750_ready = bh1750_init();
         ESP_LOGI(TAG, "AHT20 initial setup: %s", aht20_ready ? "OK" : "failed; will retry");
+        ESP_LOGI(TAG, "BH1750 initial setup: %s",
+                 bh1750_ready ? "OK" : "failed; will retry");
     } else {
         ESP_LOGE(TAG, "I2C: bus is not ready at sensor task start; will retry");
     }
@@ -2876,8 +2994,10 @@ static void sensor_task(void *arg)
                 continue;
             }
             aht20_ready = aht20_init();
-            ESP_LOGI(TAG, "I2C: bus recovered; AHT20 setup=%s",
-                     aht20_ready ? "OK" : "failed; will retry");
+            bh1750_ready = bh1750_init();
+            ESP_LOGI(TAG, "I2C: bus recovered; AHT20 setup=%s, BH1750 setup=%s",
+                     aht20_ready ? "OK" : "failed; will retry",
+                     bh1750_ready ? "OK" : "failed; will retry");
         }
 
         if (!s_zigbee_connected) {
@@ -2916,7 +3036,23 @@ static void sensor_task(void *arg)
                 }
             }
         }
-        sensor_read_status_t lux_status = bh1750_read(&lux);
+        sensor_read_status_t lux_status = SENSOR_READ_BUS_ERROR;
+        if (bh1750_ready) {
+            lux_status = bh1750_read(&lux);
+            if (lux_status == SENSOR_READ_BUS_ERROR) {
+                bh1750_ready = false;
+            }
+        } else {
+            bh1750_ready = bh1750_init();
+            if (bh1750_ready) {
+                ESP_LOGI(TAG, "BH1750 setup recovered");
+                // Do not charge a healthy setup round to the failure streak.
+                lux_status = bh1750_read(&lux);
+                if (lux_status == SENSOR_READ_BUS_ERROR) {
+                    bh1750_ready = false;
+                }
+            }
+        }
         bool have_temp_hum = th_status == SENSOR_READ_OK;
         bool have_lux = lux_status == SENSOR_READ_OK;
         uint8_t report_flags = 0;
@@ -3195,6 +3331,7 @@ static void sensor_task(void *arg)
         if (bus_reinit_due) {
             esp_err_t bus_err = i2c_sensor_bus_rebuild("consecutive sensor bus failures");
             aht20_ready = false;
+            bh1750_ready = false;
             // Old device handles point to the deleted bus; re-init lazily next round.
             s_bmp280 = NULL;
             s_ens160 = NULL;

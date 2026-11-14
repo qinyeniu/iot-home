@@ -13,6 +13,7 @@ struct i2c_master_dev_t {
 };
 
 #define FAKE_I2C_MAX_DEVICES 8
+#define FAKE_I2C_MAX_SCRIPT  8
 
 static struct i2c_master_bus_t s_bus;
 static struct i2c_master_dev_t s_devices[FAKE_I2C_MAX_DEVICES];
@@ -29,6 +30,21 @@ static uint32_t s_reset_bus_count;
 static uint32_t s_probe_count;
 static uint16_t s_last_probe_address;
 static int s_last_probe_timeout_ms;
+static esp_err_t s_transmit_script[FAKE_I2C_MAX_SCRIPT];
+static size_t s_transmit_script_len;
+static size_t s_transmit_script_pos;
+static bool s_transmit_script_active;
+static esp_err_t s_receive_script[FAKE_I2C_MAX_SCRIPT];
+static size_t s_receive_script_len;
+static size_t s_receive_script_pos;
+static bool s_receive_script_active;
+static esp_err_t s_transmit_receive_script[FAKE_I2C_MAX_SCRIPT];
+static size_t s_transmit_receive_script_len;
+static size_t s_transmit_receive_script_pos;
+static bool s_transmit_receive_script_active;
+static uint32_t s_transmit_count;
+static uint32_t s_receive_count;
+static uint32_t s_transmit_receive_count;
 
 static fake_i2c_profile_t s_profile;
 static uint8_t s_bmp280_chip_id;
@@ -70,6 +86,18 @@ void fake_i2c_reset(void)
     s_probe_count = 0U;
     s_last_probe_address = 0U;
     s_last_probe_timeout_ms = 0;
+    s_transmit_script_len = 0U;
+    s_transmit_script_pos = 0U;
+    s_transmit_script_active = false;
+    s_receive_script_len = 0U;
+    s_receive_script_pos = 0U;
+    s_receive_script_active = false;
+    s_transmit_receive_script_len = 0U;
+    s_transmit_receive_script_pos = 0U;
+    s_transmit_receive_script_active = false;
+    s_transmit_count = 0U;
+    s_receive_count = 0U;
+    s_transmit_receive_count = 0U;
     s_profile = FAKE_I2C_PROFILE_NONE;
     s_bmp280_chip_id = 0x58U;
     memset(s_bmp280_calibration, 0, sizeof(s_bmp280_calibration));
@@ -153,6 +181,77 @@ uint16_t fake_i2c_last_probe_address(void)
 int fake_i2c_last_probe_timeout_ms(void)
 {
     return s_last_probe_timeout_ms;
+}
+
+static void set_script(esp_err_t *script, size_t *script_len,
+                       size_t *script_pos, bool *active,
+                       const esp_err_t *results, size_t count)
+{
+    size_t n = count < FAKE_I2C_MAX_SCRIPT ? count : FAKE_I2C_MAX_SCRIPT;
+
+    *script_len = 0U;
+    *script_pos = 0U;
+    *active = false;
+    if (results == NULL || n == 0U) {
+        return;
+    }
+
+    memcpy(script, results, n * sizeof(*script));
+    *script_len = n;
+    *active = true;
+}
+
+static bool next_script(const esp_err_t *script, size_t script_len,
+                        size_t *script_pos, bool active, esp_err_t *result)
+{
+    if (!active) {
+        return false;
+    }
+    if (*script_pos >= script_len) {
+        *result = ESP_ERR_INVALID_STATE;
+        return true;
+    }
+
+    *result = script[*script_pos];
+    ++*script_pos;
+    return true;
+}
+
+void fake_i2c_set_transmit_script(const esp_err_t *results, size_t count)
+{
+    set_script(s_transmit_script, &s_transmit_script_len,
+               &s_transmit_script_pos, &s_transmit_script_active,
+               results, count);
+}
+
+void fake_i2c_set_receive_script(const esp_err_t *results, size_t count)
+{
+    set_script(s_receive_script, &s_receive_script_len,
+               &s_receive_script_pos, &s_receive_script_active,
+               results, count);
+}
+
+void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
+                                          size_t count)
+{
+    set_script(s_transmit_receive_script, &s_transmit_receive_script_len,
+               &s_transmit_receive_script_pos,
+               &s_transmit_receive_script_active, results, count);
+}
+
+uint32_t fake_i2c_transmit_count(void)
+{
+    return s_transmit_count;
+}
+
+uint32_t fake_i2c_receive_count(void)
+{
+    return s_receive_count;
+}
+
+uint32_t fake_i2c_transmit_receive_count(void)
+{
+    return s_transmit_receive_count;
 }
 
 esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config,
@@ -280,10 +379,19 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev_handle,
                               const uint8_t *write_buffer, size_t write_size,
                               int xfer_timeout_ms)
 {
+    esp_err_t scripted_result;
+
     (void)xfer_timeout_ms;
 
     if (dev_handle == NULL || write_buffer == NULL || write_size == 0U) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_transmit_count;
+    if (next_script(s_transmit_script, s_transmit_script_len,
+                    &s_transmit_script_pos, s_transmit_script_active,
+                    &scripted_result)) {
+        return scripted_result;
     }
 
     switch (s_profile) {
@@ -310,10 +418,19 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t dev_handle,
                              uint8_t *read_buffer, size_t read_size,
                              int xfer_timeout_ms)
 {
+    esp_err_t scripted_result;
+
     (void)xfer_timeout_ms;
 
     if (dev_handle == NULL || read_buffer == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_receive_count;
+    if (next_script(s_receive_script, s_receive_script_len,
+                    &s_receive_script_pos, s_receive_script_active,
+                    &scripted_result)) {
+        return scripted_result;
     }
 
     if (s_profile == FAKE_I2C_PROFILE_AHT21) {
@@ -330,6 +447,7 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev_handle,
                                       size_t write_size, uint8_t *read_buffer,
                                       size_t read_size, int xfer_timeout_ms)
 {
+    esp_err_t scripted_result;
     uint8_t reg;
 
     (void)xfer_timeout_ms;
@@ -339,6 +457,14 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev_handle,
         return ESP_ERR_INVALID_ARG;
     }
     reg = write_buffer[0];
+
+    ++s_transmit_receive_count;
+    if (next_script(s_transmit_receive_script,
+                    s_transmit_receive_script_len,
+                    &s_transmit_receive_script_pos,
+                    s_transmit_receive_script_active, &scripted_result)) {
+        return scripted_result;
+    }
 
     switch (s_profile) {
     case FAKE_I2C_PROFILE_BMP280:

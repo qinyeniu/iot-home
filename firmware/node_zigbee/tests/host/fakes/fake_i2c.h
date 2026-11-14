@@ -30,6 +30,13 @@ uint32_t fake_i2c_probe_count(void);
 const i2c_master_bus_config_t *fake_i2c_last_bus_config(void);
 uint16_t fake_i2c_last_probe_address(void);
 int fake_i2c_last_probe_timeout_ms(void);
+void fake_i2c_set_transmit_script(const esp_err_t *results, size_t count);
+void fake_i2c_set_receive_script(const esp_err_t *results, size_t count);
+void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
+                                          size_t count);
+uint32_t fake_i2c_transmit_count(void);
+uint32_t fake_i2c_receive_count(void);
+uint32_t fake_i2c_transmit_receive_count(void);
 
 void fake_i2c_set_bmp280_chip_id(uint8_t chip_id);
 void fake_i2c_set_bmp280_calibration(const uint8_t calibration[24]);

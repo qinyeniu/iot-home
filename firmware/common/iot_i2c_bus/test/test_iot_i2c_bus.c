@@ -22,6 +22,7 @@ static iot_i2c_bus_config_t valid_config(void)
         .sda_gpio = 2,
         .scl_gpio = 3,
         .scl_speed_hz = 100000U,
+        .max_retries = 2U,
         .enable_internal_pullup = true,
     };
 
@@ -32,6 +33,19 @@ static void reset_bus(iot_i2c_bus_t *bus)
 {
     fake_i2c_reset();
     memset(bus, 0, sizeof(*bus));
+}
+
+static i2c_master_dev_handle_t add_fake_device(iot_i2c_bus_t *bus)
+{
+    i2c_device_config_t dev_config = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = 0x76U,
+        .scl_speed_hz = 100000U,
+    };
+    i2c_master_dev_handle_t dev = NULL;
+
+    CHECK(i2c_master_bus_add_device(bus->handle, &dev_config, &dev) == ESP_OK);
+    return dev;
 }
 
 static void test_init_validation(void)
@@ -66,6 +80,10 @@ static void test_init_validation(void)
 
     config = valid_config();
     config.scl_speed_hz = IOT_I2C_BUS_MAX_SCL_HZ + 1U;
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_ERR_INVALID_ARG);
+
+    config = valid_config();
+    config.max_retries = IOT_I2C_BUS_MAX_RETRIES + 1U;
     CHECK(iot_i2c_bus_init(&bus, &config) == ESP_ERR_INVALID_ARG);
     CHECK(fake_i2c_new_bus_count() == 0U);
     CHECK(!bus.initialized);
@@ -259,6 +277,224 @@ static void test_health_snapshot(void)
     CHECK(health.stats.probe_ok == 1U);
 }
 
+static void test_write_is_single_attempt(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    static const uint8_t data[2] = {0xACU, 0x33U};
+    static const esp_err_t script[] = {ESP_ERR_TIMEOUT, ESP_OK};
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_i2c_set_transmit_script(script, 2U);
+
+    CHECK(iot_i2c_bus_write(&bus, dev, data, sizeof(data), 0) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(fake_i2c_transmit_count() == 1U);
+    CHECK(bus.stats.write_count == 1U);
+    CHECK(bus.stats.write_fail == 1U);
+    CHECK(bus.stats.retries == 0U);
+    CHECK(bus.stats.timeouts == 1U);
+
+    CHECK(iot_i2c_bus_write(&bus, dev, data, sizeof(data), 100) == ESP_OK);
+    CHECK(fake_i2c_transmit_count() == 2U);
+    CHECK(bus.stats.write_count == 2U);
+    CHECK(bus.stats.write_ok == 1U);
+    CHECK(bus.last_error == ESP_OK);
+}
+
+static void test_read_retries_timeout_then_succeeds(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    static const esp_err_t script[] = {
+        ESP_ERR_TIMEOUT, ESP_ERR_TIMEOUT, ESP_OK,
+    };
+    uint8_t data[2] = {0};
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_i2c_set_receive_script(script, 3U);
+
+    CHECK(iot_i2c_bus_read(&bus, dev, data, sizeof(data), 100) == ESP_OK);
+    CHECK(fake_i2c_receive_count() == 3U);
+    CHECK(bus.stats.read_count == 1U);
+    CHECK(bus.stats.read_ok == 1U);
+    CHECK(bus.stats.read_retries == 2U);
+    CHECK(bus.stats.retries == 2U);
+    CHECK(bus.stats.timeouts == 2U);
+    CHECK(bus.last_error == ESP_OK);
+}
+
+static void test_read_retry_bound_and_nack_not_retried(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    static const esp_err_t timeout_script[] = {
+        ESP_ERR_TIMEOUT, ESP_ERR_TIMEOUT, ESP_ERR_TIMEOUT,
+        ESP_ERR_TIMEOUT,
+    };
+    static const esp_err_t nack_script[] = {ESP_ERR_NOT_FOUND, ESP_OK};
+    uint8_t data[1] = {0};
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_i2c_set_receive_script(timeout_script, 4U);
+
+    CHECK(iot_i2c_bus_read(&bus, dev, data, sizeof(data), 100) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(fake_i2c_receive_count() == 3U);
+    CHECK(bus.stats.read_count == 1U);
+    CHECK(bus.stats.read_fail == 1U);
+    CHECK(bus.stats.read_retries == 2U);
+    CHECK(bus.stats.retries == 2U);
+    CHECK(bus.stats.timeouts == 3U);
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_i2c_set_receive_script(nack_script, 2U);
+
+    CHECK(iot_i2c_bus_read(&bus, dev, data, sizeof(data), 100) ==
+          ESP_ERR_NOT_FOUND);
+    CHECK(fake_i2c_receive_count() == 1U);
+    CHECK(bus.stats.read_retries == 0U);
+    CHECK(bus.stats.read_fail == 1U);
+    CHECK(bus.stats.timeouts == 0U);
+}
+
+static void test_write_read_retries_then_succeeds(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    static const uint8_t reg = 0xD0U;
+    static const esp_err_t script[] = {ESP_ERR_TIMEOUT, ESP_OK};
+    uint8_t data[1] = {0};
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_i2c_set_transmit_receive_script(script, 2U);
+
+    CHECK(iot_i2c_bus_write_read(&bus, dev, &reg, sizeof(reg),
+                                 data, sizeof(data), 100) == ESP_OK);
+    CHECK(fake_i2c_transmit_receive_count() == 2U);
+    CHECK(bus.stats.write_read_count == 1U);
+    CHECK(bus.stats.write_read_ok == 1U);
+    CHECK(bus.stats.write_read_retries == 1U);
+    CHECK(bus.stats.retries == 1U);
+    CHECK(bus.stats.timeouts == 1U);
+}
+
+static void test_write_read_retry_bound(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    static const uint8_t reg = 0xD0U;
+    static const esp_err_t script[] = {
+        ESP_ERR_TIMEOUT, ESP_ERR_TIMEOUT, ESP_ERR_TIMEOUT,
+        ESP_ERR_TIMEOUT,
+    };
+    uint8_t data[1] = {0};
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_i2c_set_transmit_receive_script(script, 4U);
+
+    CHECK(iot_i2c_bus_write_read(&bus, dev, &reg, sizeof(reg),
+                                 data, sizeof(data), 100) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(fake_i2c_transmit_receive_count() == 3U);
+    CHECK(bus.stats.write_read_count == 1U);
+    CHECK(bus.stats.write_read_fail == 1U);
+    CHECK(bus.stats.write_read_retries == 2U);
+    CHECK(bus.stats.retries == 2U);
+    CHECK(bus.stats.timeouts == 3U);
+}
+
+static void test_io_argument_validation(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_t empty_bus;
+    iot_i2c_bus_config_t config = valid_config();
+    static const uint8_t data[1] = {0};
+    uint8_t read_data[1] = {0};
+    static const esp_err_t ok_script[] = {ESP_OK};
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    memset(&empty_bus, 0, sizeof(empty_bus));
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+
+    CHECK(iot_i2c_bus_write(NULL, dev, data, sizeof(data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write(&bus, NULL, data, sizeof(data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write(&bus, dev, NULL, sizeof(data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write(&bus, dev, data, 0U, 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write(&bus, dev, data, sizeof(data), -1) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write(&bus, dev, data, sizeof(data),
+                            IOT_I2C_BUS_MAX_TIMEOUT_MS + 1) ==
+          ESP_ERR_INVALID_ARG);
+
+    CHECK(iot_i2c_bus_read(NULL, dev, read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_read(&bus, NULL, read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_read(&bus, dev, NULL, sizeof(data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_read(&bus, dev, read_data, 0U, 100) ==
+          ESP_ERR_INVALID_ARG);
+
+    CHECK(iot_i2c_bus_write_read(NULL, dev, data, sizeof(data),
+                                 read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write_read(&bus, NULL, data, sizeof(data),
+                                 read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write_read(&bus, dev, NULL, sizeof(data),
+                                 read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write_read(&bus, dev, data, 0U,
+                                 read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write_read(&bus, dev, data, sizeof(data),
+                                 NULL, sizeof(data), 100) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_write_read(&bus, dev, data, sizeof(data),
+                                 read_data, 0U, 100) ==
+          ESP_ERR_INVALID_ARG);
+
+    CHECK(iot_i2c_bus_write(&empty_bus, dev, data, sizeof(data), 100) ==
+          ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_read(&empty_bus, dev, read_data,
+                           sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_write_read(&empty_bus, dev, data, sizeof(data),
+                                 read_data, sizeof(read_data), 100) ==
+          ESP_ERR_INVALID_STATE);
+    CHECK(fake_i2c_transmit_count() == 0U);
+    CHECK(fake_i2c_receive_count() == 0U);
+    CHECK(fake_i2c_transmit_receive_count() == 0U);
+
+    fake_i2c_set_transmit_script(ok_script, 1U);
+    CHECK(iot_i2c_bus_write(&bus, dev, data, sizeof(data), 0) == ESP_OK);
+    CHECK(fake_i2c_transmit_count() == 1U);
+}
+
 int main(void)
 {
     test_init_validation();
@@ -270,6 +506,12 @@ int main(void)
     test_deinit_retries_after_failure();
     test_deinit_recovers_missing_handle();
     test_health_snapshot();
+    test_write_is_single_attempt();
+    test_read_retries_timeout_then_succeeds();
+    test_read_retry_bound_and_nack_not_retried();
+    test_write_read_retries_then_succeeds();
+    test_write_read_retry_bound();
+    test_io_argument_validation();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

@@ -15,12 +15,36 @@ static bool iot_i2c_bus_config_valid(const iot_i2c_bus_config_t *config)
         config->scl_speed_hz > IOT_I2C_BUS_MAX_SCL_HZ) {
         return false;
     }
+    if (config->max_retries > IOT_I2C_BUS_MAX_RETRIES) {
+        return false;
+    }
     return true;
 }
 
 static bool iot_i2c_bus_ready(const iot_i2c_bus_t *bus)
 {
     return bus->initialized && bus->handle != NULL;
+}
+
+static esp_err_t iot_i2c_bus_io_validate(iot_i2c_bus_t *bus,
+                                         i2c_master_dev_handle_t dev,
+                                         int timeout_ms,
+                                         int *effective_timeout)
+{
+    if (bus == NULL || dev == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!iot_i2c_bus_ready(bus)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (timeout_ms < 0 || timeout_ms > IOT_I2C_BUS_MAX_TIMEOUT_MS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *effective_timeout = timeout_ms == 0
+                             ? IOT_I2C_BUS_DEFAULT_TIMEOUT_MS
+                             : timeout_ms;
+    return ESP_OK;
 }
 
 esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
@@ -104,6 +128,118 @@ esp_err_t iot_i2c_bus_probe(iot_i2c_bus_t *bus, uint8_t address,
         ++bus->stats.probe_timeout;
     } else {
         ++bus->stats.probe_error;
+    }
+    bus->last_error = err;
+    return err;
+}
+
+esp_err_t iot_i2c_bus_write(iot_i2c_bus_t *bus,
+                            i2c_master_dev_handle_t dev,
+                            const uint8_t *data, size_t len, int timeout_ms)
+{
+    int effective_timeout;
+    esp_err_t err;
+
+    err = iot_i2c_bus_io_validate(bus, dev, timeout_ms, &effective_timeout);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (data == NULL || len == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++bus->stats.write_count;
+    err = i2c_master_transmit(dev, data, len, effective_timeout);
+    if (err == ESP_OK) {
+        ++bus->stats.write_ok;
+    } else {
+        ++bus->stats.write_fail;
+    }
+    if (err == ESP_ERR_TIMEOUT) {
+        ++bus->stats.timeouts;
+    }
+    bus->last_error = err;
+    return err;
+}
+
+esp_err_t iot_i2c_bus_read(iot_i2c_bus_t *bus,
+                           i2c_master_dev_handle_t dev,
+                           uint8_t *data, size_t len, int timeout_ms)
+{
+    int effective_timeout;
+    uint32_t retries = 0U;
+    esp_err_t err;
+
+    err = iot_i2c_bus_io_validate(bus, dev, timeout_ms, &effective_timeout);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (data == NULL || len == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++bus->stats.read_count;
+    for (;;) {
+        err = i2c_master_receive(dev, data, len, effective_timeout);
+        if (err == ESP_ERR_TIMEOUT) {
+            ++bus->stats.timeouts;
+        }
+        if (err != ESP_ERR_TIMEOUT || retries >= bus->config.max_retries) {
+            break;
+        }
+        ++retries;
+        ++bus->stats.read_retries;
+        ++bus->stats.retries;
+    }
+
+    if (err == ESP_OK) {
+        ++bus->stats.read_ok;
+    } else {
+        ++bus->stats.read_fail;
+    }
+    bus->last_error = err;
+    return err;
+}
+
+esp_err_t iot_i2c_bus_write_read(iot_i2c_bus_t *bus,
+                                 i2c_master_dev_handle_t dev,
+                                 const uint8_t *write_data,
+                                 size_t write_len, uint8_t *read_data,
+                                 size_t read_len, int timeout_ms)
+{
+    int effective_timeout;
+    uint32_t retries = 0U;
+    esp_err_t err;
+
+    err = iot_i2c_bus_io_validate(bus, dev, timeout_ms, &effective_timeout);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (write_data == NULL || write_len == 0U ||
+        read_data == NULL || read_len == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++bus->stats.write_read_count;
+    for (;;) {
+        err = i2c_master_transmit_receive(dev, write_data, write_len,
+                                          read_data, read_len,
+                                          effective_timeout);
+        if (err == ESP_ERR_TIMEOUT) {
+            ++bus->stats.timeouts;
+        }
+        if (err != ESP_ERR_TIMEOUT || retries >= bus->config.max_retries) {
+            break;
+        }
+        ++retries;
+        ++bus->stats.write_read_retries;
+        ++bus->stats.retries;
+    }
+
+    if (err == ESP_OK) {
+        ++bus->stats.write_read_ok;
+    } else {
+        ++bus->stats.write_read_fail;
     }
     bus->last_error = err;
     return err;

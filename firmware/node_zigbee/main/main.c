@@ -45,6 +45,7 @@
 #define I2C_TIMEOUT_MS          100
 #define I2C_SCAN_TIMEOUT_MS     50
 #define I2C_BUS_REINIT_FAILURES 3
+#define I2C_GUARD_TIMEOUT_MS    1000
 
 #define AHT20_ADDR              0x38
 #define BH1750_ADDR             0x23
@@ -445,6 +446,7 @@ static uint32_t s_report_rounds = 0;
 static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
+static SemaphoreHandle_t s_i2c_guard = NULL;
 #if AHT20_USE_DRIVER || BH1750_USE_DRIVER
 static iot_i2c_bus_t s_sensor_bus;
 #endif
@@ -570,6 +572,14 @@ static esp_err_t i2c_sensor_bus_init(void)
 #endif
     esp_err_t err;
 
+    if (s_i2c_guard == NULL) {
+        s_i2c_guard = xSemaphoreCreateRecursiveMutex();
+        if (s_i2c_guard == NULL) {
+            ESP_LOGE(TAG, "I2C: create guard mutex failed");
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
     // Rebuilding is only called from the sensor task, but make repeated calls
     // safe and ensure a partially initialized previous attempt is released.
     i2c_sensor_bus_deinit();
@@ -640,13 +650,36 @@ static bool i2c_sensor_bus_ready(void)
     return true;
 }
 
+static bool i2c_guard_take(const char *owner)
+{
+    if (s_i2c_guard == NULL) {
+        ESP_LOGW(TAG, "I2C: guard unavailable for %s", owner);
+        return false;
+    }
+    if (xSemaphoreTakeRecursive(s_i2c_guard,
+                                pdMS_TO_TICKS(I2C_GUARD_TIMEOUT_MS)) != pdTRUE) {
+        ESP_LOGW(TAG, "I2C: guard timeout for %s", owner);
+        return false;
+    }
+    return true;
+}
+
+static void i2c_guard_give(void)
+{
+    (void)xSemaphoreGiveRecursive(s_i2c_guard);
+}
+
 static esp_err_t i2c_sensor_bus_rebuild(const char *reason)
 {
     s_i2c_bus_reinits++;
     ESP_LOGW(TAG, "I2C: rebuilding bus because %s (#%lu)",
              reason, (unsigned long)s_i2c_bus_reinits);
 
+    if (!i2c_guard_take("bus rebuild")) {
+        return ESP_ERR_TIMEOUT;
+    }
     esp_err_t err = i2c_sensor_bus_init();
+    i2c_guard_give();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: rebuild after %s failed: %s",
                  reason, esp_err_to_name(err));
@@ -934,6 +967,81 @@ static sensor_read_status_t bh1750_read(float *lux)
     return SENSOR_READ_OK;
 }
 #endif
+
+static bool aht20_init_guarded(void)
+{
+    if (!i2c_guard_take("AHT21 init")) {
+        return false;
+    }
+    bool ready = aht20_init();
+    i2c_guard_give();
+    return ready;
+}
+
+static sensor_read_status_t aht20_read_guarded(float *temp, float *hum)
+{
+    if (!i2c_guard_take("AHT21 read")) {
+        return SENSOR_READ_BUS_ERROR;
+    }
+    sensor_read_status_t status = aht20_read(temp, hum);
+    i2c_guard_give();
+    return status;
+}
+
+static bool bh1750_init_guarded(void)
+{
+    if (!i2c_guard_take("BH1750 init")) {
+        return false;
+    }
+    bool ready = bh1750_init();
+    i2c_guard_give();
+    return ready;
+}
+
+static sensor_read_status_t bh1750_read_guarded(float *lux)
+{
+    if (!i2c_guard_take("BH1750 read")) {
+        return SENSOR_READ_BUS_ERROR;
+    }
+    sensor_read_status_t status = bh1750_read(lux);
+    i2c_guard_give();
+    return status;
+}
+
+static esp_err_t oled_init_guarded(ssd1306_config_t *cfg, ssd1306_handle_t *out)
+{
+    if (!i2c_guard_take("SSD1306 init")) {
+        return ESP_ERR_TIMEOUT;
+    }
+    if (s_i2c_bus == NULL) {
+        i2c_guard_give();
+        return ESP_ERR_INVALID_STATE;
+    }
+    cfg->bus = s_i2c_bus;
+    esp_err_t err = ssd1306_init(cfg, out);
+    i2c_guard_give();
+    return err;
+}
+
+static esp_err_t oled_flush_guarded(ssd1306_handle_t oled)
+{
+    if (!i2c_guard_take("SSD1306 flush")) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err = ssd1306_flush(oled);
+    i2c_guard_give();
+    return err;
+}
+
+static esp_err_t oled_deinit_guarded(ssd1306_handle_t oled)
+{
+    if (!i2c_guard_take("SSD1306 deinit")) {
+        return ESP_ERR_TIMEOUT;
+    }
+    esp_err_t err = ssd1306_deinit(oled);
+    i2c_guard_give();
+    return err;
+}
 
 // ==================== Zigbee endpoint / clusters ====================
 
@@ -2948,8 +3056,8 @@ static void sensor_task(void *arg)
     bool aht20_ready = false;
     bool bh1750_ready = false;
     if (i2c_sensor_bus_ready()) {
-        aht20_ready = aht20_init();
-        bh1750_ready = bh1750_init();
+        aht20_ready = aht20_init_guarded();
+        bh1750_ready = bh1750_init_guarded();
         ESP_LOGI(TAG, "AHT20 initial setup: %s", aht20_ready ? "OK" : "failed; will retry");
         ESP_LOGI(TAG, "BH1750 initial setup: %s",
                  bh1750_ready ? "OK" : "failed; will retry");
@@ -2993,8 +3101,8 @@ static void sensor_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(2000));
                 continue;
             }
-            aht20_ready = aht20_init();
-            bh1750_ready = bh1750_init();
+            aht20_ready = aht20_init_guarded();
+            bh1750_ready = bh1750_init_guarded();
             ESP_LOGI(TAG, "I2C: bus recovered; AHT20 setup=%s, BH1750 setup=%s",
                      aht20_ready ? "OK" : "failed; will retry",
                      bh1750_ready ? "OK" : "failed; will retry");
@@ -3019,18 +3127,18 @@ static void sensor_task(void *arg)
         float temp = 0, hum = 0, lux = 0;
         sensor_read_status_t th_status = SENSOR_READ_BUS_ERROR;
         if (aht20_ready) {
-            th_status = aht20_read(&temp, &hum);
+            th_status = aht20_read_guarded(&temp, &hum);
             if (th_status == SENSOR_READ_BUS_ERROR) {
                 // Reinitialize on the next round after NACK/timeout. A timeout
                 // has already attempted an I2C bus reset inside read.
                 aht20_ready = false;
             }
         } else {
-            aht20_ready = aht20_init();
+            aht20_ready = aht20_init_guarded();
             if (aht20_ready) {
                 ESP_LOGI(TAG, "AHT20 setup recovered");
                 // Do not charge a healthy setup round to the failure streak.
-                th_status = aht20_read(&temp, &hum);
+                th_status = aht20_read_guarded(&temp, &hum);
                 if (th_status == SENSOR_READ_BUS_ERROR) {
                     aht20_ready = false;
                 }
@@ -3038,16 +3146,16 @@ static void sensor_task(void *arg)
         }
         sensor_read_status_t lux_status = SENSOR_READ_BUS_ERROR;
         if (bh1750_ready) {
-            lux_status = bh1750_read(&lux);
+            lux_status = bh1750_read_guarded(&lux);
             if (lux_status == SENSOR_READ_BUS_ERROR) {
                 bh1750_ready = false;
             }
         } else {
-            bh1750_ready = bh1750_init();
+            bh1750_ready = bh1750_init_guarded();
             if (bh1750_ready) {
                 ESP_LOGI(TAG, "BH1750 setup recovered");
                 // Do not charge a healthy setup round to the failure streak.
-                lux_status = bh1750_read(&lux);
+                lux_status = bh1750_read_guarded(&lux);
                 if (lux_status == SENSOR_READ_BUS_ERROR) {
                     bh1750_ready = false;
                 }
@@ -3106,46 +3214,64 @@ static void sensor_task(void *arg)
 
         if (s_bmp280 == NULL) {
             bmp_cfg.bus = s_i2c_bus;
-            if (bmp280_init(&bmp_cfg, &s_bmp280) == ESP_OK) {
-                ESP_LOGI(TAG, "BMP280 setup OK");
+            if (i2c_guard_take("BMP280 init")) {
+                if (bmp280_init(&bmp_cfg, &s_bmp280) == ESP_OK) {
+                    ESP_LOGI(TAG, "BMP280 setup OK");
+                }
+                i2c_guard_give();
             }
         }
         if (s_bmp280 != NULL) {
-            if (bmp280_read(s_bmp280, &bmp_data) == ESP_OK) {
-                bmp_ok = true;
-            } else {
-                ESP_LOGW(TAG, "BMP280 read failed");
+            if (i2c_guard_take("BMP280 read")) {
+                if (bmp280_read(s_bmp280, &bmp_data) == ESP_OK) {
+                    bmp_ok = true;
+                } else {
+                    ESP_LOGW(TAG, "BMP280 read failed");
+                }
+                i2c_guard_give();
             }
         }
 
         if (s_ens160 == NULL) {
             ens_cfg.bus = s_i2c_bus;
-            if (ens160_init(&ens_cfg, &s_ens160) == ESP_OK) {
-                ESP_LOGI(TAG, "ENS160 setup OK");
+            if (i2c_guard_take("ENS160 init")) {
+                if (ens160_init(&ens_cfg, &s_ens160) == ESP_OK) {
+                    ESP_LOGI(TAG, "ENS160 setup OK");
+                }
+                i2c_guard_give();
             }
         }
         if (s_ens160 != NULL) {
-            if (have_temp_hum) {
-                ens160_set_temp_humidity(s_ens160, temp, hum);
-            }
-            if (ens160_read(s_ens160, &ens_data) == ESP_OK) {
-                ens_ok = true;
-            } else {
-                ESP_LOGW(TAG, "ENS160 read failed");
+            if (i2c_guard_take("ENS160 read")) {
+                if (have_temp_hum) {
+                    ens160_set_temp_humidity(s_ens160, temp, hum);
+                }
+                if (ens160_read(s_ens160, &ens_data) == ESP_OK) {
+                    ens_ok = true;
+                } else {
+                    ESP_LOGW(TAG, "ENS160 read failed");
+                }
+                i2c_guard_give();
             }
         }
 
         if (s_mpu6050 == NULL) {
             mpu_cfg.bus = s_i2c_bus;
-            if (mpu6050_init(&mpu_cfg, &s_mpu6050) == ESP_OK) {
-                ESP_LOGI(TAG, "MPU6050 setup OK");
+            if (i2c_guard_take("MPU6050 init")) {
+                if (mpu6050_init(&mpu_cfg, &s_mpu6050) == ESP_OK) {
+                    ESP_LOGI(TAG, "MPU6050 setup OK");
+                }
+                i2c_guard_give();
             }
         }
         if (s_mpu6050 != NULL) {
-            if (mpu6050_read(s_mpu6050, &mpu_data) == ESP_OK) {
-                mpu_ok = true;
-            } else {
-                ESP_LOGW(TAG, "MPU6050 read failed");
+            if (i2c_guard_take("MPU6050 read")) {
+                if (mpu6050_read(s_mpu6050, &mpu_data) == ESP_OK) {
+                    mpu_ok = true;
+                } else {
+                    ESP_LOGW(TAG, "MPU6050 read failed");
+                }
+                i2c_guard_give();
             }
         }
         if (mpu_ok) {
@@ -3348,6 +3474,8 @@ static void sensor_task(void *arg)
 // SCL=GPIO3). It is purely cosmetic: a failure must never disturb sensor reads
 // or Zigbee reporting, so the task retries init with a long backoff and the
 // sensor bus rebuild path deliberately does not know about the panel.
+// All panel transactions take the shared I2C guard so a bus rebuild cannot
+// delete the bus while the panel is initializing, flushing or being removed.
 #define OLED_REFRESH_MS        5000   // P1 low-power: 5s refresh (was 2s)
 #define OLED_INIT_RETRY_MS     5000
 #define OLED_TAG "oled"
@@ -3375,8 +3503,7 @@ static void oled_task(void *arg)
         }
 
         if (oled == NULL) {
-            cfg.bus = s_i2c_bus;
-            esp_err_t err = ssd1306_init(&cfg, &oled);
+            esp_err_t err = oled_init_guarded(&cfg, &oled);
             if (err != ESP_OK) {
                 if (!init_failed) {
                     ESP_LOGW(OLED_TAG, "SSD1306 init failed: %s; will retry",
@@ -3443,12 +3570,19 @@ static void oled_task(void *arg)
                  s_zigbee_connected ? "OK" : "NO", s_short_addr);
         ssd1306_draw_text(oled, 0, 54, line);
 
-        esp_err_t flush_err = ssd1306_flush(oled);
+        esp_err_t flush_err = oled_flush_guarded(oled);
         if (flush_err != ESP_OK) {
             ESP_LOGW(OLED_TAG, "SSD1306 flush failed: %s; reinit next round",
                      esp_err_to_name(flush_err));
-            ssd1306_deinit(oled);
-            oled = NULL;
+            if (flush_err != ESP_ERR_TIMEOUT) {
+                esp_err_t deinit_err = oled_deinit_guarded(oled);
+                if (deinit_err == ESP_OK) {
+                    oled = NULL;
+                } else {
+                    ESP_LOGW(OLED_TAG, "SSD1306 deinit failed: %s; retry next round",
+                             esp_err_to_name(deinit_err));
+                }
+            }
             vTaskDelay(pdMS_TO_TICKS(OLED_INIT_RETRY_MS));
             continue;
         }

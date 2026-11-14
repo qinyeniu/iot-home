@@ -1,0 +1,53 @@
+param(
+    [switch]$SkipFirmwareBuild,
+    [string]$IdfExport = "C:\Espressif\v5.5.4\esp-idf\export.ps1"
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+function Invoke-Checked {
+    param(
+        [string]$Name,
+        [scriptblock]$Action
+    )
+
+    Write-Host ""
+    Write-Host "=== $Name ==="
+    & $Action
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "FAILED: $Name (exit=$LASTEXITCODE)"
+        exit $LASTEXITCODE
+    }
+}
+
+Invoke-Checked "iot_sensor_core host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_sensor_core\test\run_host_test.ps1")
+}
+
+Invoke-Checked "node_zigbee host tests" {
+    & (Join-Path $repoRoot "firmware\node_zigbee\tests\host\run_host_tests.ps1")
+}
+
+if (-not $SkipFirmwareBuild) {
+    if (-not $env:IDF_PATH) {
+        if (-not (Test-Path -LiteralPath $IdfExport)) {
+            Write-Host "ESP-IDF export script not found: $IdfExport"
+            Write-Host "Set IDF_PATH or pass -IdfExport <path>."
+            exit 1
+        }
+        . $IdfExport
+    }
+
+    Invoke-Checked "node_zigbee firmware build" {
+        Push-Location (Join-Path $repoRoot "firmware\node_zigbee")
+        try {
+            idf.py build
+        } finally {
+            Pop-Location
+        }
+    }
+}
+
+Write-Host ""
+Write-Host "ALL DRIVER CHECKS PASSED"

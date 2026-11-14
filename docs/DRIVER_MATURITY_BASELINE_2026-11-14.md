@@ -290,3 +290,53 @@ firmware/common/iot_sensor_core/
 
 下一步：M1 的 `iot_i2c_bus`，先定义总线所有权、互斥、探测、带界重试、
 reset/rebuild 和统计，再补 NACK/超时/连续失败/恢复成功与失败的主机测试。
+
+### 9.1 纳入真实固件编译
+
+为避免“主机测试通过但目标工具链编译失败”，本轮把新组件接入节点 A
+构建图：
+
+- `firmware/node_zigbee/CMakeLists.txt` 增加
+  `EXTRA_COMPONENT_DIRS "../common/iot_sensor_core"`；
+- `firmware/node_zigbee/main/CMakeLists.txt` 的 `REQUIRES` 增加
+  `iot_sensor_core`；
+- 组件尚未接管业务逻辑，只做编译和链接，不改变现有传感器读取行为。
+
+构建证据：
+
+```text
+[6/15] Building C object esp-idf/iot_sensor_core/.../iot_sensor_core.c.obj
+[7/15] Linking C static library esp-idf/iot_sensor_core/libiot_sensor_core.a
+Project build complete.
+iot-home-zigbee-node.bin binary size 0xe9830
+```
+
+固件大小未变化（未引用的静态库被链接器丢弃），说明当前只是编译验证，
+没有接入运行时路径。构建中 `main.c:2391` 仍有 ESP-IDF 自身的
+`esp_zb_main_loop_iteration` 弃用告警，与本次改动无关，未处理。
+
+### 9.2 一键验证入口
+
+新增 `firmware/tests/run_driver_checks.ps1`，固定执行：
+
+1. `iot_sensor_core` 主机测试；
+2. 节点 A 主机测试（LD2410C + 四个缺陷契约）；
+3. 节点 A ESP-IDF 构建。
+
+命令：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\firmware\tests\run_driver_checks.ps1
+```
+
+只跑主机测试时加 `-SkipFirmwareBuild`。
+
+### 9.3 小步提交策略
+
+完整规则见 `docs/DRIVER_DEVELOPMENT_WORKFLOW_2026-11-14.md`，核心约束：
+
+- 一轮只做一个行为切片，代码改动目标不超过 150–250 行；
+- 先写失败测试，再实现，再跑主机测试、覆盖率和目标固件构建；
+- 新组件先“只编译不接管业务”，下一轮再接入一个传感器/执行器；
+- 每个提交必须可单独回滚，不把类型、实现、装配和硬件验证混在一起；
+- 不回滚用户改动，不使用 `git add -A`。

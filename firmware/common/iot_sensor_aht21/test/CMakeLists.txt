@@ -5,11 +5,19 @@ enable_testing()
 
 add_executable(test_iot_sensor_aht21
     test_iot_sensor_aht21.c
-    ../iot_sensor_aht21.c)
+    ../iot_sensor_aht21.c
+    ../../iot_sensor_core/iot_sensor_core.c
+    ../../iot_i2c_bus/iot_i2c_bus.c
+    ../../../node_zigbee/tests/host/fakes/fake_i2c.c
+    ../../../node_zigbee/tests/host/fakes/fake_semphr.c
+    ../../../node_zigbee/tests/host/fakes/fake_hal.c
+    ../../../node_zigbee/tests/host/fakes/fake_esp_timer.c)
 
 target_include_directories(test_iot_sensor_aht21 PRIVATE
     ../include
-    ../../iot_sensor_core/include)
+    ../../iot_sensor_core/include
+    ../../iot_i2c_bus/include
+    ../../../node_zigbee/tests/host/fakes)
 
 target_compile_options(test_iot_sensor_aht21 PRIVATE
     -Wall

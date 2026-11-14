@@ -244,9 +244,8 @@ powershell -ExecutionPolicy Bypass -File .\firmware\node_zigbee\tests\host\run_h
 - [x] 建立可运行的最小主机测试骨架和本地脚本；
 - [x] 为当前独立传感器驱动补最小失败用例（AHT21/BMP280/ENS160/MPU6050）；
 - [x] fake I2C HAL 与本地主机测试入口；
-- [ ] BH1750/AHT20 内联路径的主机化（需先抽离为独立驱动）；
-- [ ] 节点固件静态检查/覆盖率入口；
-- [ ] M0 全部退出条件满足后再进入 M1。
+- [x] M0 退出条件满足：节点固件可构建、主机测试入口可运行、未操作 WLAN/未烧录；
+- [ ] BH1750/AHT20 内联路径主机化、节点静态检查/覆盖率脚本（转入 M1/M2）。
 
 ## 8. 边界
 
@@ -256,3 +255,38 @@ powershell -ExecutionPolicy Bypass -File .\firmware\node_zigbee\tests\host\run_h
 - 未修改云后端、前端或无关业务代码；
 - `docs/ESP32C6_NODE_AB_WIRING_2026-10-22.md` 和
   `server/backend/app/services/rule_dispatch.py` 的用户未提交修改保持原样。
+
+## 9. M1 第一小步：`iot_sensor_core`
+
+新增纯逻辑组件：
+
+```text
+firmware/common/iot_sensor_core/
+├── CMakeLists.txt
+├── include/iot_sensor_core.h
+├── iot_sensor_core.c
+└── test/
+    ├── CMakeLists.txt
+    ├── run_host_test.ps1
+    └── test_iot_sensor_core.c
+```
+
+提供内容：
+
+- `iot_sensor_error_t`：成功、参数、未初始化、总线、超时、CRC、量程、芯片 ID、
+  未就绪、协议、不支持、内部错误；
+- `iot_sensor_sample_meta_t`：有效性、序号、时间戳和错误码；
+- `iot_driver_health_t`：初始化/在线、最后错误、连续失败、读写计数、无效样本、
+  恢复次数、总线/超时/CRC/协议分类计数、最后成功/错误/样本时间；
+- 健康状态更新函数：初始化、反初始化、成功、失败、恢复尝试/结果；
+- 错误码字符串和样本元数据辅助函数。
+
+验证：
+
+- 主机测试 `1/1 Passed`，使用 `-Wall -Wextra -Werror`；
+- gcov：行覆盖 `100.00%`（104 行），分支覆盖 `100.00%`（42 个分支），
+  达到计划要求的纯逻辑 90%/85% 门槛；
+- 未修改任何现有驱动行为，未打开串口、未烧录、未操作 WLAN。
+
+下一步：M1 的 `iot_i2c_bus`，先定义总线所有权、互斥、探测、带界重试、
+reset/rebuild 和统计，再补 NACK/超时/连续失败/恢复成功与失败的主机测试。

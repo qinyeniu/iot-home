@@ -1,6 +1,6 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-11-14 08:15（Asia/Shanghai）
+更新时间：2026-11-14 08:18（Asia/Shanghai）
 事实来源：`docs/HANDOFF_2026-11-14.md`、`docs/HANDOFF/_2026-11-14.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
@@ -18,8 +18,9 @@
 - 提交后配网 AP 消失，114 个日志文件脱敏扫描通过；
 - `CU_0D84` 下云端 `on/off` ACK 和 telemetry 均 PASS，COM6 同时确认
   命令转发与 `cluster=0x0006` 状态回报；
-- 公网后端 `/api/health=healthy`，设备列表包含在线的
-  `gw-001-zb-c49d` 和 `gw-001-gw-001`。
+- 08:08 公网后端 `/api/health=healthy`，设备列表包含在线的
+  `gw-001-zb-c49d` 和 `gw-001-gw-001`；08:12 起 API 反代持续返回 502。
+- 4 小时双串口稳定性采集已启动，COM6 网关和 COM7 节点 B 均在正常输出。
 
 结论：**配网与正常联网里程碑已功能完成，项目进入稳定性观察和工程加固阶段。**
 
@@ -27,22 +28,27 @@
 
 按优先级排列：
 
-1. **P0：`CU_0D84` 2-4 小时稳定性尚未完成**
-   - 需要持续观察 Wi-Fi 重连、MQTT、telemetry、云端命令和 Zigbee 入网；
-   - `/api/devices` 曾首次 12 秒超时，30 秒重试约 9 秒成功，需要关注后端延迟。
-2. **P1：严格 `CompleteFlow` 在换信道后的第二次测试仍不稳定**
+1. **P0：`CU_0D84` 4 小时稳定性采集进行中**
+   - 双串口采集 PID `28512`，08:14 启动，目标时长 14400 秒；
+   - COM6/COM7 已恢复输出，尚需结束后分析 Wi-Fi/MQTT/Zigbee/资源异常。
+2. **P0：公网 API 当前 502，backend 不可用**
+   - 22/8000/3000 端口均可达，但 8000 的 `/`、`/docs`、`/api/health`、
+     `/api/devices` 全部 502；
+   - 网关 MQTT telemetry 正常，问题定位在反代后的 backend；
+   - 当前无可用 SSH 凭据，需临时维护窗口检查/重启 backend 容器。
+3. **P1：严格 `CompleteFlow` 在换信道后的第二次测试仍不稳定**
    - `TEST_EXPIRED` 根因尚未确认；
    - 单次 `Commit` 入口已通过硬件验证，可作为当前可靠路径；
    - 后续应决定修复根因，还是将单次提交正式定义为产品配网流程。
-3. **P0：公网 MQTT 安全尚未收口**
+4. **P0：公网 MQTT 安全尚未收口**
    - 关闭匿名、账号迁移、ACL、跨设备隔离和回退验证尚未部署；
    - TLS/WSS、证书和 VPN 仍需用户在场维护窗口。
-4. **P0：网关主动下行 APS 资源问题未根治**
+5. **P0：网关主动下行 APS 资源问题未根治**
    - 历史 4 小时观察为 DEGRADED，出现 `ESP_ERR_NO_MEM`；
    - 需要硬件长测定位 ZBOSS APS 资源、rejoin 和周期 QUERY 的关系。
-5. **P1：应用分区余量紧张**
+6. **P1：应用分区余量紧张**
    - 新功能必须先构建评估，不能继续无预算叠加。
-6. **P1：计划、Aegis 勾选和仓库工作区仍有漂移**
+7. **P1：计划、Aegis 勾选和仓库工作区仍有漂移**
    - 本轮已更新当前计划；Aegis 旧计划仍保留历史勾选状态；
    - 大量未跟踪测试日志和备份需要后续分类归档，不做批量清理。
 
@@ -50,9 +56,9 @@
 
 #### 阶段 0：`CU_0D84` 稳定性与外网回归（立即）
 
-1. 执行 2-4 小时网络/MQTT/Zigbee 被动观察；
-2. 周期性云端 `on/off`，核对 ACK、telemetry 和 COM6 转发；
-3. 周期检查 `/api/health`、`/api/devices` 和设备在线时间；
+1. 等待 4 小时双串口采集结束并运行 `analyze_long_test.py`；
+2. 先恢复 backend 502，再继续 `/api/health`、`/api/devices` 和设备在线验证；
+3. 串口采集结束后单独运行云端 `on/off`，核对 ACK、telemetry 和 COM6 转发；
 4. 记录 Wi-Fi 重连、MQTT 重连、Zigbee rejoin 和 API 慢请求。
 
 #### 阶段 1：配网流程收口

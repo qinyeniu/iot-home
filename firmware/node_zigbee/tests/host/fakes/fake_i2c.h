@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -16,6 +17,19 @@ typedef enum {
 void fake_i2c_reset(void);
 void fake_i2c_set_profile(fake_i2c_profile_t profile);
 i2c_master_bus_handle_t fake_i2c_bus(void);
+
+void fake_i2c_set_new_bus_error(esp_err_t err);
+void fake_i2c_set_new_bus_null_handle(bool enabled);
+void fake_i2c_set_del_bus_error(esp_err_t err);
+void fake_i2c_set_reset_bus_error(esp_err_t err);
+void fake_i2c_set_probe_error(esp_err_t err);
+uint32_t fake_i2c_new_bus_count(void);
+uint32_t fake_i2c_del_bus_count(void);
+uint32_t fake_i2c_reset_bus_count(void);
+uint32_t fake_i2c_probe_count(void);
+const i2c_master_bus_config_t *fake_i2c_last_bus_config(void);
+uint16_t fake_i2c_last_probe_address(void);
+int fake_i2c_last_probe_timeout_ms(void);
 
 void fake_i2c_set_bmp280_chip_id(uint8_t chip_id);
 void fake_i2c_set_bmp280_calibration(const uint8_t calibration[24]);

@@ -17,6 +17,18 @@ struct i2c_master_dev_t {
 static struct i2c_master_bus_t s_bus;
 static struct i2c_master_dev_t s_devices[FAKE_I2C_MAX_DEVICES];
 static size_t s_device_count;
+static i2c_master_bus_config_t s_last_bus_config;
+static esp_err_t s_new_bus_error;
+static bool s_new_bus_null_handle;
+static esp_err_t s_del_bus_error;
+static esp_err_t s_reset_bus_error;
+static esp_err_t s_probe_error;
+static uint32_t s_new_bus_count;
+static uint32_t s_del_bus_count;
+static uint32_t s_reset_bus_count;
+static uint32_t s_probe_count;
+static uint16_t s_last_probe_address;
+static int s_last_probe_timeout_ms;
 
 static fake_i2c_profile_t s_profile;
 static uint8_t s_bmp280_chip_id;
@@ -46,6 +58,18 @@ static void copy_min(uint8_t *dst, size_t dst_len, const uint8_t *src,
 void fake_i2c_reset(void)
 {
     s_device_count = 0U;
+    memset(&s_last_bus_config, 0, sizeof(s_last_bus_config));
+    s_new_bus_error = ESP_OK;
+    s_new_bus_null_handle = false;
+    s_del_bus_error = ESP_OK;
+    s_reset_bus_error = ESP_OK;
+    s_probe_error = ESP_OK;
+    s_new_bus_count = 0U;
+    s_del_bus_count = 0U;
+    s_reset_bus_count = 0U;
+    s_probe_count = 0U;
+    s_last_probe_address = 0U;
+    s_last_probe_timeout_ms = 0;
     s_profile = FAKE_I2C_PROFILE_NONE;
     s_bmp280_chip_id = 0x58U;
     memset(s_bmp280_calibration, 0, sizeof(s_bmp280_calibration));
@@ -69,6 +93,116 @@ void fake_i2c_set_profile(fake_i2c_profile_t profile)
 i2c_master_bus_handle_t fake_i2c_bus(void)
 {
     return &s_bus;
+}
+
+void fake_i2c_set_new_bus_error(esp_err_t err)
+{
+    s_new_bus_error = err;
+}
+
+void fake_i2c_set_new_bus_null_handle(bool enabled)
+{
+    s_new_bus_null_handle = enabled;
+}
+
+void fake_i2c_set_del_bus_error(esp_err_t err)
+{
+    s_del_bus_error = err;
+}
+
+void fake_i2c_set_reset_bus_error(esp_err_t err)
+{
+    s_reset_bus_error = err;
+}
+
+void fake_i2c_set_probe_error(esp_err_t err)
+{
+    s_probe_error = err;
+}
+
+uint32_t fake_i2c_new_bus_count(void)
+{
+    return s_new_bus_count;
+}
+
+uint32_t fake_i2c_del_bus_count(void)
+{
+    return s_del_bus_count;
+}
+
+uint32_t fake_i2c_reset_bus_count(void)
+{
+    return s_reset_bus_count;
+}
+
+uint32_t fake_i2c_probe_count(void)
+{
+    return s_probe_count;
+}
+
+const i2c_master_bus_config_t *fake_i2c_last_bus_config(void)
+{
+    return &s_last_bus_config;
+}
+
+uint16_t fake_i2c_last_probe_address(void)
+{
+    return s_last_probe_address;
+}
+
+int fake_i2c_last_probe_timeout_ms(void)
+{
+    return s_last_probe_timeout_ms;
+}
+
+esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config,
+                             i2c_master_bus_handle_t *ret_bus_handle)
+{
+    if (bus_config == NULL || ret_bus_handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_new_bus_count;
+    s_last_bus_config = *bus_config;
+    if (s_new_bus_error != ESP_OK) {
+        return s_new_bus_error;
+    }
+
+    *ret_bus_handle = s_new_bus_null_handle ? NULL : &s_bus;
+    return ESP_OK;
+}
+
+esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus_handle)
+{
+    if (bus_handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_del_bus_count;
+    return s_del_bus_error;
+}
+
+esp_err_t i2c_master_bus_reset(i2c_master_bus_handle_t bus_handle)
+{
+    if (bus_handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_reset_bus_count;
+    return s_reset_bus_error;
+}
+
+esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus_handle,
+                           uint16_t address, int xfer_timeout_ms)
+{
+    if (bus_handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_probe_count;
+    s_last_probe_address = address;
+    s_last_probe_timeout_ms = xfer_timeout_ms;
+    return s_probe_error;
 }
 
 void fake_i2c_set_bmp280_chip_id(uint8_t chip_id)

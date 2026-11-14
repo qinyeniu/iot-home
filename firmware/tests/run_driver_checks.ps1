@@ -25,6 +25,10 @@ Invoke-Checked "iot_sensor_core host tests" {
     & (Join-Path $repoRoot "firmware\common\iot_sensor_core\test\run_host_test.ps1")
 }
 
+Invoke-Checked "iot_i2c_bus host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_i2c_bus\test\run_host_test.ps1")
+}
+
 Invoke-Checked "node_zigbee host tests" {
     & (Join-Path $repoRoot "firmware\node_zigbee\tests\host\run_host_tests.ps1")
 }

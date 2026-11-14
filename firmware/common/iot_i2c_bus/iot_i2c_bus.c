@@ -1,0 +1,154 @@
+#include "iot_i2c_bus.h"
+
+#include <string.h>
+
+static bool iot_i2c_bus_config_valid(const iot_i2c_bus_config_t *config)
+{
+    if (config->port < -1) {
+        return false;
+    }
+    if (config->sda_gpio < 0 || config->scl_gpio < 0 ||
+        config->sda_gpio == config->scl_gpio) {
+        return false;
+    }
+    if (config->scl_speed_hz < IOT_I2C_BUS_MIN_SCL_HZ ||
+        config->scl_speed_hz > IOT_I2C_BUS_MAX_SCL_HZ) {
+        return false;
+    }
+    return true;
+}
+
+static bool iot_i2c_bus_ready(const iot_i2c_bus_t *bus)
+{
+    return bus->initialized && bus->handle != NULL;
+}
+
+esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
+                           const iot_i2c_bus_config_t *config)
+{
+    i2c_master_bus_config_t hal_config = {0};
+    i2c_master_bus_handle_t handle = NULL;
+    esp_err_t err;
+
+    if (bus == NULL || config == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (bus->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    memset(bus, 0, sizeof(*bus));
+    bus->config = *config;
+    if (!iot_i2c_bus_config_valid(config)) {
+        ++bus->stats.init_fail;
+        bus->last_error = ESP_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    hal_config.i2c_port = (i2c_port_num_t)config->port;
+    hal_config.sda_io_num = (gpio_num_t)config->sda_gpio;
+    hal_config.scl_io_num = (gpio_num_t)config->scl_gpio;
+    hal_config.clk_source = I2C_CLK_SRC_DEFAULT;
+    hal_config.glitch_ignore_cnt = IOT_I2C_BUS_GLITCH_IGNORE_CNT;
+    hal_config.intr_priority = 0;
+    hal_config.trans_queue_depth = 0;
+    hal_config.flags.enable_internal_pullup =
+        config->enable_internal_pullup ? 1U : 0U;
+    hal_config.flags.allow_pd = 0;
+
+    err = i2c_new_master_bus(&hal_config, &handle);
+    if (err == ESP_OK && handle == NULL) {
+        err = ESP_FAIL;
+    }
+    if (err != ESP_OK) {
+        ++bus->stats.init_fail;
+        bus->last_error = err;
+        return err;
+    }
+
+    bus->handle = handle;
+    bus->initialized = true;
+    ++bus->stats.init_ok;
+    bus->last_error = ESP_OK;
+    return ESP_OK;
+}
+
+esp_err_t iot_i2c_bus_probe(iot_i2c_bus_t *bus, uint8_t address,
+                            int timeout_ms)
+{
+    esp_err_t err;
+
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!iot_i2c_bus_ready(bus)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (address > 0x7FU) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (timeout_ms < 0 || timeout_ms > IOT_I2C_BUS_MAX_TIMEOUT_MS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (timeout_ms == 0) {
+        timeout_ms = IOT_I2C_BUS_DEFAULT_TIMEOUT_MS;
+    }
+
+    ++bus->stats.probe_count;
+    err = i2c_master_probe(bus->handle, address, timeout_ms);
+    if (err == ESP_OK) {
+        ++bus->stats.probe_ok;
+    } else if (err == ESP_ERR_NOT_FOUND) {
+        ++bus->stats.probe_nack;
+    } else if (err == ESP_ERR_TIMEOUT) {
+        ++bus->stats.probe_timeout;
+    } else {
+        ++bus->stats.probe_error;
+    }
+    bus->last_error = err;
+    return err;
+}
+
+esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus)
+{
+    esp_err_t err;
+
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!bus->initialized) {
+        return ESP_OK;
+    }
+    if (bus->handle == NULL) {
+        bus->initialized = false;
+        return ESP_OK;
+    }
+
+    err = i2c_del_master_bus(bus->handle);
+    if (err != ESP_OK) {
+        ++bus->stats.deinit_fail;
+        bus->last_error = err;
+        return err;
+    }
+
+    bus->handle = NULL;
+    bus->initialized = false;
+    ++bus->stats.deinit_ok;
+    bus->last_error = ESP_OK;
+    return ESP_OK;
+}
+
+esp_err_t iot_i2c_bus_get_health(const iot_i2c_bus_t *bus,
+                                 iot_i2c_bus_health_t *health)
+{
+    if (bus == NULL || health == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    memset(health, 0, sizeof(*health));
+    health->initialized = bus->initialized;
+    health->bus_ready = iot_i2c_bus_ready(bus);
+    health->last_error = bus->last_error;
+    health->stats = bus->stats;
+    return ESP_OK;
+}

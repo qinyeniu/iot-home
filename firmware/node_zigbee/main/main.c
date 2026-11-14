@@ -24,6 +24,8 @@
 #include "nwk/esp_zigbee_nwk.h"
 #include "aps/esp_zigbee_aps.h"
 #include "driver/i2c_master.h"
+#include "iot_i2c_bus.h"
+#include "iot_sensor_aht21.h"
 #include "driver/gpio.h"
 #include "bmp280.h"
 #include "ens160.h"
@@ -45,6 +47,7 @@
 
 #define AHT20_ADDR              0x38
 #define BH1750_ADDR             0x23
+#define AHT20_USE_DRIVER        1
 
 #define AHT20_STATUS_BUSY       0x80
 #define AHT20_STATUS_CALIBRATED 0x08
@@ -440,7 +443,12 @@ static uint32_t s_report_rounds = 0;
 static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
+#if AHT20_USE_DRIVER
+static iot_i2c_bus_t s_aht_bus;
+static iot_aht21_handle_t s_aht21 = NULL;
+#else
 static i2c_master_dev_handle_t s_aht20_dev = NULL;
+#endif
 static i2c_master_dev_handle_t s_bh1750_dev = NULL;
 static bmp280_handle_t s_bmp280 = NULL;
 static ens160_handle_t s_ens160 = NULL;
@@ -459,6 +467,24 @@ static void i2c_sensor_bus_deinit(void)
 {
     esp_err_t err;
 
+#if AHT20_USE_DRIVER
+    if (s_aht21 != NULL) {
+        err = iot_aht21_deinit(s_aht21);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C: remove AHT21 driver failed: %s",
+                     esp_err_to_name(err));
+        }
+        s_aht21 = NULL;
+    }
+
+    if (s_aht_bus.initialized || s_aht_bus.handle != NULL) {
+        err = iot_i2c_bus_deinit(&s_aht_bus);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C: detach AHT21 bus failed: %s",
+                     esp_err_to_name(err));
+        }
+    }
+#else
     if (s_aht20_dev != NULL) {
         err = i2c_master_bus_rm_device(s_aht20_dev);
         if (err == ESP_OK) {
@@ -467,6 +493,7 @@ static void i2c_sensor_bus_deinit(void)
             ESP_LOGE(TAG, "I2C: remove AHT20 device failed: %s", esp_err_to_name(err));
         }
     }
+#endif
 
     if (s_bh1750_dev != NULL) {
         err = i2c_master_bus_rm_device(s_bh1750_dev);
@@ -499,11 +526,16 @@ static esp_err_t i2c_sensor_bus_init(void)
         .trans_queue_depth = 0,
         .flags.enable_internal_pullup = true,
     };
-    i2c_device_config_t aht20_config = {
-        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = AHT20_ADDR,
+#if AHT20_USE_DRIVER
+    iot_i2c_bus_config_t aht_bus_config = {
+        .port = I2C_NUM_0,
+        .sda_gpio = I2C_SDA_PIN,
+        .scl_gpio = I2C_SCL_PIN,
         .scl_speed_hz = I2C_FREQ_HZ,
+        .max_retries = 2,
+        .enable_internal_pullup = true,
     };
+#endif
     i2c_device_config_t bh1750_config = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
         .device_address = BH1750_ADDR,
@@ -522,12 +554,26 @@ static esp_err_t i2c_sensor_bus_init(void)
         return err;
     }
 
+#if AHT20_USE_DRIVER
+    err = iot_i2c_bus_attach(&s_aht_bus, s_i2c_bus, &aht_bus_config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2C: attach AHT21 bus failed: %s", esp_err_to_name(err));
+        i2c_sensor_bus_deinit();
+        return err;
+    }
+#else
+    i2c_device_config_t aht20_config = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = AHT20_ADDR,
+        .scl_speed_hz = I2C_FREQ_HZ,
+    };
     err = i2c_master_bus_add_device(s_i2c_bus, &aht20_config, &s_aht20_dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: add AHT20 failed: %s", esp_err_to_name(err));
         i2c_sensor_bus_deinit();
         return err;
     }
+#endif
 
     err = i2c_master_bus_add_device(s_i2c_bus, &bh1750_config, &s_bh1750_dev);
     if (err != ESP_OK) {
@@ -541,7 +587,11 @@ static esp_err_t i2c_sensor_bus_init(void)
 
 static bool i2c_sensor_bus_ready(void)
 {
+#if AHT20_USE_DRIVER
+    return s_i2c_bus != NULL && s_aht_bus.initialized && s_bh1750_dev != NULL;
+#else
     return s_i2c_bus != NULL && s_aht20_dev != NULL && s_bh1750_dev != NULL;
+#endif
 }
 
 static esp_err_t i2c_sensor_bus_rebuild(const char *reason)
@@ -577,6 +627,62 @@ static void i2c_maybe_recover_bus(const char *sensor, esp_err_t err)
 
 // ==================== AHT20 ====================
 
+#if AHT20_USE_DRIVER
+static bool aht20_init(void)
+{
+    iot_aht21_config_t config = {
+        .bus = &s_aht_bus,
+        .address = AHT20_ADDR,
+        .scl_speed_hz = I2C_FREQ_HZ,
+        .timeout_ms = I2C_TIMEOUT_MS,
+    };
+    esp_err_t err;
+
+    if (s_aht21 != NULL) {
+        err = iot_aht21_recover(s_aht21);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "AHT21: driver recover failed: %s",
+                     esp_err_to_name(err));
+            return false;
+        }
+        ESP_LOGI(TAG, "AHT21: driver recovered");
+        return true;
+    }
+
+    err = iot_aht21_init(&config, &s_aht21);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "AHT21: driver init failed: %s", esp_err_to_name(err));
+        return false;
+    }
+
+    ESP_LOGI(TAG, "AHT21: driver ready (addr=0x%02x)", AHT20_ADDR);
+    return true;
+}
+
+static sensor_read_status_t aht20_read(float *temp, float *hum)
+{
+    iot_aht21_sample_t sample;
+    esp_err_t err;
+
+    if (s_aht21 == NULL) {
+        return SENSOR_READ_BUS_ERROR;
+    }
+
+    err = iot_aht21_read(s_aht21, &sample);
+    if (err == ESP_OK) {
+        *temp = sample.temperature_c;
+        *hum = sample.humidity_pct;
+        return SENSOR_READ_OK;
+    }
+    if (err == ESP_ERR_INVALID_CRC || err == ESP_ERR_INVALID_RESPONSE) {
+        ESP_LOGW(TAG, "AHT21: invalid sample: %s", esp_err_to_name(err));
+        return SENSOR_READ_INVALID;
+    }
+
+    ESP_LOGW(TAG, "AHT21: read failed: %s", esp_err_to_name(err));
+    return SENSOR_READ_BUS_ERROR;
+}
+#else
 static bool aht20_init(void)
 {
     uint8_t init_cmd[] = {0xBE, 0x08, 0x00};
@@ -674,6 +780,7 @@ static sensor_read_status_t aht20_read(float *temp, float *hum)
     *hum = measured_hum;
     return SENSOR_READ_OK;
 }
+#endif
 
 // ==================== BH1750 ====================
 

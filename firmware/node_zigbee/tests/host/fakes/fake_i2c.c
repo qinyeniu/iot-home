@@ -24,6 +24,9 @@ static bool s_new_bus_null_handle;
 static esp_err_t s_del_bus_error;
 static esp_err_t s_reset_bus_error;
 static esp_err_t s_probe_error;
+static esp_err_t s_add_device_error;
+static bool s_add_device_null_handle;
+static esp_err_t s_remove_device_error;
 static uint32_t s_new_bus_count;
 static uint32_t s_del_bus_count;
 static uint32_t s_reset_bus_count;
@@ -45,6 +48,8 @@ static bool s_transmit_receive_script_active;
 static uint32_t s_transmit_count;
 static uint32_t s_receive_count;
 static uint32_t s_transmit_receive_count;
+static uint32_t s_add_device_count;
+static uint32_t s_remove_device_count;
 
 static fake_i2c_profile_t s_profile;
 static uint8_t s_bmp280_chip_id;
@@ -80,6 +85,9 @@ void fake_i2c_reset(void)
     s_del_bus_error = ESP_OK;
     s_reset_bus_error = ESP_OK;
     s_probe_error = ESP_OK;
+    s_add_device_error = ESP_OK;
+    s_add_device_null_handle = false;
+    s_remove_device_error = ESP_OK;
     s_new_bus_count = 0U;
     s_del_bus_count = 0U;
     s_reset_bus_count = 0U;
@@ -98,6 +106,8 @@ void fake_i2c_reset(void)
     s_transmit_count = 0U;
     s_receive_count = 0U;
     s_transmit_receive_count = 0U;
+    s_add_device_count = 0U;
+    s_remove_device_count = 0U;
     s_profile = FAKE_I2C_PROFILE_NONE;
     s_bmp280_chip_id = 0x58U;
     memset(s_bmp280_calibration, 0, sizeof(s_bmp280_calibration));
@@ -146,6 +156,21 @@ void fake_i2c_set_reset_bus_error(esp_err_t err)
 void fake_i2c_set_probe_error(esp_err_t err)
 {
     s_probe_error = err;
+}
+
+void fake_i2c_set_add_device_error(esp_err_t err)
+{
+    s_add_device_error = err;
+}
+
+void fake_i2c_set_add_device_null_handle(bool enabled)
+{
+    s_add_device_null_handle = enabled;
+}
+
+void fake_i2c_set_remove_device_error(esp_err_t err)
+{
+    s_remove_device_error = err;
 }
 
 uint32_t fake_i2c_new_bus_count(void)
@@ -254,6 +279,16 @@ uint32_t fake_i2c_transmit_receive_count(void)
     return s_transmit_receive_count;
 }
 
+uint32_t fake_i2c_add_device_count(void)
+{
+    return s_add_device_count;
+}
+
+uint32_t fake_i2c_remove_device_count(void)
+{
+    return s_remove_device_count;
+}
+
 esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config,
                              i2c_master_bus_handle_t *ret_bus_handle)
 {
@@ -359,9 +394,20 @@ esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus_handle,
                                     const i2c_device_config_t *dev_config,
                                     i2c_master_dev_handle_t *dev_handle)
 {
-    if (bus_handle == NULL || dev_config == NULL || dev_handle == NULL ||
-        s_device_count >= FAKE_I2C_MAX_DEVICES) {
+    if (bus_handle == NULL || dev_config == NULL || dev_handle == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_add_device_count;
+    if (s_add_device_error != ESP_OK) {
+        return s_add_device_error;
+    }
+    if (s_device_count >= FAKE_I2C_MAX_DEVICES) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_add_device_null_handle) {
+        *dev_handle = NULL;
+        return ESP_OK;
     }
 
     s_devices[s_device_count].address = dev_config->device_address;
@@ -372,7 +418,12 @@ esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus_handle,
 
 esp_err_t i2c_master_bus_rm_device(i2c_master_dev_handle_t dev_handle)
 {
-    return dev_handle != NULL ? ESP_OK : ESP_ERR_INVALID_ARG;
+    if (dev_handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++s_remove_device_count;
+    return s_remove_device_error;
 }
 
 esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev_handle,

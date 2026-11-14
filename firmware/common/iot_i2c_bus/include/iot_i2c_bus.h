@@ -16,6 +16,7 @@ extern "C" {
 #define IOT_I2C_BUS_MAX_SCL_HZ          400000U
 #define IOT_I2C_BUS_GLITCH_IGNORE_CNT   7U
 #define IOT_I2C_BUS_MAX_RETRIES         5U
+#define IOT_I2C_BUS_MAX_DEVICES         8U
 
 typedef struct {
     int port;
@@ -49,11 +50,20 @@ typedef struct {
     uint32_t write_read_retries;
     uint32_t retries;
     uint32_t timeouts;
+    uint32_t device_add_ok;
+    uint32_t device_add_fail;
+    uint32_t device_remove_ok;
+    uint32_t device_remove_fail;
+    uint32_t reset_ok;
+    uint32_t reset_fail;
+    uint32_t rebuild_ok;
+    uint32_t rebuild_fail;
 } iot_i2c_bus_stats_t;
 
 typedef struct {
     bool initialized;
     bool bus_ready;
+    uint8_t device_count;
     esp_err_t last_error;
     iot_i2c_bus_stats_t stats;
 } iot_i2c_bus_health_t;
@@ -62,6 +72,8 @@ typedef struct {
     i2c_master_bus_handle_t handle;
     iot_i2c_bus_config_t config;
     iot_i2c_bus_stats_t stats;
+    i2c_master_dev_handle_t devices[IOT_I2C_BUS_MAX_DEVICES];
+    uint8_t device_count;
     esp_err_t last_error;
     bool initialized;
 } iot_i2c_bus_t;
@@ -103,7 +115,22 @@ esp_err_t iot_i2c_bus_write_read(iot_i2c_bus_t *bus,
                                  size_t write_len, uint8_t *read_data,
                                  size_t read_len, int timeout_ms);
 
-/* 释放总线。未初始化时返回 ESP_OK；删除失败时保留句柄供重试。 */
+/* 注册设备。成功后设备句柄由总线组件跟踪；失败时不返回句柄。 */
+esp_err_t iot_i2c_bus_add_device(iot_i2c_bus_t *bus,
+                                 const i2c_device_config_t *config,
+                                 i2c_master_dev_handle_t *device);
+
+/* 移除已注册设备。删除失败时保留注册项供重试。 */
+esp_err_t iot_i2c_bus_remove_device(iot_i2c_bus_t *bus,
+                                    i2c_master_dev_handle_t device);
+
+/* 复位总线，不删除设备句柄。 */
+esp_err_t iot_i2c_bus_reset(iot_i2c_bus_t *bus);
+
+/* 重建总线。要求当前没有已注册设备；失败时状态可诊断且可重新 init。 */
+esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus);
+
+/* 释放总线和所有已注册设备。删除失败时保留句柄供重试。 */
 esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus);
 
 esp_err_t iot_i2c_bus_get_health(const iot_i2c_bus_t *bus,

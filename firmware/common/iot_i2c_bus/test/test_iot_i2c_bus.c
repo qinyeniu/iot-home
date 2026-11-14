@@ -48,6 +48,17 @@ static i2c_master_dev_handle_t add_fake_device(iot_i2c_bus_t *bus)
     return dev;
 }
 
+static i2c_device_config_t device_config(uint8_t address)
+{
+    i2c_device_config_t config = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = address,
+        .scl_speed_hz = 100000U,
+    };
+
+    return config;
+}
+
 static void test_init_validation(void)
 {
     iot_i2c_bus_t bus;
@@ -262,6 +273,8 @@ static void test_health_snapshot(void)
     iot_i2c_bus_t bus;
     iot_i2c_bus_config_t config = valid_config();
     iot_i2c_bus_health_t health;
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
 
     reset_bus(&bus);
     CHECK(iot_i2c_bus_get_health(NULL, &health) == ESP_ERR_INVALID_ARG);
@@ -269,9 +282,11 @@ static void test_health_snapshot(void)
 
     CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
     CHECK(iot_i2c_bus_probe(&bus, 0x76U, 100) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
     CHECK(iot_i2c_bus_get_health(&bus, &health) == ESP_OK);
     CHECK(health.initialized);
     CHECK(health.bus_ready);
+    CHECK(health.device_count == 1U);
     CHECK(health.last_error == ESP_OK);
     CHECK(health.stats.probe_count == 1U);
     CHECK(health.stats.probe_ok == 1U);
@@ -495,6 +510,310 @@ static void test_io_argument_validation(void)
     CHECK(fake_i2c_transmit_count() == 1U);
 }
 
+static void test_device_registry_add_remove(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    iot_i2c_bus_health_t health;
+    i2c_master_dev_handle_t dev1 = NULL;
+    i2c_master_dev_handle_t dev2 = NULL;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+
+    CHECK(iot_i2c_bus_add_device(NULL, &dev_config, &dev1) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_add_device(&bus, NULL, &dev1) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, NULL) ==
+          ESP_ERR_INVALID_ARG);
+
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev1) == ESP_OK);
+    CHECK(dev1 != NULL);
+    CHECK(bus.device_count == 1U);
+    CHECK(bus.stats.device_add_ok == 1U);
+    CHECK(iot_i2c_bus_get_health(&bus, &health) == ESP_OK);
+    CHECK(health.device_count == 1U);
+
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev2) == ESP_OK);
+    CHECK(bus.device_count == 2U);
+    CHECK(bus.stats.device_add_ok == 2U);
+
+    CHECK(iot_i2c_bus_remove_device(NULL, dev1) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_remove_device(&bus, NULL) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_remove_device(&bus, dev1) == ESP_OK);
+    CHECK(bus.device_count == 1U);
+    CHECK(bus.stats.device_remove_ok == 1U);
+
+    CHECK(iot_i2c_bus_remove_device(&bus, dev1) == ESP_ERR_NOT_FOUND);
+    CHECK(bus.stats.device_remove_fail == 1U);
+    CHECK(iot_i2c_bus_remove_device(&bus, dev2) == ESP_OK);
+    CHECK(bus.device_count == 0U);
+}
+
+static void test_device_registry_validation_and_capacity(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+    uint8_t i;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+
+    dev_config.device_address = 0x80U;
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) ==
+          ESP_ERR_INVALID_ARG);
+    dev_config = device_config(0x76U);
+    dev_config.dev_addr_length = (i2c_addr_bit_len_t)1;
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) ==
+          ESP_ERR_INVALID_ARG);
+    dev_config = device_config(0x76U);
+    dev_config.scl_speed_hz = IOT_I2C_BUS_MIN_SCL_HZ - 1U;
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) ==
+          ESP_ERR_INVALID_ARG);
+    dev_config.scl_speed_hz = IOT_I2C_BUS_MAX_SCL_HZ + 1U;
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(bus.stats.device_add_fail == 4U);
+    CHECK(fake_i2c_add_device_count() == 0U);
+
+    dev_config = device_config(0x76U);
+    for (i = 0U; i < IOT_I2C_BUS_MAX_DEVICES; ++i) {
+        CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
+    }
+    CHECK(bus.device_count == IOT_I2C_BUS_MAX_DEVICES);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) ==
+          ESP_ERR_NO_MEM);
+    CHECK(bus.stats.device_add_fail == 5U);
+}
+
+static void test_device_add_failure_is_not_registered(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev = NULL;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_i2c_set_add_device_error(ESP_ERR_NO_MEM);
+
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) ==
+          ESP_ERR_NO_MEM);
+    CHECK(dev == NULL);
+    CHECK(bus.device_count == 0U);
+    CHECK(bus.stats.device_add_fail == 1U);
+    CHECK(bus.last_error == ESP_ERR_NO_MEM);
+}
+
+static void test_device_add_null_handle_is_rejected(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev = NULL;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_i2c_set_add_device_null_handle(true);
+
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_FAIL);
+    CHECK(dev == NULL);
+    CHECK(bus.device_count == 0U);
+    CHECK(bus.stats.device_add_fail == 1U);
+}
+
+static void test_remove_device_hal_failure_keeps_registration(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
+    fake_i2c_set_remove_device_error(ESP_FAIL);
+
+    CHECK(iot_i2c_bus_remove_device(&bus, dev) == ESP_FAIL);
+    CHECK(bus.device_count == 1U);
+    CHECK(bus.stats.device_remove_fail == 1U);
+    CHECK(bus.last_error == ESP_FAIL);
+}
+
+static void test_lifecycle_calls_require_ready_bus(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_t empty_bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+    i2c_master_dev_handle_t unused_dev = NULL;
+
+    reset_bus(&bus);
+    memset(&empty_bus, 0, sizeof(empty_bus));
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
+
+    CHECK(iot_i2c_bus_add_device(&empty_bus, &dev_config, &unused_dev) ==
+          ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_remove_device(&empty_bus, dev) ==
+          ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_reset(&empty_bus) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_rebuild(&empty_bus) == ESP_ERR_INVALID_STATE);
+}
+
+static void test_rebuild_null_and_null_handle(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    CHECK(iot_i2c_bus_rebuild(NULL) == ESP_ERR_INVALID_ARG);
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_i2c_set_new_bus_null_handle(true);
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_FAIL);
+    CHECK(!bus.initialized);
+    CHECK(bus.handle == NULL);
+    CHECK(bus.stats.rebuild_fail == 1U);
+}
+
+static void test_deinit_removes_devices_and_retries(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev1;
+    i2c_master_dev_handle_t dev2;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev1) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev2) == ESP_OK);
+    fake_i2c_set_remove_device_error(ESP_FAIL);
+
+    CHECK(iot_i2c_bus_deinit(&bus) == ESP_FAIL);
+    CHECK(bus.initialized);
+    CHECK(bus.device_count == 2U);
+    CHECK(bus.stats.deinit_fail == 1U);
+
+    fake_i2c_set_remove_device_error(ESP_OK);
+    CHECK(iot_i2c_bus_deinit(&bus) == ESP_OK);
+    CHECK(!bus.initialized);
+    CHECK(bus.handle == NULL);
+    CHECK(bus.device_count == 0U);
+    CHECK(bus.stats.deinit_ok == 1U);
+    CHECK(fake_i2c_remove_device_count() == 3U);
+}
+
+static void test_reset_success_and_failure(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_t empty_bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    memset(&empty_bus, 0, sizeof(empty_bus));
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
+
+    CHECK(iot_i2c_bus_reset(NULL) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_reset(&empty_bus) == ESP_ERR_INVALID_STATE);
+    CHECK(fake_i2c_reset_bus_count() == 0U);
+
+    CHECK(iot_i2c_bus_reset(&bus) == ESP_OK);
+    CHECK(bus.stats.reset_ok == 1U);
+    CHECK(bus.device_count == 1U);
+    CHECK(fake_i2c_reset_bus_count() == 1U);
+
+    fake_i2c_set_reset_bus_error(ESP_FAIL);
+    CHECK(iot_i2c_bus_reset(&bus) == ESP_FAIL);
+    CHECK(bus.stats.reset_fail == 1U);
+    CHECK(bus.last_error == ESP_FAIL);
+}
+
+static void test_rebuild_requires_no_devices(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
+
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_ERR_INVALID_STATE);
+    CHECK(bus.initialized);
+    CHECK(bus.device_count == 1U);
+    CHECK(bus.stats.rebuild_fail == 1U);
+    CHECK(fake_i2c_del_bus_count() == 0U);
+    CHECK(fake_i2c_new_bus_count() == 1U);
+}
+
+static void test_rebuild_success(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_OK);
+    CHECK(bus.initialized);
+    CHECK(bus.handle != NULL);
+    CHECK(bus.device_count == 0U);
+    CHECK(bus.stats.rebuild_ok == 1U);
+    CHECK(bus.config.sda_gpio == 2);
+    CHECK(fake_i2c_del_bus_count() == 1U);
+    CHECK(fake_i2c_new_bus_count() == 2U);
+}
+
+static void test_rebuild_delete_failure_keeps_state(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_i2c_set_del_bus_error(ESP_FAIL);
+
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_FAIL);
+    CHECK(bus.initialized);
+    CHECK(bus.handle != NULL);
+    CHECK(bus.stats.rebuild_fail == 1U);
+    CHECK(fake_i2c_del_bus_count() == 1U);
+    CHECK(fake_i2c_new_bus_count() == 1U);
+}
+
+static void test_rebuild_create_failure_can_reinit(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_i2c_set_new_bus_error(ESP_ERR_NO_MEM);
+
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_ERR_NO_MEM);
+    CHECK(!bus.initialized);
+    CHECK(bus.handle == NULL);
+    CHECK(bus.stats.rebuild_fail == 1U);
+    CHECK(bus.last_error == ESP_ERR_NO_MEM);
+    CHECK(fake_i2c_del_bus_count() == 1U);
+    CHECK(fake_i2c_new_bus_count() == 2U);
+
+    fake_i2c_set_new_bus_error(ESP_OK);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(bus.initialized);
+    CHECK(fake_i2c_new_bus_count() == 3U);
+}
+
 int main(void)
 {
     test_init_validation();
@@ -512,6 +831,19 @@ int main(void)
     test_write_read_retries_then_succeeds();
     test_write_read_retry_bound();
     test_io_argument_validation();
+    test_device_registry_add_remove();
+    test_device_registry_validation_and_capacity();
+    test_device_add_failure_is_not_registered();
+    test_device_add_null_handle_is_rejected();
+    test_remove_device_hal_failure_keeps_registration();
+    test_lifecycle_calls_require_ready_bus();
+    test_rebuild_null_and_null_handle();
+    test_deinit_removes_devices_and_retries();
+    test_reset_success_and_failure();
+    test_rebuild_requires_no_devices();
+    test_rebuild_success();
+    test_rebuild_delete_failure_keeps_state();
+    test_rebuild_create_failure_can_reinit();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

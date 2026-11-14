@@ -23,6 +23,9 @@ void fake_i2c_set_new_bus_null_handle(bool enabled);
 void fake_i2c_set_del_bus_error(esp_err_t err);
 void fake_i2c_set_reset_bus_error(esp_err_t err);
 void fake_i2c_set_probe_error(esp_err_t err);
+void fake_i2c_set_add_device_error(esp_err_t err);
+void fake_i2c_set_add_device_null_handle(bool enabled);
+void fake_i2c_set_remove_device_error(esp_err_t err);
 uint32_t fake_i2c_new_bus_count(void);
 uint32_t fake_i2c_del_bus_count(void);
 uint32_t fake_i2c_reset_bus_count(void);
@@ -37,6 +40,8 @@ void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
 uint32_t fake_i2c_transmit_count(void);
 uint32_t fake_i2c_receive_count(void);
 uint32_t fake_i2c_transmit_receive_count(void);
+uint32_t fake_i2c_add_device_count(void);
+uint32_t fake_i2c_remove_device_count(void);
 
 void fake_i2c_set_bmp280_chip_id(uint8_t chip_id);
 void fake_i2c_set_bmp280_calibration(const uint8_t calibration[24]);

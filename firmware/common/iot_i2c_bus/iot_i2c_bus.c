@@ -132,6 +132,44 @@ esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
 
     bus->handle = handle;
     bus->lock = lock;
+    bus->owns_handle = true;
+    bus->initialized = true;
+    ++bus->stats.init_ok;
+    bus->last_error = ESP_OK;
+    return ESP_OK;
+}
+
+esp_err_t iot_i2c_bus_attach(iot_i2c_bus_t *bus,
+                             i2c_master_bus_handle_t handle,
+                             const iot_i2c_bus_config_t *config)
+{
+    SemaphoreHandle_t lock;
+
+    if (bus == NULL || handle == NULL || config == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (bus->initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    memset(bus, 0, sizeof(*bus));
+    bus->config = *config;
+    if (!iot_i2c_bus_config_valid(config)) {
+        ++bus->stats.init_fail;
+        bus->last_error = ESP_ERR_INVALID_ARG;
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    lock = xSemaphoreCreateRecursiveMutex();
+    if (lock == NULL) {
+        ++bus->stats.init_fail;
+        bus->last_error = ESP_ERR_NO_MEM;
+        return ESP_ERR_NO_MEM;
+    }
+
+    bus->handle = handle;
+    bus->lock = lock;
+    bus->owns_handle = false;
     bus->initialized = true;
     ++bus->stats.init_ok;
     bus->last_error = ESP_OK;
@@ -451,6 +489,11 @@ esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus)
     if (!iot_i2c_bus_ready(bus)) {
         return ESP_ERR_INVALID_STATE;
     }
+    if (!bus->owns_handle) {
+        ++bus->stats.rebuild_fail;
+        bus->last_error = ESP_ERR_NOT_SUPPORTED;
+        return ESP_ERR_NOT_SUPPORTED;
+    }
 
     err = iot_i2c_bus_lock_internal(bus);
     if (err != ESP_OK) {
@@ -546,6 +589,7 @@ esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus)
             vSemaphoreDelete(bus->lock);
             bus->lock = NULL;
         }
+        bus->owns_handle = false;
         bus->initialized = false;
         bus->device_count = 0U;
         memset(bus->devices, 0, sizeof(bus->devices));
@@ -574,16 +618,19 @@ esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus)
         ++bus->stats.device_remove_ok;
     }
 
-    err = i2c_del_master_bus(bus->handle);
-    if (err != ESP_OK) {
-        ++bus->stats.deinit_fail;
-        bus->last_error = err;
-        iot_i2c_bus_unlock_internal(bus);
-        return err;
+    if (bus->owns_handle) {
+        err = i2c_del_master_bus(bus->handle);
+        if (err != ESP_OK) {
+            ++bus->stats.deinit_fail;
+            bus->last_error = err;
+            iot_i2c_bus_unlock_internal(bus);
+            return err;
+        }
     }
 
     lock = bus->lock;
     bus->handle = NULL;
+    bus->owns_handle = false;
     bus->initialized = false;
     ++bus->stats.deinit_ok;
     bus->last_error = ESP_OK;

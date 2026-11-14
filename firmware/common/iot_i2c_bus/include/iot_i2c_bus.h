@@ -75,6 +75,7 @@ typedef struct {
 typedef struct {
     i2c_master_bus_handle_t handle;
     SemaphoreHandle_t lock;
+    bool owns_handle;
     iot_i2c_bus_config_t config;
     iot_i2c_bus_stats_t stats;
     i2c_master_dev_handle_t devices[IOT_I2C_BUS_MAX_DEVICES];
@@ -89,6 +90,15 @@ typedef struct {
  */
 esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
                            const iot_i2c_bus_config_t *config);
+
+/*
+ * 接管一个已存在的 HAL 总线句柄，不取得删除权。
+ * 用于增量迁移：deinit 只移除本组件注册的设备并释放锁，不删除 HAL 总线；
+ * rebuild 返回 ESP_ERR_NOT_SUPPORTED。bus 必须为零初始化且未初始化。
+ */
+esp_err_t iot_i2c_bus_attach(iot_i2c_bus_t *bus,
+                             i2c_master_bus_handle_t handle,
+                             const iot_i2c_bus_config_t *config);
 
 /*
  * 探测 7 位地址。timeout_ms 为 0 时使用默认值；NACK 返回

@@ -1,5 +1,21 @@
 #include "iot_sensor_bmp280.h"
 
+#include <stdlib.h>
+#include <string.h>
+
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
+#define BMP280_REG_CALIBRATION 0x88U
+#define BMP280_REG_CHIP_ID     0xD0U
+#define BMP280_REG_CTRL_MEAS   0xF4U
+#define BMP280_REG_CONFIG      0xF5U
+#define BMP280_REG_DATA        0xF7U
+
+#define BMP280_CTRL_MEAS_NORMAL 0x27U
+#define BMP280_CONFIG_VALUE     0x00U
+
 #define BMP280_ADC_PRESSURE_INVALID    0xFFFFF
 #define BMP280_ADC_TEMPERATURE_INVALID 0x80000
 #define BMP280_ADC_PRESSURE_MAX        0xFFFFF
@@ -10,6 +26,15 @@
 #define BMP280_PRESSURE_MIN_Q24_8      ((int64_t)30000 * 256)
 #define BMP280_PRESSURE_MAX_Q24_8      ((int64_t)110000 * 256)
 
+struct iot_bmp280_device {
+    iot_i2c_bus_t *bus;
+    i2c_master_dev_handle_t dev;
+    uint8_t address;
+    uint32_t timeout_ms;
+    iot_bmp280_calibration_t calibration;
+    iot_driver_health_t health;
+};
+
 static uint16_t read_u16_le(const uint8_t *raw)
 {
     return (uint16_t)((uint16_t)raw[0] | ((uint16_t)raw[1] << 8));
@@ -18,6 +43,319 @@ static uint16_t read_u16_le(const uint8_t *raw)
 static int16_t read_s16_le(const uint8_t *raw)
 {
     return (int16_t)read_u16_le(raw);
+}
+
+static iot_sensor_error_t bmp280_classify_bus_error(esp_err_t err)
+{
+    return err == ESP_ERR_TIMEOUT ? IOT_SENSOR_ERR_TIMEOUT
+                                  : IOT_SENSOR_ERR_BUS;
+}
+
+static esp_err_t bmp280_map_error(iot_sensor_error_t error)
+{
+    switch (error) {
+    case IOT_SENSOR_OK:
+        return ESP_OK;
+    case IOT_SENSOR_ERR_INVALID_ARG:
+        return ESP_ERR_INVALID_ARG;
+    case IOT_SENSOR_ERR_NOT_INITIALIZED:
+    case IOT_SENSOR_ERR_NOT_READY:
+        return ESP_ERR_INVALID_STATE;
+    case IOT_SENSOR_ERR_TIMEOUT:
+        return ESP_ERR_TIMEOUT;
+    case IOT_SENSOR_ERR_RANGE:
+    case IOT_SENSOR_ERR_CHIP_ID:
+    case IOT_SENSOR_ERR_PROTOCOL:
+    case IOT_SENSOR_ERR_CRC:
+        return ESP_ERR_INVALID_RESPONSE;
+    default:
+        return ESP_FAIL;
+    }
+}
+
+static void bmp280_record_failure(iot_bmp280_handle_t handle,
+                                  iot_sensor_error_t error)
+{
+    iot_sensor_health_on_failure(&handle->health, error,
+                                 esp_timer_get_time());
+}
+
+static esp_err_t bmp280_read_register(iot_bmp280_handle_t handle,
+                                      uint8_t reg, uint8_t *data,
+                                      size_t len)
+{
+    return iot_i2c_bus_write_read(handle->bus, handle->dev, &reg, 1U,
+                                  data, len, (int)handle->timeout_ms);
+}
+
+static esp_err_t bmp280_read_chip_id(iot_bmp280_handle_t handle)
+{
+    uint8_t chip_id = 0U;
+    esp_err_t err = bmp280_read_register(handle, BMP280_REG_CHIP_ID,
+                                         &chip_id, 1U);
+
+    if (err != ESP_OK) {
+        return err;
+    }
+    return iot_bmp280_validate_chip_id(chip_id) == IOT_SENSOR_OK
+               ? ESP_OK
+               : ESP_ERR_NOT_FOUND;
+}
+
+static esp_err_t bmp280_read_calibration(iot_bmp280_handle_t handle)
+{
+    uint8_t raw[IOT_BMP280_CALIBRATION_SIZE];
+    esp_err_t err = bmp280_read_register(handle, BMP280_REG_CALIBRATION,
+                                         raw, sizeof(raw));
+
+    if (err != ESP_OK) {
+        return err;
+    }
+    return iot_bmp280_decode_calibration(raw, &handle->calibration) ==
+                   IOT_SENSOR_OK
+               ? ESP_OK
+               : ESP_ERR_INVALID_RESPONSE;
+}
+
+static esp_err_t bmp280_configure(iot_bmp280_handle_t handle)
+{
+    const uint8_t config[] = {
+        BMP280_REG_CONFIG, BMP280_CONFIG_VALUE,
+    };
+    const uint8_t ctrl_meas[] = {
+        BMP280_REG_CTRL_MEAS, BMP280_CTRL_MEAS_NORMAL,
+    };
+    esp_err_t err;
+
+    err = iot_i2c_bus_write(handle->bus, handle->dev, config,
+                            sizeof(config), (int)handle->timeout_ms);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = iot_i2c_bus_write(handle->bus, handle->dev, ctrl_meas,
+                            sizeof(ctrl_meas), (int)handle->timeout_ms);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(IOT_BMP280_CONVERSION_TIME_MS));
+    return ESP_OK;
+}
+
+esp_err_t iot_bmp280_init(const iot_bmp280_config_t *config,
+                          iot_bmp280_handle_t *out)
+{
+    iot_bmp280_handle_t handle;
+    i2c_device_config_t dev_config = {0};
+    uint8_t address;
+    uint32_t speed_hz;
+    uint32_t timeout_ms;
+    esp_err_t err;
+
+    if (config == NULL || out == NULL || config->bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *out = NULL;
+
+    address = config->address == 0U ? IOT_BMP280_I2C_ADDR_DEFAULT
+                                    : config->address;
+    speed_hz = config->scl_speed_hz == 0U ? IOT_BMP280_SCL_SPEED_DEFAULT
+                                          : config->scl_speed_hz;
+    timeout_ms = config->timeout_ms == 0U ? IOT_BMP280_TIMEOUT_MS_DEFAULT
+                                          : config->timeout_ms;
+    if (address > 0x7FU ||
+        speed_hz < IOT_I2C_BUS_MIN_SCL_HZ ||
+        speed_hz > IOT_I2C_BUS_MAX_SCL_HZ ||
+        timeout_ms > IOT_BMP280_TIMEOUT_MS_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    handle = calloc(1U, sizeof(*handle));
+    if (handle == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    handle->bus = config->bus;
+    handle->address = address;
+    handle->timeout_ms = timeout_ms;
+    iot_sensor_health_reset(&handle->health);
+    iot_sensor_health_mark_initialized(&handle->health);
+
+    dev_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dev_config.device_address = address;
+    dev_config.scl_speed_hz = speed_hz;
+    err = iot_i2c_bus_add_device(handle->bus, &dev_config, &handle->dev);
+    if (err != ESP_OK) {
+        free(handle);
+        return err;
+    }
+
+    err = iot_i2c_bus_probe(handle->bus, handle->address,
+                            (int)handle->timeout_ms);
+    if (err == ESP_OK) {
+        err = bmp280_read_chip_id(handle);
+    }
+    if (err == ESP_OK) {
+        err = bmp280_read_calibration(handle);
+    }
+    if (err == ESP_OK) {
+        err = bmp280_configure(handle);
+    }
+    if (err != ESP_OK) {
+        (void)iot_i2c_bus_remove_device(handle->bus, handle->dev);
+        free(handle);
+        return err;
+    }
+
+    handle->health.online = true;
+    *out = handle;
+    return ESP_OK;
+}
+
+esp_err_t iot_bmp280_probe(iot_bmp280_handle_t handle)
+{
+    bool chip_id_stage = false;
+    esp_err_t err;
+
+    if (handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    err = iot_i2c_bus_probe(handle->bus, handle->address,
+                            (int)handle->timeout_ms);
+    if (err == ESP_OK) {
+        chip_id_stage = true;
+        err = bmp280_read_chip_id(handle);
+    }
+    if (err != ESP_OK) {
+        bmp280_record_failure(handle,
+                              chip_id_stage && err == ESP_ERR_NOT_FOUND
+                                  ? IOT_SENSOR_ERR_CHIP_ID
+                                  : bmp280_classify_bus_error(err));
+        return err;
+    }
+
+    handle->health.online = true;
+    handle->health.last_error = IOT_SENSOR_OK;
+    handle->health.consecutive_failures = 0U;
+    return ESP_OK;
+}
+
+esp_err_t iot_bmp280_read(iot_bmp280_handle_t handle,
+                          iot_bmp280_sample_t *out)
+{
+    uint8_t frame[IOT_BMP280_MEASUREMENT_SIZE];
+    iot_bmp280_sample_t sample;
+    iot_sensor_error_t decode_error;
+    esp_err_t err;
+
+    if (handle == NULL || out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    err = bmp280_read_register(handle, BMP280_REG_DATA, frame,
+                               sizeof(frame));
+    if (err != ESP_OK) {
+        bmp280_record_failure(handle, bmp280_classify_bus_error(err));
+        return err;
+    }
+
+    decode_error = iot_bmp280_decode_frame(frame, &handle->calibration,
+                                           &sample);
+    if (decode_error != IOT_SENSOR_OK) {
+        bmp280_record_failure(handle, decode_error);
+        return bmp280_map_error(decode_error);
+    }
+
+    *out = sample;
+    iot_sensor_health_on_success(&handle->health, esp_timer_get_time(),
+                                 true);
+    return ESP_OK;
+}
+
+esp_err_t iot_bmp280_recover(iot_bmp280_handle_t handle)
+{
+    iot_sensor_error_t error = IOT_SENSOR_OK;
+    bool chip_id_stage = false;
+    esp_err_t err;
+
+    if (handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    iot_sensor_health_on_recover_attempt(&handle->health);
+    err = iot_i2c_bus_reset(handle->bus);
+    if (err == ESP_OK) {
+        err = iot_i2c_bus_probe(handle->bus, handle->address,
+                                (int)handle->timeout_ms);
+    }
+    if (err == ESP_OK) {
+        chip_id_stage = true;
+        err = bmp280_read_chip_id(handle);
+    }
+    if (err == ESP_OK) {
+        err = bmp280_read_calibration(handle);
+    }
+    if (err == ESP_OK) {
+        err = bmp280_configure(handle);
+    }
+
+    if (err != ESP_OK) {
+        if (chip_id_stage && err == ESP_ERR_NOT_FOUND) {
+            error = IOT_SENSOR_ERR_CHIP_ID;
+        } else if (err == ESP_ERR_INVALID_RESPONSE) {
+            error = IOT_SENSOR_ERR_PROTOCOL;
+        } else {
+            error = bmp280_classify_bus_error(err);
+        }
+    }
+
+    iot_sensor_health_on_recover_result(&handle->health, err == ESP_OK,
+                                        esp_timer_get_time());
+    if (err == ESP_OK) {
+        handle->health.online = true;
+        handle->health.last_error = IOT_SENSOR_OK;
+        handle->health.consecutive_failures = 0U;
+    } else {
+        handle->health.online = false;
+        handle->health.last_error = error;
+        handle->health.consecutive_failures++;
+        handle->health.last_error_us = esp_timer_get_time();
+        if (error == IOT_SENSOR_ERR_TIMEOUT) {
+            handle->health.timeout_errors++;
+        } else if (error == IOT_SENSOR_ERR_BUS) {
+            handle->health.bus_errors++;
+        } else if (error == IOT_SENSOR_ERR_PROTOCOL) {
+            handle->health.protocol_errors++;
+        }
+    }
+    return err;
+}
+
+esp_err_t iot_bmp280_get_health(iot_bmp280_handle_t handle,
+                                iot_driver_health_t *out)
+{
+    if (handle == NULL || out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memcpy(out, &handle->health, sizeof(*out));
+    return ESP_OK;
+}
+
+esp_err_t iot_bmp280_deinit(iot_bmp280_handle_t handle)
+{
+    esp_err_t err;
+
+    if (handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    err = iot_i2c_bus_remove_device(handle->bus, handle->dev);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    iot_sensor_health_mark_deinitialized(&handle->health);
+    free(handle);
+    return ESP_OK;
 }
 
 iot_sensor_error_t iot_bmp280_validate_chip_id(uint8_t chip_id)

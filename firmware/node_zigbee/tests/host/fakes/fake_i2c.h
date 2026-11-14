@@ -38,6 +38,7 @@ void fake_i2c_set_transmit_script(const esp_err_t *results, size_t count);
 void fake_i2c_set_receive_script(const esp_err_t *results, size_t count);
 void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
                                           size_t count);
+void fake_i2c_set_register_error(uint8_t reg, esp_err_t err);
 uint32_t fake_i2c_transmit_count(void);
 uint32_t fake_i2c_receive_count(void);
 uint32_t fake_i2c_transmit_receive_count(void);

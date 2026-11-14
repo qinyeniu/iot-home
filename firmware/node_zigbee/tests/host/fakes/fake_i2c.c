@@ -45,6 +45,9 @@ static esp_err_t s_transmit_receive_script[FAKE_I2C_MAX_SCRIPT];
 static size_t s_transmit_receive_script_len;
 static size_t s_transmit_receive_script_pos;
 static bool s_transmit_receive_script_active;
+static uint8_t s_register_error_reg;
+static esp_err_t s_register_error;
+static bool s_register_error_active;
 static uint32_t s_transmit_count;
 static uint32_t s_receive_count;
 static uint32_t s_transmit_receive_count;
@@ -106,6 +109,9 @@ void fake_i2c_reset(void)
     s_transmit_receive_script_len = 0U;
     s_transmit_receive_script_pos = 0U;
     s_transmit_receive_script_active = false;
+    s_register_error_reg = 0U;
+    s_register_error = ESP_OK;
+    s_register_error_active = false;
     s_transmit_count = 0U;
     s_receive_count = 0U;
     s_transmit_receive_count = 0U;
@@ -268,6 +274,13 @@ void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
     set_script(s_transmit_receive_script, &s_transmit_receive_script_len,
                &s_transmit_receive_script_pos,
                &s_transmit_receive_script_active, results, count);
+}
+
+void fake_i2c_set_register_error(uint8_t reg, esp_err_t err)
+{
+    s_register_error_reg = reg;
+    s_register_error = err;
+    s_register_error_active = true;
 }
 
 uint32_t fake_i2c_transmit_count(void)
@@ -551,6 +564,9 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev_handle,
                     &s_transmit_receive_script_pos,
                     s_transmit_receive_script_active, &scripted_result)) {
         return scripted_result;
+    }
+    if (s_register_error_active && reg == s_register_error_reg) {
+        return s_register_error;
     }
 
     switch (s_profile) {

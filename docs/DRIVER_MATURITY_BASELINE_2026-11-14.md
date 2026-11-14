@@ -188,18 +188,37 @@ firmware/node_zigbee/tests/host/
 │   ├── fake_hal.h
 │   ├── freertos/FreeRTOS.h
 │   ├── freertos/task.h
-│   └── driver/uart.h
-└── test_ld2410c_uart_parser.c
+│   ├── driver/uart.h
+│   ├── driver/i2c_master.h
+│   ├── fake_i2c.c
+│   └── fake_i2c.h
+├── test_ld2410c_uart_parser.c
+├── test_bmp280_contract.c
+├── test_ens160_contract.c
+├── test_mpu6050_contract.c
+└── test_aht21_contract.c
 ```
 
 设计要点：
 
 - fake HAL 提供最小 `esp_err`、FreeRTOS tick、日志和 UART 符号，不依赖
   ESP-IDF 头文件；
+- `fakes/fake_i2c.c` 提供按器件地址/寄存器响应的脚本化 I2C 总线，可注入
+  错误芯片 ID、PART_ID、WHO_AM_I、ENS160 状态和 AHT21 数据；
 - 测试直接包含生产 `ld2410c_uart.c`，覆盖静态状态机和解析函数；
 - CMake 使用 `-Wall -Wextra -Werror`；
 - 首个用例覆盖帧长度、六个字段偏移、黄金帧、噪声前缀、半帧、坏帧尾重同步、
-  无效帧头和读超时上界。
+  无效帧头和读超时上界；
+- 另外四个用例直接链接生产驱动，复现当前缺陷：
+  - BMP280 接受错误芯片 ID；
+  - ENS160 在 `STATVALID=0` 时仍返回 `ESP_OK`；
+  - MPU6050 接受错误 WHO_AM_I；
+  - AHT21 接受未校准且 CRC 错误的数据。
+
+四个缺陷用例使用 CTest `WILL_FAIL TRUE` 标记“当前应失败”。因此 `ctest`
+显示 5/5 passed 表示：1 个正常回归用例通过，4 个已知缺陷仍可复现；并不表示
+四个驱动已经修好。修复驱动后必须删除对应 `WILL_FAIL` 标记，让测试转为正常
+通过。
 
 运行命令：
 
@@ -207,8 +226,14 @@ firmware/node_zigbee/tests/host/
 powershell -ExecutionPolicy Bypass -File .\firmware\node_zigbee\tests\host\run_host_tests.ps1
 ```
 
-当前结果：`1/1 Passed`。该骨架下一步扩展 fake I2C HAL，为 BMP280/ENS160/
-MPU6050 写“错误 ID 被接受”“无效状态返回成功”等最小失败用例，再进入 M1。
+当前结果：
+
+- `ctest`：`5/5 Passed`（含 4 个 `WILL_FAIL` 已知缺陷用例）；
+- 直接运行四个缺陷用例，退出码均为 1，并打印对应 `KNOWN DEFECT`；
+- `test_ld2410c_uart_parser` 退出码 0。
+
+该骨架下一步是在 M1/M2 实现修复时逐个移除 `WILL_FAIL`，而不是继续增加
+只看日志、不绑定生产代码的测试。
 
 ## 7. M0 退出检查
 
@@ -217,8 +242,10 @@ MPU6050 写“错误 ID 被接受”“无效状态返回成功”等最小失�
 - [x] 按数据手册确认 LD2410C 帧偏移候选修改；
 - [x] 建立驱动评分表和 P0/P1/P2 缺陷清单；
 - [x] 建立可运行的最小主机测试骨架和本地脚本；
-- [ ] 为每类现有驱动补最小失败用例（下一轮继续 M0）；
-- [ ] fake I2C HAL 与节点固件构建/静态检查入口；
+- [x] 为当前独立传感器驱动补最小失败用例（AHT21/BMP280/ENS160/MPU6050）；
+- [x] fake I2C HAL 与本地主机测试入口；
+- [ ] BH1750/AHT20 内联路径的主机化（需先抽离为独立驱动）；
+- [ ] 节点固件静态检查/覆盖率入口；
 - [ ] M0 全部退出条件满足后再进入 M1。
 
 ## 8. 边界

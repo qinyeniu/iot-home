@@ -48,6 +48,8 @@ static bool s_transmit_receive_script_active;
 static uint32_t s_transmit_count;
 static uint32_t s_receive_count;
 static uint32_t s_transmit_receive_count;
+static uint8_t s_last_transmit_byte;
+static size_t s_last_transmit_size;
 static uint32_t s_add_device_count;
 static uint32_t s_remove_device_count;
 
@@ -62,6 +64,7 @@ static uint8_t s_mpu6050_who_am_i;
 static uint8_t s_mpu6050_data[14];
 static uint8_t s_aht21_data[8];
 static size_t s_aht21_len;
+static uint8_t s_bh1750_data[2];
 
 static void copy_min(uint8_t *dst, size_t dst_len, const uint8_t *src,
                      size_t src_len)
@@ -106,6 +109,8 @@ void fake_i2c_reset(void)
     s_transmit_count = 0U;
     s_receive_count = 0U;
     s_transmit_receive_count = 0U;
+    s_last_transmit_byte = 0U;
+    s_last_transmit_size = 0U;
     s_add_device_count = 0U;
     s_remove_device_count = 0U;
     s_profile = FAKE_I2C_PROFILE_NONE;
@@ -121,6 +126,7 @@ void fake_i2c_reset(void)
     memset(s_mpu6050_data, 0, sizeof(s_mpu6050_data));
     memset(s_aht21_data, 0, sizeof(s_aht21_data));
     s_aht21_len = 7U;
+    memset(s_bh1750_data, 0, sizeof(s_bh1750_data));
 }
 
 void fake_i2c_set_profile(fake_i2c_profile_t profile)
@@ -279,6 +285,16 @@ uint32_t fake_i2c_transmit_receive_count(void)
     return s_transmit_receive_count;
 }
 
+uint8_t fake_i2c_last_transmit_byte(void)
+{
+    return s_last_transmit_byte;
+}
+
+size_t fake_i2c_last_transmit_size(void)
+{
+    return s_last_transmit_size;
+}
+
 uint32_t fake_i2c_add_device_count(void)
 {
     return s_add_device_count;
@@ -390,6 +406,15 @@ void fake_i2c_set_aht21_data(const uint8_t *data, size_t len)
     s_aht21_len = n;
 }
 
+void fake_i2c_set_bh1750_data(const uint8_t data[2])
+{
+    if (data == NULL) {
+        memset(s_bh1750_data, 0, sizeof(s_bh1750_data));
+        return;
+    }
+    memcpy(s_bh1750_data, data, sizeof(s_bh1750_data));
+}
+
 esp_err_t i2c_master_bus_add_device(i2c_master_bus_handle_t bus_handle,
                                     const i2c_device_config_t *dev_config,
                                     i2c_master_dev_handle_t *dev_handle)
@@ -439,6 +464,8 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev_handle,
     }
 
     ++s_transmit_count;
+    s_last_transmit_byte = write_buffer[0];
+    s_last_transmit_size = write_size;
     if (next_script(s_transmit_script, s_transmit_script_len,
                     &s_transmit_script_pos, s_transmit_script_active,
                     &scripted_result)) {
@@ -458,6 +485,10 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev_handle,
         return write_buffer[0] == 0x6BU ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
     case FAKE_I2C_PROFILE_AHT21:
         return (write_buffer[0] == 0xBEU || write_buffer[0] == 0xACU)
+                   ? ESP_OK
+                   : ESP_ERR_NOT_SUPPORTED;
+    case FAKE_I2C_PROFILE_BH1750:
+        return (write_buffer[0] == 0x10U || write_buffer[0] == 0x20U)
                    ? ESP_OK
                    : ESP_ERR_NOT_SUPPORTED;
     default:
@@ -486,6 +517,11 @@ esp_err_t i2c_master_receive(i2c_master_dev_handle_t dev_handle,
 
     if (s_profile == FAKE_I2C_PROFILE_AHT21) {
         copy_min(read_buffer, read_size, s_aht21_data, s_aht21_len);
+        return ESP_OK;
+    }
+    if (s_profile == FAKE_I2C_PROFILE_BH1750) {
+        copy_min(read_buffer, read_size, s_bh1750_data,
+                 sizeof(s_bh1750_data));
         return ESP_OK;
     }
 

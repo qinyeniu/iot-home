@@ -12,6 +12,7 @@ typedef enum {
     FAKE_I2C_PROFILE_ENS160,
     FAKE_I2C_PROFILE_MPU6050,
     FAKE_I2C_PROFILE_AHT21,
+    FAKE_I2C_PROFILE_BH1750,
 } fake_i2c_profile_t;
 
 void fake_i2c_reset(void);
@@ -40,6 +41,8 @@ void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
 uint32_t fake_i2c_transmit_count(void);
 uint32_t fake_i2c_receive_count(void);
 uint32_t fake_i2c_transmit_receive_count(void);
+uint8_t fake_i2c_last_transmit_byte(void);
+size_t fake_i2c_last_transmit_size(void);
 uint32_t fake_i2c_add_device_count(void);
 uint32_t fake_i2c_remove_device_count(void);
 
@@ -55,3 +58,4 @@ void fake_i2c_set_mpu6050_who_am_i(uint8_t who_am_i);
 void fake_i2c_set_mpu6050_data(const uint8_t data[14]);
 
 void fake_i2c_set_aht21_data(const uint8_t *data, size_t len);
+void fake_i2c_set_bh1750_data(const uint8_t data[2]);

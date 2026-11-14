@@ -1,6 +1,6 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-11-14 08:18（Asia/Shanghai）
+更新时间：2026-11-14 08:26（Asia/Shanghai）
 事实来源：`docs/HANDOFF_2026-11-14.md`、`docs/HANDOFF/_2026-11-14.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
@@ -22,7 +22,8 @@
   `gw-001-zb-c49d` 和 `gw-001-gw-001`；08:12 起 API 反代持续返回 502。
 - 4 小时双串口稳定性采集已启动，COM6 网关和 COM7 节点 B 均在正常输出。
 
-结论：**配网与正常联网里程碑已功能完成，项目进入稳定性观察和工程加固阶段。**
+结论：**配网与正常联网里程碑已功能完成；当前同时进入稳定性观察和工业联动
+契约加固阶段。**
 
 ### 0.2 当前剩余问题
 
@@ -52,6 +53,22 @@
    - 本轮已更新当前计划；Aegis 旧计划仍保留历史勾选状态；
    - 大量未跟踪测试日志和备份需要后续分类归档，不做批量清理。
 
+### 0.2.1 08:26 工业化联动审计结论
+
+完整审计见 `docs/INDUSTRIALIZATION_GAP_AUDIT_2026-11-14.md`。当前已验证的是
+“数据上报/展示”和“手动 on/off”，不能把现有规则页视为可靠闭环。必须先修复：
+
+- 设备/点位能力模型：自动注册不能继续把所有节点写成 `sensor`；
+  discovery capabilities 必须持久化，并表达 endpoint、读写权限和值域。
+- 规则契约：前端完整设备 ID 与网关 `zb-xxxx` 解析不一致；`d.deviceId`、
+  `illuminance`、`radar` 也要改为真实字段 `id`、`lux`、`radar_presence`。
+- 命令审计：Command 增加 `request_id/source/rule_id/error/confirmed_at`；
+  `cmd_ack` 只表示 accepted，物理状态回报才能 confirmed。
+- 规则执行：新增 RuleExecution，串起触发快照、动作、命令、物理状态和错误。
+- 执行器反馈：节点 B 除继电器外，buzzer/fan/servo/ws2812 也必须回报真实状态。
+- 数据源收口：Spring Boot 的 SceneRule、AlertLog 不能与云 FastAPI 的
+  Rule、Alert 各自成为“看似可用”的第二套真相。
+
 ### 0.3 下一阶段顺序
 
 #### 阶段 0：`CU_0D84` 稳定性与外网回归（立即）
@@ -72,6 +89,15 @@
 1. 只烧录 COM6 应用区进行定向硬件短测；
 2. 观察 `ESP_ERR_NO_MEM` 前后 ZBOSS signal、APS repair、rejoin 和 QUERY；
 3. 通过后再安排 4-8 小时长测，不以重启策略掩盖资源问题。
+
+#### 阶段 2.5：工业联动纵向切片（新增，紧接稳定性收口）
+
+1. 修复规则设备 ID 归一化、前端设备字段、指标名和能力校验；
+2. 用一条真实规则验收：节点 A 雷达/温度 -> 网关本地规则 -> 节点 B
+   继电器/风扇 -> 节点 B 物理状态 -> 云端 RuleExecution/Command；
+3. 在串口、MQTT、API 和页面四处核对同一 `request_id/event_id`；
+4. 禁止用“命令已下发”替代“执行器已确认”；
+5. 通过后才进入设备点位模型和多执行器 UI 扩展。
 
 #### 阶段 3：MQTT 安全部署
 
@@ -96,6 +122,7 @@ Web 认证与权限、多节点能力模型、ATPC 实测、OTA、PCB 和外壳�
 - 周期 telemetry 持续，云端开关 ACK 与状态回报一致；
 - Wi-Fi/MQTT/Zigbee 偶发重连后能自动恢复；
 - 后端健康接口稳定，设备在线时间持续刷新；
+- 至少一条真实规则完成“触发 -> 动作 -> 物理状态 -> 云端审计”闭环；
 - 所有结果写入当日交接并显式提交。
 
 ## 1. 历史进度（截至 2026-09-26）

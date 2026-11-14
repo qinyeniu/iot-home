@@ -26,6 +26,16 @@ static bool iot_i2c_bus_ready(const iot_i2c_bus_t *bus)
     return bus->initialized && bus->handle != NULL;
 }
 
+static esp_err_t iot_i2c_bus_lock_internal(iot_i2c_bus_t *bus)
+{
+    return iot_i2c_bus_lock(bus, IOT_I2C_BUS_DEFAULT_LOCK_TIMEOUT_MS);
+}
+
+static void iot_i2c_bus_unlock_internal(iot_i2c_bus_t *bus)
+{
+    (void)iot_i2c_bus_unlock(bus);
+}
+
 static void iot_i2c_bus_fill_hal_config(
     const iot_i2c_bus_config_t *config,
     i2c_master_bus_config_t *hal_config)
@@ -82,6 +92,7 @@ esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
 {
     i2c_master_bus_config_t hal_config = {0};
     i2c_master_bus_handle_t handle = NULL;
+    SemaphoreHandle_t lock;
     esp_err_t err;
 
     if (bus == NULL || config == NULL) {
@@ -99,6 +110,13 @@ esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
         return ESP_ERR_INVALID_ARG;
     }
 
+    lock = xSemaphoreCreateRecursiveMutex();
+    if (lock == NULL) {
+        ++bus->stats.init_fail;
+        bus->last_error = ESP_ERR_NO_MEM;
+        return ESP_ERR_NO_MEM;
+    }
+
     iot_i2c_bus_fill_hal_config(config, &hal_config);
 
     err = i2c_new_master_bus(&hal_config, &handle);
@@ -106,12 +124,14 @@ esp_err_t iot_i2c_bus_init(iot_i2c_bus_t *bus,
         err = ESP_FAIL;
     }
     if (err != ESP_OK) {
+        vSemaphoreDelete(lock);
         ++bus->stats.init_fail;
         bus->last_error = err;
         return err;
     }
 
     bus->handle = handle;
+    bus->lock = lock;
     bus->initialized = true;
     ++bus->stats.init_ok;
     bus->last_error = ESP_OK;
@@ -139,6 +159,11 @@ esp_err_t iot_i2c_bus_probe(iot_i2c_bus_t *bus, uint8_t address,
         timeout_ms = IOT_I2C_BUS_DEFAULT_TIMEOUT_MS;
     }
 
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     ++bus->stats.probe_count;
     err = i2c_master_probe(bus->handle, address, timeout_ms);
     if (err == ESP_OK) {
@@ -151,6 +176,7 @@ esp_err_t iot_i2c_bus_probe(iot_i2c_bus_t *bus, uint8_t address,
         ++bus->stats.probe_error;
     }
     bus->last_error = err;
+    iot_i2c_bus_unlock_internal(bus);
     return err;
 }
 
@@ -169,6 +195,11 @@ esp_err_t iot_i2c_bus_write(iot_i2c_bus_t *bus,
         return ESP_ERR_INVALID_ARG;
     }
 
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     ++bus->stats.write_count;
     err = i2c_master_transmit(dev, data, len, effective_timeout);
     if (err == ESP_OK) {
@@ -180,6 +211,7 @@ esp_err_t iot_i2c_bus_write(iot_i2c_bus_t *bus,
         ++bus->stats.timeouts;
     }
     bus->last_error = err;
+    iot_i2c_bus_unlock_internal(bus);
     return err;
 }
 
@@ -197,6 +229,11 @@ esp_err_t iot_i2c_bus_read(iot_i2c_bus_t *bus,
     }
     if (data == NULL || len == 0U) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
     }
 
     ++bus->stats.read_count;
@@ -219,6 +256,7 @@ esp_err_t iot_i2c_bus_read(iot_i2c_bus_t *bus,
         ++bus->stats.read_fail;
     }
     bus->last_error = err;
+    iot_i2c_bus_unlock_internal(bus);
     return err;
 }
 
@@ -239,6 +277,11 @@ esp_err_t iot_i2c_bus_write_read(iot_i2c_bus_t *bus,
     if (write_data == NULL || write_len == 0U ||
         read_data == NULL || read_len == 0U) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
     }
 
     ++bus->stats.write_read_count;
@@ -263,6 +306,7 @@ esp_err_t iot_i2c_bus_write_read(iot_i2c_bus_t *bus,
         ++bus->stats.write_read_fail;
     }
     bus->last_error = err;
+    iot_i2c_bus_unlock_internal(bus);
     return err;
 }
 
@@ -280,17 +324,25 @@ esp_err_t iot_i2c_bus_add_device(iot_i2c_bus_t *bus,
     if (!iot_i2c_bus_ready(bus)) {
         return ESP_ERR_INVALID_STATE;
     }
+
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     if (config->dev_addr_length != I2C_ADDR_BIT_LEN_7 ||
         config->device_address > 0x7FU ||
         config->scl_speed_hz < IOT_I2C_BUS_MIN_SCL_HZ ||
         config->scl_speed_hz > IOT_I2C_BUS_MAX_SCL_HZ) {
         ++bus->stats.device_add_fail;
         bus->last_error = ESP_ERR_INVALID_ARG;
+        iot_i2c_bus_unlock_internal(bus);
         return ESP_ERR_INVALID_ARG;
     }
     if (bus->device_count >= IOT_I2C_BUS_MAX_DEVICES) {
         ++bus->stats.device_add_fail;
         bus->last_error = ESP_ERR_NO_MEM;
+        iot_i2c_bus_unlock_internal(bus);
         return ESP_ERR_NO_MEM;
     }
 
@@ -301,6 +353,7 @@ esp_err_t iot_i2c_bus_add_device(iot_i2c_bus_t *bus,
     if (err != ESP_OK) {
         ++bus->stats.device_add_fail;
         bus->last_error = err;
+        iot_i2c_bus_unlock_internal(bus);
         return err;
     }
 
@@ -309,6 +362,7 @@ esp_err_t iot_i2c_bus_add_device(iot_i2c_bus_t *bus,
     *device = handle;
     ++bus->stats.device_add_ok;
     bus->last_error = ESP_OK;
+    iot_i2c_bus_unlock_internal(bus);
     return ESP_OK;
 }
 
@@ -326,10 +380,16 @@ esp_err_t iot_i2c_bus_remove_device(iot_i2c_bus_t *bus,
         return ESP_ERR_INVALID_STATE;
     }
 
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     index = iot_i2c_bus_find_device(bus, device);
     if (index < 0) {
         ++bus->stats.device_remove_fail;
         bus->last_error = ESP_ERR_NOT_FOUND;
+        iot_i2c_bus_unlock_internal(bus);
         return ESP_ERR_NOT_FOUND;
     }
 
@@ -337,6 +397,7 @@ esp_err_t iot_i2c_bus_remove_device(iot_i2c_bus_t *bus,
     if (err != ESP_OK) {
         ++bus->stats.device_remove_fail;
         bus->last_error = err;
+        iot_i2c_bus_unlock_internal(bus);
         return err;
     }
 
@@ -347,6 +408,7 @@ esp_err_t iot_i2c_bus_remove_device(iot_i2c_bus_t *bus,
     bus->devices[bus->device_count] = NULL;
     ++bus->stats.device_remove_ok;
     bus->last_error = ESP_OK;
+    iot_i2c_bus_unlock_internal(bus);
     return ESP_OK;
 }
 
@@ -361,6 +423,11 @@ esp_err_t iot_i2c_bus_reset(iot_i2c_bus_t *bus)
         return ESP_ERR_INVALID_STATE;
     }
 
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     err = i2c_master_bus_reset(bus->handle);
     if (err == ESP_OK) {
         ++bus->stats.reset_ok;
@@ -368,6 +435,7 @@ esp_err_t iot_i2c_bus_reset(iot_i2c_bus_t *bus)
         ++bus->stats.reset_fail;
     }
     bus->last_error = err;
+    iot_i2c_bus_unlock_internal(bus);
     return err;
 }
 
@@ -383,9 +451,16 @@ esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus)
     if (!iot_i2c_bus_ready(bus)) {
         return ESP_ERR_INVALID_STATE;
     }
+
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
+    }
+
     if (bus->device_count != 0U) {
         ++bus->stats.rebuild_fail;
         bus->last_error = ESP_ERR_INVALID_STATE;
+        iot_i2c_bus_unlock_internal(bus);
         return ESP_ERR_INVALID_STATE;
     }
 
@@ -393,6 +468,7 @@ esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus)
     if (err != ESP_OK) {
         ++bus->stats.rebuild_fail;
         bus->last_error = err;
+        iot_i2c_bus_unlock_internal(bus);
         return err;
     }
 
@@ -406,6 +482,7 @@ esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus)
     if (err != ESP_OK) {
         ++bus->stats.rebuild_fail;
         bus->last_error = err;
+        iot_i2c_bus_unlock_internal(bus);
         return err;
     }
 
@@ -413,22 +490,71 @@ esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus)
     bus->initialized = true;
     ++bus->stats.rebuild_ok;
     bus->last_error = ESP_OK;
+    iot_i2c_bus_unlock_internal(bus);
+    return ESP_OK;
+}
+
+esp_err_t iot_i2c_bus_lock(iot_i2c_bus_t *bus, int timeout_ms)
+{
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (timeout_ms < 0 || timeout_ms > IOT_I2C_BUS_MAX_TIMEOUT_MS) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (bus->lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (timeout_ms == 0) {
+        timeout_ms = IOT_I2C_BUS_DEFAULT_LOCK_TIMEOUT_MS;
+    }
+
+    if (xSemaphoreTakeRecursive(bus->lock,
+                                pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+        ++bus->stats.lock_timeouts;
+        bus->last_error = ESP_ERR_TIMEOUT;
+        return ESP_ERR_TIMEOUT;
+    }
+    return ESP_OK;
+}
+
+esp_err_t iot_i2c_bus_unlock(iot_i2c_bus_t *bus)
+{
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (bus->lock == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (xSemaphoreGiveRecursive(bus->lock) != pdTRUE) {
+        bus->last_error = ESP_ERR_INVALID_STATE;
+        return ESP_ERR_INVALID_STATE;
+    }
     return ESP_OK;
 }
 
 esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus)
 {
+    SemaphoreHandle_t lock;
     esp_err_t err;
 
     if (bus == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    if (!bus->initialized) {
+    if (bus->handle == NULL) {
+        if (bus->lock != NULL) {
+            vSemaphoreDelete(bus->lock);
+            bus->lock = NULL;
+        }
+        bus->initialized = false;
+        bus->device_count = 0U;
+        memset(bus->devices, 0, sizeof(bus->devices));
         return ESP_OK;
     }
-    if (bus->handle == NULL) {
-        bus->initialized = false;
-        return ESP_OK;
+
+    err = iot_i2c_bus_lock_internal(bus);
+    if (err != ESP_OK) {
+        return err;
     }
 
     while (bus->device_count > 0U) {
@@ -440,6 +566,7 @@ esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus)
             ++bus->stats.device_remove_fail;
             ++bus->stats.deinit_fail;
             bus->last_error = err;
+            iot_i2c_bus_unlock_internal(bus);
             return err;
         }
         --bus->device_count;
@@ -451,28 +578,41 @@ esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus)
     if (err != ESP_OK) {
         ++bus->stats.deinit_fail;
         bus->last_error = err;
+        iot_i2c_bus_unlock_internal(bus);
         return err;
     }
 
+    lock = bus->lock;
     bus->handle = NULL;
     bus->initialized = false;
     ++bus->stats.deinit_ok;
     bus->last_error = ESP_OK;
+    iot_i2c_bus_unlock_internal(bus);
+    vSemaphoreDelete(lock);
+    bus->lock = NULL;
     return ESP_OK;
 }
 
 esp_err_t iot_i2c_bus_get_health(const iot_i2c_bus_t *bus,
                                  iot_i2c_bus_health_t *health)
 {
+    iot_i2c_bus_t *mutable_bus = (iot_i2c_bus_t *)bus;
+    esp_err_t err;
+
     if (bus == NULL || health == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
+    err = iot_i2c_bus_lock_internal(mutable_bus);
+    if (err != ESP_OK) {
+        return err;
+    }
     memset(health, 0, sizeof(*health));
     health->initialized = bus->initialized;
     health->bus_ready = iot_i2c_bus_ready(bus);
     health->device_count = bus->device_count;
     health->last_error = bus->last_error;
     health->stats = bus->stats;
+    iot_i2c_bus_unlock_internal(mutable_bus);
     return ESP_OK;
 }

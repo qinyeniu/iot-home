@@ -5,6 +5,8 @@
 
 #include "driver/i2c_master.h"
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,6 +19,7 @@ extern "C" {
 #define IOT_I2C_BUS_GLITCH_IGNORE_CNT   7U
 #define IOT_I2C_BUS_MAX_RETRIES         5U
 #define IOT_I2C_BUS_MAX_DEVICES         8U
+#define IOT_I2C_BUS_DEFAULT_LOCK_TIMEOUT_MS 100
 
 typedef struct {
     int port;
@@ -58,6 +61,7 @@ typedef struct {
     uint32_t reset_fail;
     uint32_t rebuild_ok;
     uint32_t rebuild_fail;
+    uint32_t lock_timeouts;
 } iot_i2c_bus_stats_t;
 
 typedef struct {
@@ -70,6 +74,7 @@ typedef struct {
 
 typedef struct {
     i2c_master_bus_handle_t handle;
+    SemaphoreHandle_t lock;
     iot_i2c_bus_config_t config;
     iot_i2c_bus_stats_t stats;
     i2c_master_dev_handle_t devices[IOT_I2C_BUS_MAX_DEVICES];
@@ -129,6 +134,14 @@ esp_err_t iot_i2c_bus_reset(iot_i2c_bus_t *bus);
 
 /* 重建总线。要求当前没有已注册设备；失败时状态可诊断且可重新 init。 */
 esp_err_t iot_i2c_bus_rebuild(iot_i2c_bus_t *bus);
+
+/*
+ * 总线递归锁。单次 probe/read/write/reset 等操作内部已加锁；
+ * 需要多事务原子性时由驱动显式 lock/unlock，且不得在持锁期间做长时间
+ * 等待。timeout_ms 为 0 时使用默认 100 ms，上限 1000 ms。
+ */
+esp_err_t iot_i2c_bus_lock(iot_i2c_bus_t *bus, int timeout_ms);
+esp_err_t iot_i2c_bus_unlock(iot_i2c_bus_t *bus);
 
 /* 释放总线和所有已注册设备。删除失败时保留句柄供重试。 */
 esp_err_t iot_i2c_bus_deinit(iot_i2c_bus_t *bus);

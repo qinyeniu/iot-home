@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "fake_i2c.h"
+#include "fake_semphr.h"
 
 static int s_failures;
 
@@ -32,6 +33,7 @@ static iot_i2c_bus_config_t valid_config(void)
 static void reset_bus(iot_i2c_bus_t *bus)
 {
     fake_i2c_reset();
+    fake_semphr_reset();
     memset(bus, 0, sizeof(*bus));
 }
 
@@ -112,6 +114,7 @@ static void test_init_success_and_reinit_rejected(void)
     reset_bus(&bus);
     CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
     CHECK(bus.initialized);
+    CHECK(bus.lock != NULL);
     CHECK(bus.handle == fake_i2c_bus());
     CHECK(bus.last_error == ESP_OK);
     CHECK(bus.stats.init_ok == 1U);
@@ -150,6 +153,22 @@ static void test_init_failure_is_not_published(void)
     CHECK(bus.handle == NULL);
     CHECK(bus.last_error == ESP_ERR_NO_MEM);
     CHECK(bus.stats.init_fail == 1U);
+    CHECK(bus.lock == NULL);
+}
+
+static void test_init_lock_failure_is_not_published(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    fake_semphr_set_create_null(true);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_ERR_NO_MEM);
+    CHECK(!bus.initialized);
+    CHECK(bus.handle == NULL);
+    CHECK(bus.lock == NULL);
+    CHECK(bus.stats.init_fail == 1U);
+    CHECK(fake_i2c_new_bus_count() == 0U);
 }
 
 static void test_init_success_without_handle_is_rejected(void)
@@ -290,6 +309,164 @@ static void test_health_snapshot(void)
     CHECK(health.last_error == ESP_OK);
     CHECK(health.stats.probe_count == 1U);
     CHECK(health.stats.probe_ok == 1U);
+}
+
+static void test_lock_unlock_recursive(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_lock(&bus, 100) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_unlock(&bus) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(iot_i2c_bus_lock(NULL, 100) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_lock(&bus, -1) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_lock(&bus,
+                           IOT_I2C_BUS_MAX_TIMEOUT_MS + 1) ==
+          ESP_ERR_INVALID_ARG);
+    CHECK(fake_semphr_take_count() == 0U);
+
+    CHECK(iot_i2c_bus_lock(&bus, 0) == ESP_OK);
+    CHECK(iot_i2c_bus_lock(&bus, 100) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 2U);
+    CHECK(iot_i2c_bus_unlock(&bus) == ESP_OK);
+    CHECK(fake_semphr_give_count() == 1U);
+    CHECK(iot_i2c_bus_unlock(&bus) == ESP_OK);
+    CHECK(fake_semphr_give_count() == 2U);
+    CHECK(iot_i2c_bus_unlock(NULL) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_i2c_bus_unlock(&bus) == ESP_ERR_INVALID_STATE);
+}
+
+static void test_lock_timeout_is_bounded(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_semphr_set_take_ok(false);
+
+    CHECK(iot_i2c_bus_lock(&bus, 100) == ESP_ERR_TIMEOUT);
+    CHECK(bus.stats.lock_timeouts == 1U);
+    CHECK(bus.last_error == ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_probe(&bus, 0x76U, 100) == ESP_ERR_TIMEOUT);
+    CHECK(fake_i2c_probe_count() == 0U);
+
+    fake_semphr_set_take_ok(true);
+    CHECK(iot_i2c_bus_lock(&bus, 100) == ESP_OK);
+    CHECK(iot_i2c_bus_unlock(&bus) == ESP_OK);
+}
+
+static void test_internal_operations_use_lock(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+    iot_i2c_bus_health_t health;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 0U);
+
+    CHECK(iot_i2c_bus_probe(&bus, 0x76U, 100) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 1U);
+    CHECK(fake_semphr_give_count() == 1U);
+    CHECK(iot_i2c_bus_get_health(&bus, &health) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 2U);
+    CHECK(fake_semphr_give_count() == 2U);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &dev) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 3U);
+    CHECK(fake_semphr_give_count() == 3U);
+    CHECK(iot_i2c_bus_reset(&bus) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 4U);
+    CHECK(fake_semphr_give_count() == 4U);
+    CHECK(iot_i2c_bus_remove_device(&bus, dev) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 5U);
+    CHECK(fake_semphr_give_count() == 5U);
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_OK);
+    CHECK(fake_semphr_take_count() == 6U);
+    CHECK(fake_semphr_give_count() == 6U);
+}
+
+static void test_operations_propagate_lock_timeout(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    i2c_device_config_t dev_config = device_config(0x76U);
+    i2c_master_dev_handle_t dev;
+    i2c_master_dev_handle_t added = NULL;
+    iot_i2c_bus_health_t health;
+    uint8_t data[1] = {0x00U};
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    dev = add_fake_device(&bus);
+    fake_semphr_set_take_ok(false);
+
+    CHECK(iot_i2c_bus_write(&bus, dev, data, sizeof(data), 100) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_read(&bus, dev, data, sizeof(data), 100) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_write_read(&bus, dev, data, sizeof(data),
+                                 data, sizeof(data), 100) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_add_device(&bus, &dev_config, &added) ==
+          ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_remove_device(&bus, dev) == ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_reset(&bus) == ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_deinit(&bus) == ESP_ERR_TIMEOUT);
+    CHECK(iot_i2c_bus_get_health(&bus, &health) == ESP_ERR_TIMEOUT);
+    CHECK(bus.stats.lock_timeouts == 9U);
+
+    fake_semphr_set_take_ok(true);
+    CHECK(iot_i2c_bus_deinit(&bus) == ESP_OK);
+}
+
+static void test_deinit_deletes_lock(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    CHECK(fake_semphr_create_count() == 1U);
+    CHECK(iot_i2c_bus_deinit(&bus) == ESP_OK);
+    CHECK(bus.lock == NULL);
+    CHECK(fake_semphr_delete_count() == 1U);
+}
+
+static void test_rebuild_keeps_lock(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+    SemaphoreHandle_t lock;
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    lock = bus.lock;
+    CHECK(lock != NULL);
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_OK);
+    CHECK(bus.lock == lock);
+    CHECK(fake_semphr_create_count() == 1U);
+    CHECK(fake_semphr_delete_count() == 0U);
+}
+
+static void test_deinit_after_rebuild_failure_deletes_lock(void)
+{
+    iot_i2c_bus_t bus;
+    iot_i2c_bus_config_t config = valid_config();
+
+    reset_bus(&bus);
+    CHECK(iot_i2c_bus_init(&bus, &config) == ESP_OK);
+    fake_i2c_set_new_bus_error(ESP_ERR_NO_MEM);
+    CHECK(iot_i2c_bus_rebuild(&bus) == ESP_ERR_NO_MEM);
+    CHECK(bus.lock != NULL);
+    CHECK(iot_i2c_bus_deinit(&bus) == ESP_OK);
+    CHECK(bus.lock == NULL);
+    CHECK(fake_semphr_delete_count() == 1U);
 }
 
 static void test_write_is_single_attempt(void)
@@ -819,12 +996,20 @@ int main(void)
     test_init_validation();
     test_init_success_and_reinit_rejected();
     test_init_failure_is_not_published();
+    test_init_lock_failure_is_not_published();
     test_init_success_without_handle_is_rejected();
     test_probe_results_and_stats();
     test_probe_argument_validation();
     test_deinit_retries_after_failure();
     test_deinit_recovers_missing_handle();
     test_health_snapshot();
+    test_lock_unlock_recursive();
+    test_lock_timeout_is_bounded();
+    test_internal_operations_use_lock();
+    test_operations_propagate_lock_timeout();
+    test_deinit_deletes_lock();
+    test_rebuild_keeps_lock();
+    test_deinit_after_rebuild_failure_deletes_lock();
     test_write_is_single_attempt();
     test_read_retries_timeout_then_succeeds();
     test_read_retry_bound_and_nack_not_retried();

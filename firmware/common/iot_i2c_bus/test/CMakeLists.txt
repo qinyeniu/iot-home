@@ -6,7 +6,8 @@ enable_testing()
 add_executable(test_iot_i2c_bus
     test_iot_i2c_bus.c
     ../iot_i2c_bus.c
-    ../../../node_zigbee/tests/host/fakes/fake_i2c.c)
+    ../../../node_zigbee/tests/host/fakes/fake_i2c.c
+    ../../../node_zigbee/tests/host/fakes/fake_semphr.c)
 
 target_include_directories(test_iot_i2c_bus PRIVATE
     ../include

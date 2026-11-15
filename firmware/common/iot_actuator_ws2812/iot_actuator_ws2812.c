@@ -138,7 +138,9 @@ esp_err_t iot_ws2812_init(const iot_ws2812_config_t *config,
                  .duration1 = 9U, .level1 = 0U},
         .bit1 = {.duration0 = 9U, .level0 = 1U,
                  .duration1 = 3U, .level1 = 0U},
-        .msb_first = true,
+        .flags = {
+            .msb_first = true,
+        },
     };
     err = rmt_new_bytes_encoder(&encoder_cfg, &handle->encoder);
     if (err == ESP_OK) {

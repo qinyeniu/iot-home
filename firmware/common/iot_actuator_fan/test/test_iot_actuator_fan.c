@@ -105,14 +105,23 @@ static void test_direction_change_uses_dead_time(void)
     CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) == ESP_OK);
     CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_REVERSE) == ESP_OK);
     CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
-    CHECK(state.active_mode == IOT_FAN_MODE_FORWARD);
+    CHECK(state.active_mode == IOT_FAN_MODE_STOP);
     CHECK(state.commanded_mode == IOT_FAN_MODE_REVERSE);
     CHECK(state.pending);
     CHECK(state.accepted);
+    CHECK(fan_is_stopped());
+    CHECK(state.transition_count == 2U);
+
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_REVERSE) == ESP_OK);
+    CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
+    CHECK(state.active_mode == IOT_FAN_MODE_STOP);
+    CHECK(state.commanded_mode == IOT_FAN_MODE_REVERSE);
+    CHECK(state.pending);
+    CHECK(state.accepted);
+    CHECK(state.transition_count == 2U);
 
     CHECK(iot_fan_tick(fan) == ESP_OK);
-    CHECK(gpio_get_level(FAN_INA) == 0);
-    CHECK(gpio_get_level(FAN_INB) == 1);
+    CHECK(fan_is_stopped());
 
     fake_esp_timer_advance(60000);
     CHECK(iot_fan_tick(fan) == ESP_OK);
@@ -121,7 +130,7 @@ static void test_direction_change_uses_dead_time(void)
     CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
     CHECK(state.active_mode == IOT_FAN_MODE_REVERSE);
     CHECK(!state.pending);
-    CHECK(state.transition_count == 2U);
+    CHECK(state.transition_count == 3U);
     CHECK(iot_fan_deinit(fan) == ESP_OK);
 }
 
@@ -156,7 +165,7 @@ static void test_invalid_mode_and_idempotent(void)
     CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) == ESP_OK);
     CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) == ESP_OK);
     CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
-    CHECK(state.transition_count == 2U);
+    CHECK(state.transition_count == 1U);
     CHECK(iot_fan_deinit(fan) == ESP_OK);
 }
 
@@ -183,24 +192,54 @@ static void test_gpio_errors_and_retry(void)
     CHECK(fan == NULL);
 
     fan = make_fan(true, 50U);
+    fake_gpio_set_level_error_once(FAN_INB, ESP_FAIL);
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) != ESP_OK);
+    CHECK(fan_is_stopped());
+    CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
+    CHECK(!state.pending);
+    CHECK(!state.accepted);
+
     CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) == ESP_OK);
     fake_gpio_set_level_error(FAN_INB, ESP_FAIL);
-    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_REVERSE) == ESP_OK);
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_REVERSE) != ESP_OK);
     CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
-    CHECK(state.pending);
-    CHECK(state.accepted);
-    fake_esp_timer_advance(60000);
-    CHECK(iot_fan_tick(fan) != ESP_OK);
-    CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
-    CHECK(state.pending);
+    CHECK(!state.pending);
     CHECK(!state.accepted);
     CHECK(iot_fan_get_health(fan, &health) == ESP_OK);
     CHECK(health.gpio_errors > 0U);
 
     fake_gpio_set_level_error(FAN_INB, 0);
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_REVERSE) == ESP_OK);
+    CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
+    CHECK(state.pending);
     fake_esp_timer_advance(60000);
     CHECK(iot_fan_tick(fan) == ESP_OK);
     CHECK(gpio_get_level(FAN_INB) == 0);
+    CHECK(iot_fan_deinit(fan) == ESP_OK);
+}
+
+static void test_pending_tick_gpio_error_retries(void)
+{
+    iot_fan_handle_t fan = make_fan(true, 50U);
+    iot_fan_state_t state;
+
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) == ESP_OK);
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_REVERSE) == ESP_OK);
+    fake_gpio_set_level_error_once(FAN_INB, ESP_FAIL);
+    fake_esp_timer_advance(60000);
+    CHECK(iot_fan_tick(fan) != ESP_OK);
+    CHECK(fan_is_stopped());
+    CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
+    CHECK(state.pending);
+    CHECK(!state.accepted);
+    CHECK(state.active_mode == IOT_FAN_MODE_STOP);
+
+    fake_esp_timer_advance(60000);
+    CHECK(iot_fan_tick(fan) == ESP_OK);
+    CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
+    CHECK(!state.pending);
+    CHECK(state.accepted);
+    CHECK(state.active_mode == IOT_FAN_MODE_REVERSE);
     CHECK(iot_fan_deinit(fan) == ESP_OK);
 }
 
@@ -290,6 +329,7 @@ int main(void)
     test_stop_cancels_pending();
     test_invalid_mode_and_idempotent();
     test_gpio_errors_and_retry();
+    test_pending_tick_gpio_error_retries();
     test_readback_mismatch();
     test_active_high_mapping();
     test_deinit_failure_retries();

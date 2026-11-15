@@ -32,7 +32,9 @@ typedef struct {
 typedef struct {
     rmt_symbol_word_t bit0;
     rmt_symbol_word_t bit1;
-    bool msb_first;
+    struct {
+        bool msb_first;
+    } flags;
 } rmt_bytes_encoder_config_t;
 
 typedef struct {

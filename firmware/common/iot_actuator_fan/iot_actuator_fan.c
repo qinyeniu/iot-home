@@ -46,10 +46,11 @@ static bool fan_mode_is_direction(iot_fan_mode_t mode)
 static esp_err_t fan_write_levels(iot_fan_handle_t handle, int ina, int inb,
                                   uint64_t now_us)
 {
-    esp_err_t err = gpio_set_level(handle->config.ina_gpio, (uint32_t)ina);
-    if (err == ESP_OK) {
-        err = gpio_set_level(handle->config.inb_gpio, (uint32_t)inb);
-    }
+    esp_err_t ina_err =
+        gpio_set_level(handle->config.ina_gpio, (uint32_t)ina);
+    esp_err_t inb_err =
+        gpio_set_level(handle->config.inb_gpio, (uint32_t)inb);
+    esp_err_t err = ina_err != ESP_OK ? ina_err : inb_err;
     if (err != ESP_OK) {
         iot_actuator_health_on_error(&handle->health, IOT_ACTUATOR_ERR_GPIO,
                                      now_us);
@@ -64,7 +65,7 @@ static esp_err_t fan_write_levels(iot_fan_handle_t handle, int ina, int inb,
     return ESP_OK;
 }
 
-static esp_err_t fan_apply_mode(iot_fan_handle_t handle, iot_fan_mode_t mode,
+static esp_err_t fan_write_mode(iot_fan_handle_t handle, iot_fan_mode_t mode,
                                 uint64_t now_us)
 {
     bool active = fan_mode_is_direction(mode);
@@ -87,6 +88,7 @@ static esp_err_t fan_apply_mode(iot_fan_handle_t handle, iot_fan_mode_t mode,
         err = fan_write_levels(handle, ina, inb, now_us);
         if (err != ESP_OK) {
             handle->command.accepted = false;
+            (void)fan_write_levels(handle, inactive, inactive, now_us);
             return err;
         }
     }
@@ -94,9 +96,24 @@ static esp_err_t fan_apply_mode(iot_fan_handle_t handle, iot_fan_mode_t mode,
     handle->last_change_us = now_us;
     handle->transition_count++;
     handle->pending = false;
-    iot_actuator_health_on_accept(&handle->health, now_us);
-    iot_actuator_command_state_set(&handle->command, mode != IOT_FAN_MODE_STOP,
-                                   true, now_us);
+    return ESP_OK;
+}
+
+static esp_err_t fan_enter_dead_time(iot_fan_handle_t handle,
+                                     iot_fan_mode_t mode, uint64_t now_us)
+{
+    int inactive = fan_level_for(&handle->config, false);
+    esp_err_t err = fan_write_levels(handle, inactive, inactive, now_us);
+    if (err != ESP_OK) {
+        return err;
+    }
+    handle->active_mode = IOT_FAN_MODE_STOP;
+    handle->last_change_us = now_us;
+    handle->transition_count++;
+    handle->pending = true;
+    handle->pending_mode = mode;
+    handle->transition_at_us =
+        now_us + (uint64_t)handle->config.dead_time_ms * 1000U;
     return ESP_OK;
 }
 
@@ -140,7 +157,7 @@ esp_err_t iot_fan_init(const iot_fan_config_t *config, iot_fan_handle_t *out)
         free(handle);
         return err;
     }
-    err = fan_apply_mode(handle, IOT_FAN_MODE_STOP,
+    err = fan_write_mode(handle, IOT_FAN_MODE_STOP,
                          (uint64_t)esp_timer_get_time());
     if (err != ESP_OK) {
         (void)gpio_reset_pin(config->ina_gpio);
@@ -150,7 +167,7 @@ esp_err_t iot_fan_init(const iot_fan_config_t *config, iot_fan_handle_t *out)
     }
     handle->transition_count = 0U;
     handle->last_change_us = 0U;
-    handle->command.sequence = 1U;
+    iot_actuator_command_state_set(&handle->command, false, true, 0U);
     iot_actuator_health_mark_initialized(&handle->health);
     *out = handle;
     return ESP_OK;
@@ -177,36 +194,53 @@ esp_err_t iot_fan_set_mode(iot_fan_handle_t handle, iot_fan_mode_t mode)
     handle->commanded_mode = mode;
     if (mode == IOT_FAN_MODE_STOP) {
         handle->pending = false;
-        esp_err_t err = fan_apply_mode(handle, mode, now_us);
+        esp_err_t err = fan_write_mode(handle, mode, now_us);
         if (err != ESP_OK) {
             iot_actuator_command_state_set(&handle->command, false, false,
                                            now_us);
-        }
-        return err;
-    }
-    if (!handle->pending && mode == handle->active_mode) {
-        esp_err_t err = fan_apply_mode(handle, mode, now_us);
-        if (err != ESP_OK) {
-            iot_actuator_command_state_set(&handle->command, true, false,
+        } else {
+            iot_actuator_health_on_accept(&handle->health, now_us);
+            iot_actuator_command_state_set(&handle->command, false, true,
                                            now_us);
         }
         return err;
     }
+    if (handle->pending) {
+        /*
+         * 死区期间硬件已强制停止，active_mode 固定为 STOP；
+         * 这里只更新待执行方向，不能把 STOP 误当成已完成的目标方向。
+         */
+        handle->pending_mode = mode;
+        iot_actuator_health_on_accept(&handle->health, now_us);
+        iot_actuator_command_state_set(&handle->command, true, true, now_us);
+        return ESP_OK;
+    }
+    if (mode == handle->active_mode) {
+        iot_actuator_health_on_accept(&handle->health, now_us);
+        iot_actuator_command_state_set(&handle->command, true, true, now_us);
+        return ESP_OK;
+    }
     if (handle->active_mode == IOT_FAN_MODE_STOP) {
-        esp_err_t err = fan_apply_mode(handle, mode, now_us);
+        esp_err_t err = fan_write_mode(handle, mode, now_us);
         if (err != ESP_OK) {
             iot_actuator_command_state_set(&handle->command, true, false,
+                                           now_us);
+        } else {
+            iot_actuator_health_on_accept(&handle->health, now_us);
+            iot_actuator_command_state_set(&handle->command, true, true,
                                            now_us);
         }
         return err;
     }
 
-    handle->pending = true;
-    handle->pending_mode = mode;
-    handle->transition_at_us =
-        now_us + (uint64_t)handle->config.dead_time_ms * 1000U;
-    iot_actuator_command_state_set(&handle->command, true, true, now_us);
-    return ESP_OK;
+    esp_err_t err = fan_enter_dead_time(handle, mode, now_us);
+    if (err != ESP_OK) {
+        iot_actuator_command_state_set(&handle->command, true, false, now_us);
+    } else {
+        iot_actuator_health_on_accept(&handle->health, now_us);
+        iot_actuator_command_state_set(&handle->command, true, true, now_us);
+    }
+    return err;
 }
 
 esp_err_t iot_fan_tick(iot_fan_handle_t handle)
@@ -224,12 +258,14 @@ esp_err_t iot_fan_tick(iot_fan_handle_t handle)
     if (now_us < handle->transition_at_us) {
         return ESP_OK;
     }
-    esp_err_t err = fan_apply_mode(handle, handle->pending_mode, now_us);
+    esp_err_t err = fan_write_mode(handle, handle->pending_mode, now_us);
     if (err != ESP_OK) {
-        handle->pending = true;
         handle->transition_at_us =
             now_us + (uint64_t)handle->config.dead_time_ms * 1000U;
         iot_actuator_command_state_set(&handle->command, true, false, now_us);
+    } else {
+        iot_actuator_health_on_accept(&handle->health, now_us);
+        iot_actuator_command_state_set(&handle->command, true, true, now_us);
     }
     return err;
 }
@@ -273,7 +309,7 @@ esp_err_t iot_fan_deinit(iot_fan_handle_t handle)
     if (handle == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    esp_err_t err = fan_apply_mode(handle, IOT_FAN_MODE_STOP,
+    esp_err_t err = fan_write_mode(handle, IOT_FAN_MODE_STOP,
                                    (uint64_t)esp_timer_get_time());
     if (err != ESP_OK) {
         return err;

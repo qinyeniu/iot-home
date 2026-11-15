@@ -1,5 +1,7 @@
 #include "iot_actuator_core.h"
 
+#include <stddef.h>
+
 void iot_actuator_health_reset(iot_actuator_health_t *health)
 {
     if (health == NULL) {

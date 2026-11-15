@@ -53,6 +53,34 @@ Invoke-Checked "iot_sensor_ld2410c host tests" {
     & (Join-Path $repoRoot "firmware\common\iot_sensor_ld2410c\test\run_host_test.ps1")
 }
 
+Invoke-Checked "iot_actuator_core host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_actuator_core\test\run_host_test.ps1")
+}
+
+Invoke-Checked "iot_actuator_relay host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_actuator_relay\test\run_host_test.ps1")
+}
+
+Invoke-Checked "iot_actuator_buzzer host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_actuator_buzzer\test\run_host_test.ps1")
+}
+
+Invoke-Checked "iot_actuator_fan host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_actuator_fan\test\run_host_test.ps1")
+}
+
+Invoke-Checked "iot_actuator_servo host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_actuator_servo\test\run_host_test.ps1")
+}
+
+Invoke-Checked "iot_actuator_ws2812 host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_actuator_ws2812\test\run_host_test.ps1")
+}
+
+Invoke-Checked "node_control host tests" {
+    & (Join-Path $repoRoot "firmware\node_control\tests\host\run_host_tests.ps1")
+}
+
 Invoke-Checked "node_zigbee host tests" {
     & (Join-Path $repoRoot "firmware\node_zigbee\tests\host\run_host_tests.ps1")
 }
@@ -69,6 +97,15 @@ if (-not $SkipFirmwareBuild) {
 
     Invoke-Checked "node_zigbee firmware build" {
         Push-Location (Join-Path $repoRoot "firmware\node_zigbee")
+        try {
+            idf.py build
+        } finally {
+            Pop-Location
+        }
+    }
+
+    Invoke-Checked "node_control firmware build" {
+        Push-Location (Join-Path $repoRoot "firmware\node_control")
         try {
             idf.py build
         } finally {

@@ -4,6 +4,7 @@ static int s_levels[64];
 static int s_readback[64];
 static int s_readback_valid[64];
 static int s_level_error[64];
+static int s_level_error_once[64];
 static int s_config_count;
 static int s_config_error;
 static int s_reset_error;
@@ -15,6 +16,7 @@ void fake_gpio_reset(void)
         s_readback[i] = 0;
         s_readback_valid[i] = 0;
         s_level_error[i] = 0;
+        s_level_error_once[i] = 0;
     }
     s_config_count = 0;
     s_config_error = 0;
@@ -44,6 +46,13 @@ void fake_gpio_set_level_error(gpio_num_t gpio, int error)
 {
     if (GPIO_IS_VALID_GPIO(gpio)) {
         s_level_error[gpio] = error;
+    }
+}
+
+void fake_gpio_set_level_error_once(gpio_num_t gpio, int error)
+{
+    if (GPIO_IS_VALID_GPIO(gpio)) {
+        s_level_error_once[gpio] = error;
     }
 }
 
@@ -105,6 +114,11 @@ esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level)
 {
     if (!GPIO_IS_VALID_GPIO(gpio)) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (s_level_error_once[gpio] != 0) {
+        int error = s_level_error_once[gpio];
+        s_level_error_once[gpio] = 0;
+        return error;
     }
     if (s_level_error[gpio] != 0) {
         return s_level_error[gpio];

@@ -102,7 +102,7 @@ static void test_init_sends_black_frame(void)
     CHECK(fake_rmt_last_resolution_hz() == IOT_WS2812_RESOLUTION_HZ_DEFAULT);
     CHECK(enc->bit0.duration0 == 3U && enc->bit0.duration1 == 9U);
     CHECK(enc->bit1.duration0 == 9U && enc->bit1.duration1 == 3U);
-    CHECK(enc->msb_first);
+    CHECK(enc->flags.msb_first);
 
     CHECK(iot_ws2812_get_state(ws, &state) == ESP_OK);
     CHECK(state.commanded_rgb == 0U);

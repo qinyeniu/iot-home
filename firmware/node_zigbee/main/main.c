@@ -29,7 +29,6 @@
 #include "iot_sensor_bh1750.h"
 #include "driver/gpio.h"
 #include "ens160.h"
-#include "mpu6050.h"
 #include "ld2410c.h"
 #include "ld2410c_uart.h"
 #include "ssd1306.h"
@@ -51,11 +50,18 @@
 #define AHT20_USE_DRIVER        1
 #define BH1750_USE_DRIVER       1
 #define BMP280_USE_DRIVER       1
+#define MPU6050_USE_DRIVER      1
 
 #if BMP280_USE_DRIVER
 #include "iot_sensor_bmp280.h"
 #else
 #include "bmp280.h"
+#endif
+
+#if MPU6050_USE_DRIVER
+#include "iot_sensor_mpu6050.h"
+#else
+#include "mpu6050.h"
 #endif
 
 #define AHT20_STATUS_BUSY       0x80
@@ -453,7 +459,7 @@ static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
 static SemaphoreHandle_t s_i2c_guard = NULL;
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
 static iot_i2c_bus_t s_sensor_bus;
 #endif
 #if AHT20_USE_DRIVER
@@ -472,7 +478,11 @@ static iot_bmp280_handle_t s_bmp280 = NULL;
 static bmp280_handle_t s_bmp280 = NULL;
 #endif
 static ens160_handle_t s_ens160 = NULL;
+#if MPU6050_USE_DRIVER
+static iot_mpu6050_handle_t s_mpu6050 = NULL;
+#else
 static mpu6050_handle_t s_mpu6050 = NULL;
+#endif
 static ld2410c_handle_t s_ld2410c = NULL;
 
 /* LD2410C UART 高频采样缓存（radar_sample_task 每 500ms 刷新，sensor_task 上报时读取） */
@@ -520,7 +530,18 @@ static void i2c_sensor_bus_deinit(void)
     }
 #endif
 
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
+#if MPU6050_USE_DRIVER
+    if (s_mpu6050 != NULL) {
+        err = iot_mpu6050_deinit(s_mpu6050);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C: remove MPU6050 driver failed: %s",
+                     esp_err_to_name(err));
+        }
+        s_mpu6050 = NULL;
+    }
+#endif
+
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
     if (s_sensor_bus.initialized || s_sensor_bus.handle != NULL) {
         err = iot_i2c_bus_deinit(&s_sensor_bus);
         if (err != ESP_OK) {
@@ -574,7 +595,7 @@ static esp_err_t i2c_sensor_bus_init(void)
         .trans_queue_depth = 0,
         .flags.enable_internal_pullup = true,
     };
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
     iot_i2c_bus_config_t driver_bus_config = {
         .port = I2C_NUM_0,
         .sda_gpio = I2C_SDA_PIN,
@@ -612,7 +633,7 @@ static esp_err_t i2c_sensor_bus_init(void)
         return err;
     }
 
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
     err = iot_i2c_bus_attach(&s_sensor_bus, s_i2c_bus, &driver_bus_config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: attach sensor driver bus failed: %s",
@@ -653,7 +674,7 @@ static bool i2c_sensor_bus_ready(void)
     if (s_i2c_bus == NULL) {
         return false;
     }
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
     if (!s_sensor_bus.initialized) {
         return false;
     }
@@ -3077,6 +3098,7 @@ static void sensor_task(void *arg)
     bool aht20_ready = false;
     bool bh1750_ready = false;
     bool bmp_recover_pending = false;
+    bool mpu_recover_pending = false;
     if (i2c_sensor_bus_ready()) {
         aht20_ready = aht20_init_guarded();
         bh1750_ready = bh1750_init_guarded();
@@ -3106,10 +3128,19 @@ static void sensor_task(void *arg)
         .bus = s_i2c_bus, .addr = ENS160_I2C_ADDR_DEFAULT,
         .scl_speed_hz = ENS160_I2C_SPEED_DEFAULT, .timeout_ms = 100,
     };
+#if MPU6050_USE_DRIVER
+    iot_mpu6050_config_t mpu_cfg = {
+        .bus = &s_sensor_bus,
+        .address = 0,
+        .scl_speed_hz = I2C_FREQ_HZ,
+        .timeout_ms = I2C_TIMEOUT_MS,
+    };
+#else
     mpu6050_config_t mpu_cfg = {
         .bus = s_i2c_bus, .addr = MPU6050_I2C_ADDR_DEFAULT,
         .scl_speed_hz = MPU6050_I2C_SPEED_DEFAULT, .timeout_ms = 100,
     };
+#endif
     ld2410c_config_t ld_cfg = {
         .out_gpio = LD2410C_PRESENCE_GPIO_DEFAULT, .active_high = true,
     };
@@ -3244,7 +3275,11 @@ static void sensor_task(void *arg)
 #endif
         float bmp_pressure_hpa = 0.0f;
         ens160_data_t ens_data = {0};
+#if MPU6050_USE_DRIVER
+        iot_mpu6050_sample_t mpu_data = {0};
+#else
         mpu6050_data_t mpu_data = {0};
+#endif
         ld2410c_data_t ld_data = {0};
         bool bmp_ok = false, ens_ok = false, mpu_ok = false, ld_ok = false;
 
@@ -3335,6 +3370,47 @@ static void sensor_task(void *arg)
             }
         }
 
+#if MPU6050_USE_DRIVER
+        if (s_mpu6050 == NULL) {
+            mpu_cfg.bus = &s_sensor_bus;
+            if (i2c_sensor_bus_ready() && i2c_guard_take("MPU6050 init")) {
+                esp_err_t mpu_err = iot_mpu6050_init(&mpu_cfg, &s_mpu6050);
+                if (mpu_err == ESP_OK) {
+                    ESP_LOGI(TAG, "MPU6050 setup OK");
+                } else {
+                    ESP_LOGW(TAG, "MPU6050 driver init failed: %s",
+                             esp_err_to_name(mpu_err));
+                }
+                mpu_recover_pending = false;
+                i2c_guard_give();
+            }
+        } else if (mpu_recover_pending) {
+            if (i2c_guard_take("MPU6050 recover")) {
+                esp_err_t mpu_err = iot_mpu6050_recover(s_mpu6050);
+                if (mpu_err == ESP_OK) {
+                    mpu_recover_pending = false;
+                    ESP_LOGI(TAG, "MPU6050 driver recovered");
+                } else {
+                    ESP_LOGW(TAG, "MPU6050 driver recover failed: %s",
+                             esp_err_to_name(mpu_err));
+                }
+                i2c_guard_give();
+            }
+        }
+        if (s_mpu6050 != NULL) {
+            if (i2c_guard_take("MPU6050 read")) {
+                esp_err_t mpu_err = iot_mpu6050_read(s_mpu6050, &mpu_data);
+                if (mpu_err == ESP_OK) {
+                    mpu_ok = true;
+                } else {
+                    ESP_LOGW(TAG, "MPU6050 read failed: %s",
+                             esp_err_to_name(mpu_err));
+                    mpu_recover_pending = true;
+                }
+                i2c_guard_give();
+            }
+        }
+#else
         if (s_mpu6050 == NULL) {
             mpu_cfg.bus = s_i2c_bus;
             if (i2c_guard_take("MPU6050 init")) {
@@ -3354,6 +3430,7 @@ static void sensor_task(void *arg)
                 i2c_guard_give();
             }
         }
+#endif
         if (mpu_ok) {
             // MPU6050 data is read for health monitoring; not reported over ZCL yet.
             ESP_LOGD(TAG, "MPU6050 accel=(%.2f,%.2f,%.2f)g gyro=(%.1f,%.1f,%.1f)dps",
@@ -3543,6 +3620,7 @@ static void sensor_task(void *arg)
             bmp_recover_pending = false;
             s_ens160 = NULL;
             s_mpu6050 = NULL;
+            mpu_recover_pending = false;
             if (bus_err == ESP_OK) {
                 ESP_LOGI(TAG, "I2C: scheduled bus rebuild succeeded; sensors will initialize next round");
             }

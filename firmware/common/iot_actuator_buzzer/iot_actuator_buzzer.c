@@ -34,14 +34,10 @@ static esp_err_t buzzer_apply(iot_buzzer_handle_t handle, bool on,
         iot_actuator_command_state_set(&handle->command, on, false, now_us);
         return err;
     }
-    if (gpio_get_level(handle->config.gpio) != level) {
-        handle->commanded_on = on;
-        handle->accepted_on = false;
-        iot_actuator_health_on_error(&handle->health, IOT_ACTUATOR_ERR_GPIO,
-                                     now_us);
-        iot_actuator_command_state_set(&handle->command, on, false, now_us);
-        return ESP_ERR_INVALID_STATE;
-    }
+    /*
+     * ESP32-C6 输出模式下 gpio_get_level() 不保证反映输出锁存值，
+     * 不能作为执行确认，更不能阻断安全静音写入。
+     */
 
     handle->commanded_on = on;
     handle->accepted_on = true;

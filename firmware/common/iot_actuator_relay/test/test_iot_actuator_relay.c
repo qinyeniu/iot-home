@@ -139,16 +139,22 @@ static void test_set_reports_gpio_write_error(void)
     CHECK(iot_relay_deinit(relay) == ESP_OK);
 }
 
-static void test_set_detects_readback_mismatch(void)
+static void test_set_does_not_use_input_readback_as_confirmation(void)
 {
     iot_relay_handle_t relay = make_relay();
     iot_relay_state_t state;
 
+    /*
+     * ESP32-C6 的输出模式不保证 gpio_get_level() 能反映输出锁存值。
+     * 驱动只把 gpio_set_level() 成功视为 accepted；该输入值不能作为
+     * 继电器物理确认，也不能阻断安全写入。
+     */
     fake_gpio_set_readback(RELAY_GPIO, 1);
-    CHECK(iot_relay_set(relay, true) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
     CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
     CHECK(state.commanded_on);
-    CHECK(!state.accepted_on);
+    CHECK(state.accepted_on);
+    CHECK(!state.confirmed_on);
     fake_gpio_clear_readback(RELAY_GPIO);
     CHECK(iot_relay_deinit(relay) == ESP_OK);
 }
@@ -237,7 +243,7 @@ int main(void)
     test_init_defaults_to_off();
     test_set_on_off_and_idempotent();
     test_set_reports_gpio_write_error();
-    test_set_detects_readback_mismatch();
+    test_set_does_not_use_input_readback_as_confirmation();
     test_active_high_mapping();
     test_deinit_turns_off_and_retries();
     test_deinit_reports_off_failure();

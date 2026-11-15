@@ -243,15 +243,39 @@ static void test_pending_tick_gpio_error_retries(void)
     CHECK(iot_fan_deinit(fan) == ESP_OK);
 }
 
-static void test_readback_mismatch(void)
+static void test_init_ignores_stale_input_readback(void)
+{
+    iot_fan_handle_t fan = NULL;
+    iot_fan_config_t config = {
+        .ina_gpio = FAN_INA,
+        .inb_gpio = FAN_INB,
+        .active_low = true,
+        .dead_time_ms = 50U,
+    };
+
+    /*
+     * ESP32-C6 输出模式不保证 gpio_get_level() 反映输出锁存值。
+     * 安全 STOP 写入不能因为输入回读不一致而让初始化失败。
+     */
+    fake_gpio_reset();
+    fake_esp_timer_reset();
+    fake_gpio_set_readback(FAN_INB, 0);
+    CHECK(iot_fan_init(&config, &fan) == ESP_OK);
+    fake_gpio_clear_readback(FAN_INB);
+    CHECK(iot_fan_deinit(fan) == ESP_OK);
+}
+
+static void test_set_does_not_use_input_readback_as_confirmation(void)
 {
     iot_fan_handle_t fan = make_fan(true, 50U);
     iot_fan_state_t state;
 
     fake_gpio_set_readback(FAN_INB, 0);
-    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) != ESP_OK);
+    CHECK(iot_fan_set_mode(fan, IOT_FAN_MODE_FORWARD) == ESP_OK);
     CHECK(iot_fan_get_state(fan, &state) == ESP_OK);
-    CHECK(!state.accepted);
+    CHECK(state.accepted);
+    CHECK(!state.confirmed);
+    CHECK(state.active_mode == IOT_FAN_MODE_FORWARD);
     fake_gpio_clear_readback(FAN_INB);
     CHECK(iot_fan_deinit(fan) == ESP_OK);
 }
@@ -330,7 +354,8 @@ int main(void)
     test_invalid_mode_and_idempotent();
     test_gpio_errors_and_retry();
     test_pending_tick_gpio_error_retries();
-    test_readback_mismatch();
+    test_init_ignores_stale_input_readback();
+    test_set_does_not_use_input_readback_as_confirmation();
     test_active_high_mapping();
     test_deinit_failure_retries();
     test_null_and_mode_strings();

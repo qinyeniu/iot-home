@@ -33,15 +33,6 @@ static esp_err_t relay_apply(iot_relay_handle_t handle, bool on,
         iot_actuator_command_state_set(&handle->command, on, false, now_us);
         return err;
     }
-    if (gpio_get_level(handle->config.gpio) != level) {
-        handle->commanded_on = on;
-        handle->accepted_on = false;
-        iot_actuator_health_on_error(&handle->health, IOT_ACTUATOR_ERR_GPIO,
-                                     now_us);
-        iot_actuator_command_state_set(&handle->command, on, false, now_us);
-        return ESP_ERR_INVALID_STATE;
-    }
-
     if (handle->commanded_on != on || !handle->accepted_on) {
         handle->last_change_us = now_us;
         handle->switch_count++;

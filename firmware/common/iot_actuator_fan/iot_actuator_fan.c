@@ -56,12 +56,11 @@ static esp_err_t fan_write_levels(iot_fan_handle_t handle, int ina, int inb,
                                      now_us);
         return err;
     }
-    if (gpio_get_level(handle->config.ina_gpio) != ina ||
-        gpio_get_level(handle->config.inb_gpio) != inb) {
-        iot_actuator_health_on_error(&handle->health, IOT_ACTUATOR_ERR_GPIO,
-                                     now_us);
-        return ESP_ERR_INVALID_STATE;
-    }
+    /*
+     * ESP32-C6 输出模式下 gpio_get_level() 不保证反映输出锁存值，
+     * 不能作为执行确认，更不能阻断安全写入。这里只以 gpio_set_level()
+     * 成功作为 accepted；物理确认由 get_state().confirmed 保持 false。
+     */
     return ESP_OK;
 }
 

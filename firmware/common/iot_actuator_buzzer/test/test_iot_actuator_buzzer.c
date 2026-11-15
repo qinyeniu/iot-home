@@ -142,16 +142,37 @@ static void test_gpio_error_keeps_safe_state(void)
     CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
 }
 
-static void test_readback_mismatch(void)
+static void test_init_ignores_stale_input_readback(void)
+{
+    iot_buzzer_handle_t buzzer = NULL;
+    iot_buzzer_config_t config = {
+        .gpio = BUZZER_GPIO,
+        .active_low = true,
+        .max_on_ms = 1000U,
+    };
+
+    /*
+     * ESP32-C6 输出模式不保证 gpio_get_level() 反映输出锁存值。
+     * 安全静音写入不能因为输入回读不一致而让初始化失败。
+     */
+    fake_gpio_reset();
+    fake_esp_timer_reset();
+    fake_gpio_set_readback(BUZZER_GPIO, 0);
+    CHECK(iot_buzzer_init(&config, &buzzer) == ESP_OK);
+    fake_gpio_clear_readback(BUZZER_GPIO);
+    CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
+}
+
+static void test_set_does_not_use_input_readback_as_confirmation(void)
 {
     iot_buzzer_handle_t buzzer = make_buzzer(1000U);
     iot_buzzer_state_t state;
 
     fake_gpio_set_readback(BUZZER_GPIO, 1);
-    CHECK(iot_buzzer_set(buzzer, true) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_buzzer_set(buzzer, true) == ESP_OK);
     CHECK(iot_buzzer_get_state(buzzer, &state) == ESP_OK);
     CHECK(state.commanded_on);
-    CHECK(!state.accepted_on);
+    CHECK(state.accepted_on);
     fake_gpio_clear_readback(BUZZER_GPIO);
     CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
 }
@@ -289,7 +310,8 @@ int main(void)
     test_on_off_and_remaining();
     test_auto_off_and_refresh();
     test_gpio_error_keeps_safe_state();
-    test_readback_mismatch();
+    test_init_ignores_stale_input_readback();
+    test_set_does_not_use_input_readback_as_confirmation();
     test_tick_guards();
     test_auto_off_gpio_error();
     test_init_failure_paths();

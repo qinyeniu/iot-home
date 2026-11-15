@@ -28,7 +28,12 @@
 #include "iot_sensor_aht21.h"
 #include "iot_sensor_bh1750.h"
 #include "driver/gpio.h"
+#define ENS160_USE_DRIVER       1
+#if ENS160_USE_DRIVER
+#include "iot_sensor_ens160.h"
+#else
 #include "ens160.h"
+#endif
 #include "ld2410c.h"
 #include "ld2410c_uart.h"
 #include "ssd1306.h"
@@ -459,7 +464,7 @@ static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
 static SemaphoreHandle_t s_i2c_guard = NULL;
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER || ENS160_USE_DRIVER
 static iot_i2c_bus_t s_sensor_bus;
 #endif
 #if AHT20_USE_DRIVER
@@ -477,7 +482,11 @@ static iot_bmp280_handle_t s_bmp280 = NULL;
 #else
 static bmp280_handle_t s_bmp280 = NULL;
 #endif
+#if ENS160_USE_DRIVER
+static iot_ens160_handle_t s_ens160 = NULL;
+#else
 static ens160_handle_t s_ens160 = NULL;
+#endif
 #if MPU6050_USE_DRIVER
 static iot_mpu6050_handle_t s_mpu6050 = NULL;
 #else
@@ -541,7 +550,18 @@ static void i2c_sensor_bus_deinit(void)
     }
 #endif
 
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
+#if ENS160_USE_DRIVER
+    if (s_ens160 != NULL) {
+        err = iot_ens160_deinit(s_ens160);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C: remove ENS160 driver failed: %s",
+                     esp_err_to_name(err));
+        }
+        s_ens160 = NULL;
+    }
+#endif
+
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER || ENS160_USE_DRIVER
     if (s_sensor_bus.initialized || s_sensor_bus.handle != NULL) {
         err = iot_i2c_bus_deinit(&s_sensor_bus);
         if (err != ESP_OK) {
@@ -595,7 +615,7 @@ static esp_err_t i2c_sensor_bus_init(void)
         .trans_queue_depth = 0,
         .flags.enable_internal_pullup = true,
     };
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER || ENS160_USE_DRIVER
     iot_i2c_bus_config_t driver_bus_config = {
         .port = I2C_NUM_0,
         .sda_gpio = I2C_SDA_PIN,
@@ -633,7 +653,7 @@ static esp_err_t i2c_sensor_bus_init(void)
         return err;
     }
 
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER || ENS160_USE_DRIVER
     err = iot_i2c_bus_attach(&s_sensor_bus, s_i2c_bus, &driver_bus_config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: attach sensor driver bus failed: %s",
@@ -674,7 +694,7 @@ static bool i2c_sensor_bus_ready(void)
     if (s_i2c_bus == NULL) {
         return false;
     }
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER || ENS160_USE_DRIVER
     if (!s_sensor_bus.initialized) {
         return false;
     }
@@ -3099,6 +3119,9 @@ static void sensor_task(void *arg)
     bool bh1750_ready = false;
     bool bmp_recover_pending = false;
     bool mpu_recover_pending = false;
+#if ENS160_USE_DRIVER
+    bool ens_recover_pending = false;
+#endif
     if (i2c_sensor_bus_ready()) {
         aht20_ready = aht20_init_guarded();
         bh1750_ready = bh1750_init_guarded();
@@ -3124,10 +3147,19 @@ static void sensor_task(void *arg)
         .scl_speed_hz = BMP280_I2C_SPEED_DEFAULT, .timeout_ms = 100,
     };
 #endif
+#if ENS160_USE_DRIVER
+    iot_ens160_config_t ens_cfg = {
+        .bus = &s_sensor_bus,
+        .address = 0,
+        .scl_speed_hz = I2C_FREQ_HZ,
+        .timeout_ms = I2C_TIMEOUT_MS,
+    };
+#else
     ens160_config_t ens_cfg = {
         .bus = s_i2c_bus, .addr = ENS160_I2C_ADDR_DEFAULT,
         .scl_speed_hz = ENS160_I2C_SPEED_DEFAULT, .timeout_ms = 100,
     };
+#endif
 #if MPU6050_USE_DRIVER
     iot_mpu6050_config_t mpu_cfg = {
         .bus = &s_sensor_bus,
@@ -3274,7 +3306,11 @@ static void sensor_task(void *arg)
         bmp280_data_t bmp_data = {0};
 #endif
         float bmp_pressure_hpa = 0.0f;
+#if ENS160_USE_DRIVER
+        iot_ens160_sample_t ens_data = {0};
+#else
         ens160_data_t ens_data = {0};
+#endif
 #if MPU6050_USE_DRIVER
         iot_mpu6050_sample_t mpu_data = {0};
 #else
@@ -3347,6 +3383,58 @@ static void sensor_task(void *arg)
         }
 #endif
 
+#if ENS160_USE_DRIVER
+        if (s_ens160 == NULL) {
+            ens_cfg.bus = &s_sensor_bus;
+            if (i2c_sensor_bus_ready() && i2c_guard_take("ENS160 init")) {
+                esp_err_t ens_err = iot_ens160_init(&ens_cfg, &s_ens160);
+                if (ens_err == ESP_OK) {
+                    ESP_LOGI(TAG, "ENS160 setup OK");
+                } else {
+                    ESP_LOGW(TAG, "ENS160 driver init failed: %s",
+                             esp_err_to_name(ens_err));
+                }
+                ens_recover_pending = false;
+                i2c_guard_give();
+            }
+        } else if (ens_recover_pending) {
+            if (i2c_guard_take("ENS160 recover")) {
+                esp_err_t ens_err = iot_ens160_recover(s_ens160);
+                if (ens_err == ESP_OK) {
+                    ens_recover_pending = false;
+                    ESP_LOGI(TAG, "ENS160 driver recovered");
+                } else {
+                    ESP_LOGW(TAG, "ENS160 driver recover failed: %s",
+                             esp_err_to_name(ens_err));
+                }
+                i2c_guard_give();
+            }
+        }
+        if (s_ens160 != NULL) {
+            if (i2c_guard_take("ENS160 read")) {
+                if (have_temp_hum) {
+                    esp_err_t comp_err =
+                        iot_ens160_set_temp_humidity(s_ens160, temp, hum);
+                    if (comp_err != ESP_OK) {
+                        ESP_LOGW(TAG,
+                                 "ENS160 temp/humidity compensation failed: %s",
+                                 esp_err_to_name(comp_err));
+                    }
+                }
+                esp_err_t ens_err = iot_ens160_read(s_ens160, &ens_data);
+                if (ens_err == ESP_OK) {
+                    ens_ok = true;
+                } else if (ens_err == ESP_ERR_INVALID_STATE) {
+                    ESP_LOGD(TAG, "ENS160 not ready (warm-up or no new data)");
+                } else {
+                    ESP_LOGW(TAG, "ENS160 read failed: %s",
+                             esp_err_to_name(ens_err));
+                    ens_recover_pending = true;
+                }
+                i2c_guard_give();
+            }
+        }
+#else
         if (s_ens160 == NULL) {
             ens_cfg.bus = s_i2c_bus;
             if (i2c_guard_take("ENS160 init")) {
@@ -3369,6 +3457,7 @@ static void sensor_task(void *arg)
                 i2c_guard_give();
             }
         }
+#endif
 
 #if MPU6050_USE_DRIVER
         if (s_mpu6050 == NULL) {
@@ -3619,6 +3708,9 @@ static void sensor_task(void *arg)
             s_bmp280 = NULL;
             bmp_recover_pending = false;
             s_ens160 = NULL;
+#if ENS160_USE_DRIVER
+            ens_recover_pending = false;
+#endif
             s_mpu6050 = NULL;
             mpu_recover_pending = false;
             if (bus_err == ESP_OK) {

@@ -6,7 +6,8 @@ list(APPEND EXTRA_COMPONENT_DIRS
     "../common/iot_sensor_aht21"
     "../common/iot_sensor_bh1750"
     "../common/iot_sensor_bmp280"
-    "../common/iot_sensor_mpu6050")
+    "../common/iot_sensor_mpu6050"
+    "../common/iot_sensor_ens160")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(iot-home-zigbee-node)

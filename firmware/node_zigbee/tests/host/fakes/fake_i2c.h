@@ -56,6 +56,10 @@ void fake_i2c_set_bmp280_measurement(const uint8_t measurement[6]);
 void fake_i2c_set_ens160_part_id(uint16_t part_id);
 void fake_i2c_set_ens160_status(uint8_t status);
 void fake_i2c_set_ens160_data(const uint8_t data[7]);
+void fake_i2c_set_ens160_measurement(uint8_t aqi, uint16_t tvoc,
+                                     uint16_t eco2);
+uint8_t fake_i2c_get_ens160_op_mode(void);
+void fake_i2c_get_ens160_compensation(uint8_t out[4]);
 
 void fake_i2c_set_mpu6050_who_am_i(uint8_t who_am_i);
 void fake_i2c_set_mpu6050_data(const uint8_t data[14]);

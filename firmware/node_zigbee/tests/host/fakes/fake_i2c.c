@@ -68,6 +68,8 @@ static uint8_t s_bmp280_measurement[6];
 static uint16_t s_ens160_part_id;
 static uint8_t s_ens160_status;
 static uint8_t s_ens160_data[7];
+static uint8_t s_ens160_op_mode;
+static uint8_t s_ens160_compensation[4];
 static uint8_t s_mpu6050_who_am_i;
 static uint8_t s_mpu6050_data[14];
 static uint8_t s_mpu6050_registers[128];
@@ -137,8 +139,10 @@ void fake_i2c_reset(void)
     s_bmp280_calibration[6] = 0x01U;
     memset(s_bmp280_measurement, 0, sizeof(s_bmp280_measurement));
     s_ens160_part_id = 0x0160U;
-    s_ens160_status = 0x01U;
+    s_ens160_status = 0x81U;
     memset(s_ens160_data, 0, sizeof(s_ens160_data));
+    s_ens160_op_mode = 0U;
+    memset(s_ens160_compensation, 0, sizeof(s_ens160_compensation));
     s_mpu6050_who_am_i = 0x68U;
     memset(s_mpu6050_data, 0, sizeof(s_mpu6050_data));
     memset(s_mpu6050_registers, 0, sizeof(s_mpu6050_registers));
@@ -424,6 +428,28 @@ void fake_i2c_set_ens160_data(const uint8_t data[7])
     memcpy(s_ens160_data, data, sizeof(s_ens160_data));
 }
 
+void fake_i2c_set_ens160_measurement(uint8_t aqi, uint16_t tvoc,
+                                     uint16_t eco2)
+{
+    s_ens160_data[0] = aqi;
+    s_ens160_data[1] = (uint8_t)(tvoc & 0xFFU);
+    s_ens160_data[2] = (uint8_t)(tvoc >> 8);
+    s_ens160_data[3] = (uint8_t)(eco2 & 0xFFU);
+    s_ens160_data[4] = (uint8_t)(eco2 >> 8);
+    s_ens160_data[5] = 0U;
+    s_ens160_data[6] = 0U;
+}
+
+uint8_t fake_i2c_get_ens160_op_mode(void)
+{
+    return s_ens160_op_mode;
+}
+
+void fake_i2c_get_ens160_compensation(uint8_t out[4])
+{
+    memcpy(out, s_ens160_compensation, sizeof(s_ens160_compensation));
+}
+
 void fake_i2c_set_mpu6050_who_am_i(uint8_t who_am_i)
 {
     s_mpu6050_who_am_i = who_am_i;
@@ -523,25 +549,38 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev_handle,
                     &scripted_result)) {
         return scripted_result;
     }
+    if (s_write_register_error_active &&
+        write_buffer[0] == s_write_register_error_reg) {
+        return s_write_register_error;
+    }
 
     switch (s_profile) {
     case FAKE_I2C_PROFILE_BMP280:
         return (write_buffer[0] == 0xF4U || write_buffer[0] == 0xF5U)
                    ? ESP_OK
                    : ESP_ERR_NOT_SUPPORTED;
-    case FAKE_I2C_PROFILE_ENS160:
-        return (write_buffer[0] == 0x10U || write_buffer[0] == 0x13U)
-                   ? ESP_OK
-                   : ESP_ERR_NOT_SUPPORTED;
+    case FAKE_I2C_PROFILE_ENS160: {
+        uint8_t reg = write_buffer[0];
+
+        if (reg != 0x10U && reg != 0x13U) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (s_write_register_ignore_active &&
+            reg == s_write_register_ignore_reg) {
+            return ESP_OK;
+        }
+        if (reg == 0x10U && write_size >= 2U) {
+            s_ens160_op_mode = write_buffer[1];
+        } else if (reg == 0x13U && write_size >= 5U) {
+            memcpy(s_ens160_compensation, &write_buffer[1], 4U);
+        }
+        return ESP_OK;
+    }
     case FAKE_I2C_PROFILE_MPU6050: {
         uint8_t reg = write_buffer[0];
 
         if (reg != 0x6BU && reg != 0x1BU && reg != 0x1CU) {
             return ESP_ERR_NOT_SUPPORTED;
-        }
-        if (s_write_register_error_active &&
-            reg == s_write_register_error_reg) {
-            return s_write_register_error;
         }
         if (!(s_write_register_ignore_active &&
               reg == s_write_register_ignore_reg) &&
@@ -651,6 +690,10 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev_handle,
         }
         if (reg == 0x20U) {
             copy_min(read_buffer, read_size, &s_ens160_status, 1U);
+            return ESP_OK;
+        }
+        if (reg == 0x10U) {
+            copy_min(read_buffer, read_size, &s_ens160_op_mode, 1U);
             return ESP_OK;
         }
         if (reg == 0x21U) {

@@ -45,6 +45,10 @@ Invoke-Checked "iot_sensor_mpu6050 host tests" {
     & (Join-Path $repoRoot "firmware\common\iot_sensor_mpu6050\test\run_host_test.ps1")
 }
 
+Invoke-Checked "iot_sensor_ens160 host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_sensor_ens160\test\run_host_test.ps1")
+}
+
 Invoke-Checked "node_zigbee host tests" {
     & (Join-Path $repoRoot "firmware\node_zigbee\tests\host\run_host_tests.ps1")
 }

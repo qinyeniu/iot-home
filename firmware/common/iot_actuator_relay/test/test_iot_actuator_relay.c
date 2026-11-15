@@ -1,0 +1,253 @@
+#include <stdio.h>
+
+#include "fake_gpio.h"
+#include "iot_actuator_relay.h"
+
+static int s_failures;
+
+#define CHECK(condition) do {                                           \
+    if (!(condition)) {                                                 \
+        printf("CHECK failed: %s (%s:%d)\n", #condition, __FILE__,      \
+               __LINE__);                                               \
+        ++s_failures;                                                   \
+    }                                                                   \
+} while (0)
+
+#define RELAY_GPIO GPIO_NUM_4
+
+static iot_relay_handle_t make_relay(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    fake_gpio_reset();
+    CHECK(iot_relay_init(&config, &relay) == ESP_OK);
+    return relay;
+}
+
+static void test_init_rejects_invalid_args(void)
+{
+    iot_relay_handle_t relay = (iot_relay_handle_t)1;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    CHECK(iot_relay_init(NULL, &relay) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_relay_init(&config, NULL) == ESP_ERR_INVALID_ARG);
+    config.gpio = GPIO_NUM_NC;
+    CHECK(iot_relay_init(&config, &relay) == ESP_ERR_INVALID_ARG);
+}
+
+static void test_init_reports_config_error(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    fake_gpio_reset();
+    fake_gpio_set_config_error(ESP_ERR_INVALID_STATE);
+    CHECK(iot_relay_init(&config, &relay) == ESP_ERR_INVALID_STATE);
+    CHECK(relay == NULL);
+}
+
+static void test_init_reports_safe_off_error(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    fake_gpio_reset();
+    fake_gpio_set_level_error(RELAY_GPIO, ESP_FAIL);
+    CHECK(iot_relay_init(&config, &relay) == ESP_FAIL);
+    CHECK(relay == NULL);
+}
+
+static void test_init_defaults_to_off(void)
+{
+    iot_relay_handle_t relay = make_relay();
+    iot_relay_state_t state;
+
+    CHECK(relay != NULL);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(!state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(!state.confirmed_on);
+    CHECK(!state.confirmation_supported);
+    CHECK(state.switch_count == 0U);
+    CHECK(state.sequence == 1U);
+    CHECK(state.gpio_level == 1);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_set_on_off_and_idempotent(void)
+{
+    iot_relay_handle_t relay = make_relay();
+    iot_relay_state_t state;
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 0);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(state.switch_count == 1U);
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.switch_count == 1U);
+
+    CHECK(iot_relay_set(relay, false) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(!state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(state.switch_count == 2U);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_set_reports_gpio_write_error(void)
+{
+    iot_relay_handle_t relay = make_relay();
+    iot_relay_state_t state;
+    iot_actuator_health_t health;
+
+    fake_gpio_set_level_error(RELAY_GPIO, ESP_FAIL);
+    CHECK(iot_relay_set(relay, true) == ESP_FAIL);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.commanded_on);
+    CHECK(!state.accepted_on);
+    CHECK(!state.confirmed_on);
+    CHECK(iot_relay_get_health(relay, &health) == ESP_OK);
+    CHECK(!health.online);
+    CHECK(health.last_error == IOT_ACTUATOR_ERR_GPIO);
+    CHECK(health.gpio_errors == 1U);
+    CHECK(health.rejected_count == 1U);
+
+    fake_gpio_set_level_error(RELAY_GPIO, 0);
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    CHECK(iot_relay_get_health(relay, &health) == ESP_OK);
+    CHECK(health.online);
+    CHECK(health.last_error == IOT_ACTUATOR_OK);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_set_detects_readback_mismatch(void)
+{
+    iot_relay_handle_t relay = make_relay();
+    iot_relay_state_t state;
+
+    fake_gpio_set_readback(RELAY_GPIO, 1);
+    CHECK(iot_relay_set(relay, true) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.commanded_on);
+    CHECK(!state.accepted_on);
+    fake_gpio_clear_readback(RELAY_GPIO);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_active_high_mapping(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = false,
+    };
+    iot_relay_state_t state;
+
+    fake_gpio_reset();
+    CHECK(iot_relay_init(&config, &relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 0);
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_deinit_turns_off_and_retries(void)
+{
+    iot_relay_handle_t relay = make_relay();
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    fake_gpio_set_reset_error(ESP_FAIL);
+    CHECK(iot_relay_deinit(relay) == ESP_FAIL);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+
+    fake_gpio_set_reset_error(0);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_deinit_reports_off_failure(void)
+{
+    iot_relay_handle_t relay = make_relay();
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    fake_gpio_set_level_error(RELAY_GPIO, ESP_FAIL);
+    CHECK(iot_relay_deinit(relay) == ESP_FAIL);
+    CHECK(gpio_get_level(RELAY_GPIO) == 0);
+
+    fake_gpio_set_level_error(RELAY_GPIO, 0);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+}
+
+static void test_null_accessors(void)
+{
+    iot_relay_state_t state;
+    iot_actuator_health_t health;
+
+    CHECK(iot_relay_set(NULL, true) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_relay_get_state(NULL, &state) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_relay_get_state(NULL, NULL) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_relay_get_health(NULL, &health) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_relay_get_health(NULL, NULL) == ESP_ERR_INVALID_ARG);
+    CHECK(iot_relay_deinit(NULL) == ESP_ERR_INVALID_ARG);
+}
+
+static void test_500_switch_cycles(void)
+{
+    iot_relay_handle_t relay = make_relay();
+    iot_relay_state_t state;
+
+    for (uint32_t i = 0; i < 500U; ++i) {
+        bool on = (i % 2U) == 0U;
+        CHECK(iot_relay_set(relay, on) == ESP_OK);
+        CHECK(gpio_get_level(RELAY_GPIO) == (on ? 0 : 1));
+    }
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.switch_count == 500U);
+    CHECK(state.sequence == 501U);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+int main(void)
+{
+    test_init_rejects_invalid_args();
+    test_init_reports_config_error();
+    test_init_reports_safe_off_error();
+    test_init_defaults_to_off();
+    test_set_on_off_and_idempotent();
+    test_set_reports_gpio_write_error();
+    test_set_detects_readback_mismatch();
+    test_active_high_mapping();
+    test_deinit_turns_off_and_retries();
+    test_deinit_reports_off_failure();
+    test_null_accessors();
+    test_500_switch_cycles();
+
+    if (s_failures != 0) {
+        printf("%d relay checks failed\n", s_failures);
+        return 1;
+    }
+    printf("all relay tests passed\n");
+    return 0;
+}

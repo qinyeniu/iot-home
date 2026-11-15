@@ -34,8 +34,13 @@
 #else
 #include "ens160.h"
 #endif
+#define LD2410C_USE_DRIVER      1
+#if LD2410C_USE_DRIVER
+#include "iot_sensor_ld2410c.h"
+#else
 #include "ld2410c.h"
 #include "ld2410c_uart.h"
+#endif
 #include "ssd1306.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
@@ -492,11 +497,21 @@ static iot_mpu6050_handle_t s_mpu6050 = NULL;
 #else
 static mpu6050_handle_t s_mpu6050 = NULL;
 #endif
+#if LD2410C_USE_DRIVER
+static iot_ld2410c_handle_t s_ld2410c = NULL;
+#else
 static ld2410c_handle_t s_ld2410c = NULL;
+#endif
 
 /* LD2410C UART 高频采样缓存（radar_sample_task 每 500ms 刷新，sensor_task 上报时读取） */
+#if !LD2410C_USE_DRIVER
 static bool              s_radar_uart_ready = false;
+#endif
+#if LD2410C_USE_DRIVER
+static iot_ld2410c_sample_t s_radar_cache = {0};
+#else
 static ld2410c_sample_t s_radar_cache = {0};
+#endif
 static SemaphoreHandle_t s_radar_mutex = NULL;
 static bool              s_radar_motion_latched = false;  /* 自上次上报以来是否检测到过运动 */
 
@@ -3089,9 +3104,15 @@ static void radar_sample_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(6000));
     uint8_t last_state = 0xFF;
     while (1) {
+#if LD2410C_USE_DRIVER
+        if (s_ld2410c != NULL) {
+            iot_ld2410c_sample_t sample = {0};
+            if (iot_ld2410c_read(s_ld2410c, &sample, 300) == ESP_OK) {
+#else
         if (s_radar_uart_ready) {
             ld2410c_sample_t sample = {0};
             if (ld2410c_uart_read(&sample, 300) == ESP_OK) {
+#endif
                 if (s_radar_mutex != NULL) {
                     xSemaphoreTake(s_radar_mutex, portMAX_DELAY);
                     s_radar_cache = sample;
@@ -3173,13 +3194,27 @@ static void sensor_task(void *arg)
         .scl_speed_hz = MPU6050_I2C_SPEED_DEFAULT, .timeout_ms = 100,
     };
 #endif
+#if LD2410C_USE_DRIVER
+    iot_ld2410c_config_t ld_cfg = {
+        .transport = IOT_LD2410C_TRANSPORT_UART,
+        .tx_pin = IOT_LD2410C_TX_PIN_DEFAULT,
+        .rx_pin = IOT_LD2410C_RX_PIN_DEFAULT,
+        .out_gpio = IOT_LD2410C_OUT_GPIO_DEFAULT,
+        .active_high = true,
+        .baud_rate = IOT_LD2410C_BAUD_DEFAULT,
+        .timeout_ms = 300,
+        .allow_gpio_fallback = true,
+    };
+#else
     ld2410c_config_t ld_cfg = {
         .out_gpio = LD2410C_PRESENCE_GPIO_DEFAULT, .active_high = true,
     };
+#endif
     /* LD2410C UART 驱动（IO14=RX, IO20=TX, 256000 8N1）。UART0 与雷达独占。 */
     if (s_radar_mutex == NULL) {
         s_radar_mutex = xSemaphoreCreateMutex();
     }
+#if !LD2410C_USE_DRIVER
     if (!s_radar_uart_ready) {
         if (ld2410c_uart_init(LD2410C_UART_TX_PIN_DEFAULT, LD2410C_UART_RX_PIN_DEFAULT) == ESP_OK) {
             s_radar_uart_ready = true;
@@ -3188,6 +3223,7 @@ static void sensor_task(void *arg)
             ESP_LOGW(TAG, "LD2410C UART init failed; will retry");
         }
     }
+#endif
     while (1) {
         if (!i2c_sensor_bus_ready()) {
             esp_err_t bus_err = i2c_sensor_bus_rebuild("bus was unavailable");
@@ -3316,7 +3352,9 @@ static void sensor_task(void *arg)
 #else
         mpu6050_data_t mpu_data = {0};
 #endif
+#if !LD2410C_USE_DRIVER
         ld2410c_data_t ld_data = {0};
+#endif
         bool bmp_ok = false, ens_ok = false, mpu_ok = false, ld_ok = false;
 
 #if BMP280_USE_DRIVER
@@ -3527,6 +3565,25 @@ static void sensor_task(void *arg)
                      mpu_data.gyro_x_dps, mpu_data.gyro_y_dps, mpu_data.gyro_z_dps);
         }
 
+#if LD2410C_USE_DRIVER
+        if (s_ld2410c == NULL) {
+            esp_err_t ld_err = iot_ld2410c_init(&ld_cfg, &s_ld2410c);
+            if (ld_err == ESP_OK) {
+                ESP_LOGI(TAG, "LD2410C setup OK");
+            } else {
+                ESP_LOGW(TAG, "LD2410C driver init failed: %s",
+                         esp_err_to_name(ld_err));
+            }
+        } else if (iot_ld2410c_probe(s_ld2410c) != ESP_OK) {
+            esp_err_t ld_err = iot_ld2410c_recover(s_ld2410c);
+            if (ld_err == ESP_OK) {
+                ESP_LOGI(TAG, "LD2410C driver recovered");
+            } else {
+                ESP_LOGW(TAG, "LD2410C driver recover failed: %s",
+                         esp_err_to_name(ld_err));
+            }
+        }
+#else
         if (s_ld2410c == NULL) {
             if (ld2410c_init(&ld_cfg, &s_ld2410c) == ESP_OK) {
                 ESP_LOGI(TAG, "LD2410C setup OK");
@@ -3539,17 +3596,29 @@ static void sensor_task(void *arg)
                 ESP_LOGW(TAG, "LD2410C read failed");
             }
         }
+#endif
 
         /* LD2410C UART 雷达读取：从高频采样缓存取最新值（radar_sample_task 每 500ms 刷新） */
+#if LD2410C_USE_DRIVER
+        iot_ld2410c_sample_t radar = {0};
+#else
         ld2410c_sample_t radar = {0};
+#endif
         bool radar_ok = false;
+#if LD2410C_USE_DRIVER
+        if (s_ld2410c != NULL && s_radar_mutex != NULL) {
+#else
         if (s_radar_uart_ready && s_radar_mutex != NULL) {
+#endif
             if (xSemaphoreTake(s_radar_mutex, pdMS_TO_TICKS(50)) == pdTRUE) {
                 radar = s_radar_cache;
                 xSemaphoreGive(s_radar_mutex);
                 radar_ok = radar.present;
             }
         }
+#if LD2410C_USE_DRIVER
+        ld_ok = radar_ok;
+#endif
         if (radar_ok) {
             /* 若自上次上报以来检测到过运动，则本次上报运动状态（运动锁存） */
             bool motion_latched = false;
@@ -3587,7 +3656,11 @@ static void sensor_task(void *arg)
             report_flags |= SAMPLE_FLAG_ECO2 | SAMPLE_FLAG_TVOC;
         }
         if (ld_ok) {
+#if LD2410C_USE_DRIVER
+            s_last_sample.presence = radar.target_state != 0U ? 1 : 0;
+#else
             s_last_sample.presence = ld_data.presence ? 1 : 0;
+#endif
             s_last_sample.valid_flags |= SAMPLE_FLAG_PRESENCE;
             report_flags |= SAMPLE_FLAG_PRESENCE;
         }
@@ -3600,7 +3673,11 @@ static void sensor_task(void *arg)
                  have_temp_hum ? temp : 0.0f,
                  have_temp_hum ? hum : 0.0f,
                  have_lux ? lux : 0.0f,
+#if LD2410C_USE_DRIVER
+                 ld_ok ? (float)(radar.target_state != 0U ? 1 : 0) : -1.0f,
+#else
                  ld_ok ? (float)ld_data.presence : -1.0f,
+#endif
                  ens_ok ? ens_data.eco2_ppm : 0,
                  ens_ok ? ens_data.tvoc_ppb : 0,
                  s_short_addr,

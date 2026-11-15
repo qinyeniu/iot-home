@@ -28,7 +28,6 @@
 #include "iot_sensor_aht21.h"
 #include "iot_sensor_bh1750.h"
 #include "driver/gpio.h"
-#include "bmp280.h"
 #include "ens160.h"
 #include "mpu6050.h"
 #include "ld2410c.h"
@@ -51,6 +50,13 @@
 #define BH1750_ADDR             0x23
 #define AHT20_USE_DRIVER        1
 #define BH1750_USE_DRIVER       1
+#define BMP280_USE_DRIVER       1
+
+#if BMP280_USE_DRIVER
+#include "iot_sensor_bmp280.h"
+#else
+#include "bmp280.h"
+#endif
 
 #define AHT20_STATUS_BUSY       0x80
 #define AHT20_STATUS_CALIBRATED 0x08
@@ -447,7 +453,7 @@ static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
 static SemaphoreHandle_t s_i2c_guard = NULL;
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
 static iot_i2c_bus_t s_sensor_bus;
 #endif
 #if AHT20_USE_DRIVER
@@ -460,7 +466,11 @@ static iot_bh1750_handle_t s_bh1750 = NULL;
 #else
 static i2c_master_dev_handle_t s_bh1750_dev = NULL;
 #endif
+#if BMP280_USE_DRIVER
+static iot_bmp280_handle_t s_bmp280 = NULL;
+#else
 static bmp280_handle_t s_bmp280 = NULL;
+#endif
 static ens160_handle_t s_ens160 = NULL;
 static mpu6050_handle_t s_mpu6050 = NULL;
 static ld2410c_handle_t s_ld2410c = NULL;
@@ -499,7 +509,18 @@ static void i2c_sensor_bus_deinit(void)
     }
 #endif
 
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+#if BMP280_USE_DRIVER
+    if (s_bmp280 != NULL) {
+        err = iot_bmp280_deinit(s_bmp280);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "I2C: remove BMP280 driver failed: %s",
+                     esp_err_to_name(err));
+        }
+        s_bmp280 = NULL;
+    }
+#endif
+
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
     if (s_sensor_bus.initialized || s_sensor_bus.handle != NULL) {
         err = iot_i2c_bus_deinit(&s_sensor_bus);
         if (err != ESP_OK) {
@@ -553,7 +574,7 @@ static esp_err_t i2c_sensor_bus_init(void)
         .trans_queue_depth = 0,
         .flags.enable_internal_pullup = true,
     };
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
     iot_i2c_bus_config_t driver_bus_config = {
         .port = I2C_NUM_0,
         .sda_gpio = I2C_SDA_PIN,
@@ -591,7 +612,7 @@ static esp_err_t i2c_sensor_bus_init(void)
         return err;
     }
 
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
     err = iot_i2c_bus_attach(&s_sensor_bus, s_i2c_bus, &driver_bus_config);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: attach sensor driver bus failed: %s",
@@ -632,7 +653,7 @@ static bool i2c_sensor_bus_ready(void)
     if (s_i2c_bus == NULL) {
         return false;
     }
-#if AHT20_USE_DRIVER || BH1750_USE_DRIVER
+#if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER
     if (!s_sensor_bus.initialized) {
         return false;
     }
@@ -3055,6 +3076,7 @@ static void sensor_task(void *arg)
 
     bool aht20_ready = false;
     bool bh1750_ready = false;
+    bool bmp_recover_pending = false;
     if (i2c_sensor_bus_ready()) {
         aht20_ready = aht20_init_guarded();
         bh1750_ready = bh1750_init_guarded();
@@ -3067,10 +3089,19 @@ static void sensor_task(void *arg)
 
     // New sensors share the same I2C bus. Initialization is lazy: every round
     // checks the handle and re-initializes after a bus rebuild.
+#if BMP280_USE_DRIVER
+    iot_bmp280_config_t bmp_cfg = {
+        .bus = &s_sensor_bus,
+        .address = 0,
+        .scl_speed_hz = I2C_FREQ_HZ,
+        .timeout_ms = I2C_TIMEOUT_MS,
+    };
+#else
     bmp280_config_t bmp_cfg = {
         .bus = s_i2c_bus, .addr = BMP280_I2C_ADDR_DEFAULT,
         .scl_speed_hz = BMP280_I2C_SPEED_DEFAULT, .timeout_ms = 100,
     };
+#endif
     ens160_config_t ens_cfg = {
         .bus = s_i2c_bus, .addr = ENS160_I2C_ADDR_DEFAULT,
         .scl_speed_hz = ENS160_I2C_SPEED_DEFAULT, .timeout_ms = 100,
@@ -3206,12 +3237,59 @@ static void sensor_task(void *arg)
         }
 
         // ---- New sensors: BMP280 / ENS160 / MPU6050 / LD2410C ----
+#if BMP280_USE_DRIVER
+        iot_bmp280_sample_t bmp_data = {0};
+#else
         bmp280_data_t bmp_data = {0};
+#endif
+        float bmp_pressure_hpa = 0.0f;
         ens160_data_t ens_data = {0};
         mpu6050_data_t mpu_data = {0};
         ld2410c_data_t ld_data = {0};
         bool bmp_ok = false, ens_ok = false, mpu_ok = false, ld_ok = false;
 
+#if BMP280_USE_DRIVER
+        if (s_bmp280 == NULL) {
+            bmp_cfg.bus = &s_sensor_bus;
+            if (i2c_sensor_bus_ready() && i2c_guard_take("BMP280 init")) {
+                esp_err_t bmp_err = iot_bmp280_init(&bmp_cfg, &s_bmp280);
+                if (bmp_err == ESP_OK) {
+                    ESP_LOGI(TAG, "BMP280 setup OK");
+                } else {
+                    ESP_LOGW(TAG, "BMP280 driver init failed: %s",
+                             esp_err_to_name(bmp_err));
+                }
+                bmp_recover_pending = false;
+                i2c_guard_give();
+            }
+        } else if (bmp_recover_pending) {
+            if (i2c_guard_take("BMP280 recover")) {
+                esp_err_t bmp_err = iot_bmp280_recover(s_bmp280);
+                if (bmp_err == ESP_OK) {
+                    bmp_recover_pending = false;
+                    ESP_LOGI(TAG, "BMP280 driver recovered");
+                } else {
+                    ESP_LOGW(TAG, "BMP280 driver recover failed: %s",
+                             esp_err_to_name(bmp_err));
+                }
+                i2c_guard_give();
+            }
+        }
+        if (s_bmp280 != NULL) {
+            if (i2c_guard_take("BMP280 read")) {
+                esp_err_t bmp_err = iot_bmp280_read(s_bmp280, &bmp_data);
+                if (bmp_err == ESP_OK) {
+                    bmp_ok = true;
+                    bmp_pressure_hpa = bmp_data.pressure_pa / 100.0f;
+                } else {
+                    ESP_LOGW(TAG, "BMP280 read failed: %s",
+                             esp_err_to_name(bmp_err));
+                    bmp_recover_pending = true;
+                }
+                i2c_guard_give();
+            }
+        }
+#else
         if (s_bmp280 == NULL) {
             bmp_cfg.bus = s_i2c_bus;
             if (i2c_guard_take("BMP280 init")) {
@@ -3225,12 +3303,14 @@ static void sensor_task(void *arg)
             if (i2c_guard_take("BMP280 read")) {
                 if (bmp280_read(s_bmp280, &bmp_data) == ESP_OK) {
                     bmp_ok = true;
+                    bmp_pressure_hpa = bmp_data.pressure_hpa;
                 } else {
                     ESP_LOGW(TAG, "BMP280 read failed");
                 }
                 i2c_guard_give();
             }
         }
+#endif
 
         if (s_ens160 == NULL) {
             ens_cfg.bus = s_i2c_bus;
@@ -3330,7 +3410,7 @@ static void sensor_task(void *arg)
 
         if (bmp_ok) {
             // ZCL Pressure: int16 in 0.1 hPa
-            s_last_sample.pressure = (int16_t)(bmp_data.pressure_hpa * 10.0f);
+            s_last_sample.pressure = (int16_t)(bmp_pressure_hpa * 10.0f);
             s_last_sample.valid_flags |= SAMPLE_FLAG_PRESSURE;
             report_flags |= SAMPLE_FLAG_PRESSURE;
         }
@@ -3365,7 +3445,7 @@ static void sensor_task(void *arg)
                  (ens_ok && ens_data.data_error) ? "true" : "false",
                  ens_ok ? ens_data.aqi : 0,
                  bmp_ok ? "true" : "false",
-                 bmp_ok ? bmp_data.pressure_hpa : 0.0f,
+                 bmp_ok ? bmp_pressure_hpa : 0.0f,
                  radar_ok ? radar.target_state : 0,
                  radar_ok ? radar.moving_dist_cm : 0,
                  radar_ok ? radar.moving_energy : 0,
@@ -3460,6 +3540,7 @@ static void sensor_task(void *arg)
             bh1750_ready = false;
             // Old device handles point to the deleted bus; re-init lazily next round.
             s_bmp280 = NULL;
+            bmp_recover_pending = false;
             s_ens160 = NULL;
             s_mpu6050 = NULL;
             if (bus_err == ESP_OK) {

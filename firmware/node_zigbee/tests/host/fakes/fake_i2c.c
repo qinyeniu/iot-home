@@ -48,6 +48,11 @@ static bool s_transmit_receive_script_active;
 static uint8_t s_register_error_reg;
 static esp_err_t s_register_error;
 static bool s_register_error_active;
+static uint8_t s_write_register_error_reg;
+static esp_err_t s_write_register_error;
+static bool s_write_register_error_active;
+static uint8_t s_write_register_ignore_reg;
+static bool s_write_register_ignore_active;
 static uint32_t s_transmit_count;
 static uint32_t s_receive_count;
 static uint32_t s_transmit_receive_count;
@@ -65,6 +70,7 @@ static uint8_t s_ens160_status;
 static uint8_t s_ens160_data[7];
 static uint8_t s_mpu6050_who_am_i;
 static uint8_t s_mpu6050_data[14];
+static uint8_t s_mpu6050_registers[128];
 static uint8_t s_aht21_data[8];
 static size_t s_aht21_len;
 static uint8_t s_bh1750_data[2];
@@ -112,6 +118,11 @@ void fake_i2c_reset(void)
     s_register_error_reg = 0U;
     s_register_error = ESP_OK;
     s_register_error_active = false;
+    s_write_register_error_reg = 0U;
+    s_write_register_error = ESP_OK;
+    s_write_register_error_active = false;
+    s_write_register_ignore_reg = 0U;
+    s_write_register_ignore_active = false;
     s_transmit_count = 0U;
     s_receive_count = 0U;
     s_transmit_receive_count = 0U;
@@ -130,6 +141,8 @@ void fake_i2c_reset(void)
     memset(s_ens160_data, 0, sizeof(s_ens160_data));
     s_mpu6050_who_am_i = 0x68U;
     memset(s_mpu6050_data, 0, sizeof(s_mpu6050_data));
+    memset(s_mpu6050_registers, 0, sizeof(s_mpu6050_registers));
+    s_mpu6050_registers[0x6BU] = 0x40U;
     memset(s_aht21_data, 0, sizeof(s_aht21_data));
     s_aht21_len = 7U;
     memset(s_bh1750_data, 0, sizeof(s_bh1750_data));
@@ -283,6 +296,19 @@ void fake_i2c_set_register_error(uint8_t reg, esp_err_t err)
     s_register_error_active = true;
 }
 
+void fake_i2c_set_write_register_error(uint8_t reg, esp_err_t err)
+{
+    s_write_register_error_reg = reg;
+    s_write_register_error = err;
+    s_write_register_error_active = true;
+}
+
+void fake_i2c_set_write_register_ignore(uint8_t reg, bool enabled)
+{
+    s_write_register_ignore_reg = reg;
+    s_write_register_ignore_active = enabled;
+}
+
 uint32_t fake_i2c_transmit_count(void)
 {
     return s_transmit_count;
@@ -408,6 +434,19 @@ void fake_i2c_set_mpu6050_data(const uint8_t data[14])
     memcpy(s_mpu6050_data, data, sizeof(s_mpu6050_data));
 }
 
+void fake_i2c_set_mpu6050_register(uint8_t reg, uint8_t value)
+{
+    if (reg < sizeof(s_mpu6050_registers)) {
+        s_mpu6050_registers[reg] = value;
+    }
+}
+
+uint8_t fake_i2c_get_mpu6050_register(uint8_t reg)
+{
+    return reg < sizeof(s_mpu6050_registers) ? s_mpu6050_registers[reg]
+                                             : 0U;
+}
+
 void fake_i2c_set_aht21_data(const uint8_t *data, size_t len)
 {
     size_t n = len < sizeof(s_aht21_data) ? len : sizeof(s_aht21_data);
@@ -494,8 +533,23 @@ esp_err_t i2c_master_transmit(i2c_master_dev_handle_t dev_handle,
         return (write_buffer[0] == 0x10U || write_buffer[0] == 0x13U)
                    ? ESP_OK
                    : ESP_ERR_NOT_SUPPORTED;
-    case FAKE_I2C_PROFILE_MPU6050:
-        return write_buffer[0] == 0x6BU ? ESP_OK : ESP_ERR_NOT_SUPPORTED;
+    case FAKE_I2C_PROFILE_MPU6050: {
+        uint8_t reg = write_buffer[0];
+
+        if (reg != 0x6BU && reg != 0x1BU && reg != 0x1CU) {
+            return ESP_ERR_NOT_SUPPORTED;
+        }
+        if (s_write_register_error_active &&
+            reg == s_write_register_error_reg) {
+            return s_write_register_error;
+        }
+        if (!(s_write_register_ignore_active &&
+              reg == s_write_register_ignore_reg) &&
+            write_size >= 2U) {
+            s_mpu6050_registers[reg] = write_buffer[1];
+        }
+        return ESP_OK;
+    }
     case FAKE_I2C_PROFILE_AHT21:
         return (write_buffer[0] == 0xBEU || write_buffer[0] == 0xACU)
                    ? ESP_OK
@@ -609,6 +663,10 @@ esp_err_t i2c_master_transmit_receive(i2c_master_dev_handle_t dev_handle,
     case FAKE_I2C_PROFILE_MPU6050:
         if (reg == 0x75U) {
             copy_min(read_buffer, read_size, &s_mpu6050_who_am_i, 1U);
+            return ESP_OK;
+        }
+        if (reg == 0x6BU || reg == 0x1BU || reg == 0x1CU) {
+            copy_min(read_buffer, read_size, &s_mpu6050_registers[reg], 1U);
             return ESP_OK;
         }
         if (reg == 0x3BU) {

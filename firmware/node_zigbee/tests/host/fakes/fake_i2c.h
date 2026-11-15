@@ -39,6 +39,8 @@ void fake_i2c_set_receive_script(const esp_err_t *results, size_t count);
 void fake_i2c_set_transmit_receive_script(const esp_err_t *results,
                                           size_t count);
 void fake_i2c_set_register_error(uint8_t reg, esp_err_t err);
+void fake_i2c_set_write_register_error(uint8_t reg, esp_err_t err);
+void fake_i2c_set_write_register_ignore(uint8_t reg, bool enabled);
 uint32_t fake_i2c_transmit_count(void);
 uint32_t fake_i2c_receive_count(void);
 uint32_t fake_i2c_transmit_receive_count(void);
@@ -57,6 +59,8 @@ void fake_i2c_set_ens160_data(const uint8_t data[7]);
 
 void fake_i2c_set_mpu6050_who_am_i(uint8_t who_am_i);
 void fake_i2c_set_mpu6050_data(const uint8_t data[14]);
+void fake_i2c_set_mpu6050_register(uint8_t reg, uint8_t value);
+uint8_t fake_i2c_get_mpu6050_register(uint8_t reg);
 
 void fake_i2c_set_aht21_data(const uint8_t *data, size_t len);
 void fake_i2c_set_bh1750_data(const uint8_t data[2]);

@@ -65,14 +65,11 @@ static esp_err_t servo_apply_pulse(iot_servo_handle_t handle,
         iot_actuator_command_state_set(&handle->command, true, false, now_us);
         return err;
     }
-    if (ledc_get_duty(handle->config.speed_mode, handle->config.channel) !=
-        duty) {
-        handle->commanded_pulse_us = pulse_us;
-        iot_actuator_health_on_error(&handle->health, IOT_ACTUATOR_ERR_GPIO,
-                                     now_us);
-        iot_actuator_command_state_set(&handle->command, true, false, now_us);
-        return ESP_ERR_INVALID_STATE;
-    }
+    /*
+     * LEDC 的占空比在下一个 PWM 周期才锁存，ledc_get_duty() 立即回读存在
+     * 竞态。此处只以 ledc_set_duty()/ledc_update_duty() 成功作为 accepted；
+     * 寄存器读数仅用于诊断，不能当作舵机物理确认。
+     */
 
     if (handle->applied_pulse_us != pulse_us) {
         handle->move_count++;
@@ -159,10 +156,6 @@ esp_err_t iot_servo_init(const iot_servo_config_t *config,
         return err;
     }
     err = ledc_update_duty(cfg.speed_mode, cfg.channel);
-    if (err == ESP_OK &&
-        ledc_get_duty(cfg.speed_mode, cfg.channel) != safe_duty) {
-        err = ESP_ERR_INVALID_STATE;
-    }
     if (err != ESP_OK) {
         (void)ledc_stop(cfg.speed_mode, cfg.channel, 0U);
         free(handle);

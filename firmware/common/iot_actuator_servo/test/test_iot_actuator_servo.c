@@ -200,7 +200,7 @@ static void test_ledc_error_paths(void)
     CHECK(iot_servo_deinit(servo) == ESP_OK);
 }
 
-static void test_init_readback_and_update_errors(void)
+static void test_init_ignores_stale_duty_readback(void)
 {
     iot_servo_handle_t servo = NULL;
     iot_servo_config_t config = {
@@ -215,9 +215,23 @@ static void test_init_readback_and_update_errors(void)
     fake_gpio_reset();
     fake_ledc_reset();
     fake_ledc_set_readback(SERVO_CHANNEL, 0U);
-    CHECK(iot_servo_init(&config, &servo) == ESP_ERR_INVALID_STATE);
-    CHECK(servo == NULL);
-    CHECK(fake_ledc_stop_count(SERVO_CHANNEL) == 1U);
+    CHECK(iot_servo_init(&config, &servo) == ESP_OK);
+    CHECK(servo != NULL);
+    fake_ledc_clear_readback(SERVO_CHANNEL);
+    CHECK(iot_servo_deinit(servo) == ESP_OK);
+}
+
+static void test_init_duty_error_still_fails(void)
+{
+    iot_servo_handle_t servo = NULL;
+    iot_servo_config_t config = {
+        .gpio = SERVO_GPIO,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .timer = LEDC_TIMER_0,
+        .channel = SERVO_CHANNEL,
+        .freq_hz = 50U,
+        .duty_resolution = LEDC_TIMER_14_BIT,
+    };
 
     fake_ledc_reset();
     fake_ledc_set_duty_error(ESP_FAIL);
@@ -226,16 +240,21 @@ static void test_init_readback_and_update_errors(void)
     CHECK(fake_ledc_stop_count(SERVO_CHANNEL) == 1U);
 }
 
-static void test_readback_mismatch(void)
+static void test_set_does_not_use_duty_readback_as_confirmation(void)
 {
     iot_servo_handle_t servo = make_servo();
     iot_servo_state_t state;
 
+    /*
+     * LEDC 占空比要到下一个 PWM 周期才锁存，立即回读不一致是正常的；
+     * 不能因此把已经接受的命令判为失败，也不能伪装成物理确认。
+     */
     fake_ledc_set_readback(SERVO_CHANNEL, 0U);
-    CHECK(iot_servo_set_pulse_us(servo, 2000U) == ESP_ERR_INVALID_STATE);
+    CHECK(iot_servo_set_pulse_us(servo, 2000U) == ESP_OK);
     CHECK(iot_servo_get_state(servo, &state) == ESP_OK);
-    CHECK(state.applied_pulse_us == 1500U);
-    CHECK(!state.accepted);
+    CHECK(state.applied_pulse_us == 2000U);
+    CHECK(state.accepted);
+    CHECK(!state.confirmed);
     fake_ledc_clear_readback(SERVO_CHANNEL);
     CHECK(iot_servo_deinit(servo) == ESP_OK);
 }
@@ -306,8 +325,9 @@ int main(void)
     test_set_pulse_and_clamp();
     test_idempotent_pulse();
     test_ledc_error_paths();
-    test_init_readback_and_update_errors();
-    test_readback_mismatch();
+    test_init_ignores_stale_duty_readback();
+    test_init_duty_error_still_fails();
+    test_set_does_not_use_duty_readback_as_confirmation();
     test_deinit_safe_and_retry();
     test_deinit_pulse_failure();
     test_null_accessors();

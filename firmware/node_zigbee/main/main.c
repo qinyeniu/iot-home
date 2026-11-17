@@ -4026,13 +4026,32 @@ void app_main(void)
     } else {
         ESP_LOGI(TAG, "I2C init OK (SDA=%d SCL=%d)", I2C_SDA_PIN, I2C_SCL_PIN);
 
-        // Temporary wiring diagnostic: scan bus for AHT20 (0x38) / BH1750 (0x23)
-        for (uint8_t a = 1; a < 127; a++) {
-            if (i2c_master_probe(s_i2c_bus, a, I2C_SCAN_TIMEOUT_MS) == ESP_OK) {
-                ESP_LOGW(TAG, "I2C SCAN: found 0x%02x", a);
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+        /*
+         * 诊断扫描只保留在调试构建。生产启动不能因为传感器总线异常而
+         * 阻塞 Zigbee：只探测已知地址，并先确认总线没有被拉低。
+         */
+        int sda_level = gpio_get_level(I2C_SDA_PIN);
+        int scl_level = gpio_get_level(I2C_SCL_PIN);
+        if (sda_level == 0 || scl_level == 0) {
+            ESP_LOGE(TAG,
+                     "I2C SCAN: bus held low (SDA=%d SCL=%d); skip probe",
+                     sda_level, scl_level);
+        } else {
+            static const uint8_t probe_addrs[] = {
+                0x23, 0x38, 0x53, 0x68, 0x76, 0x77,
+            };
+            for (size_t i = 0; i < sizeof(probe_addrs); i++) {
+                if (i2c_master_probe(s_i2c_bus, probe_addrs[i],
+                                     I2C_SCAN_TIMEOUT_MS) == ESP_OK) {
+                    ESP_LOGW(TAG, "I2C SCAN: found 0x%02x", probe_addrs[i]);
+                }
             }
+            ESP_LOGW(TAG, "I2C SCAN: known addresses checked");
         }
-        ESP_LOGW(TAG, "I2C SCAN: expect AHT20=0x38 BH1750=0x23");
+#else
+        ESP_LOGI(TAG, "I2C scan disabled in production build");
+#endif
     }
 
     // RF task first so power-control replies can be handled during bring-up.

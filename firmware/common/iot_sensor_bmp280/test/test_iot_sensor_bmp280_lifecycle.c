@@ -653,7 +653,7 @@ static void test_kernel_defensive_paths(void)
           IOT_SENSOR_ERR_PROTOCOL);
     CHECK(iot_bmp280_compensate(&calibration, 0x100000, 519888, &sample) ==
           IOT_SENSOR_ERR_PROTOCOL);
-    CHECK(iot_bmp280_compensate(&calibration, 415148, 0x90000, &sample) ==
+    CHECK(iot_bmp280_compensate(&calibration, 415148, 0x100000, &sample) ==
           IOT_SENSOR_ERR_PROTOCOL);
 
     calibration.dig_t1 = 0U;

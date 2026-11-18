@@ -337,7 +337,7 @@ static void test_compensate_rejects_adc_above_maximum(void)
 
     CHECK(iot_bmp280_compensate(&calibration, 0x100000, 519888, &sample) ==
           IOT_SENSOR_ERR_PROTOCOL);
-    CHECK(iot_bmp280_compensate(&calibration, 415148, 0x90000, &sample) ==
+    CHECK(iot_bmp280_compensate(&calibration, 415148, 0x100000, &sample) ==
           IOT_SENSOR_ERR_PROTOCOL);
     CHECK(sample.temperature_c == 123.0f);
     CHECK(sample.pressure_pa == 456.0f);
@@ -353,6 +353,21 @@ static void test_decode_frame_datasheet_vector(void)
     CHECK(iot_bmp280_decode_frame(raw, &calibration, &sample) == IOT_SENSOR_OK);
     CHECK(near(sample.temperature_c, 25.08f, 0.005f));
     CHECK(near(sample.pressure_pa, 100653.25f, 0.5f));
+}
+
+static void test_decode_frame_accepts_positive_temperature_above_half_scale(void)
+{
+    uint8_t raw[IOT_BMP280_MEASUREMENT_SIZE];
+    iot_bmp280_calibration_t calibration = datasheet_calibration();
+    iot_bmp280_sample_t sample = {123.0f, 456.0f};
+
+    /* 现场帧 50 0e 00 82 07 00：温度 ADC=0x82070，高于 0x7FFFF 但仍在
+     * 20 位量程内，对应约 29.06 C，不能被协议检查拒绝。 */
+    encode_measurement(415148, 0x82070, raw);
+    CHECK(iot_bmp280_decode_frame(raw, &calibration, &sample) ==
+          IOT_SENSOR_OK);
+    CHECK(near(sample.temperature_c, 29.06f, 0.05f));
+    CHECK(near(sample.pressure_pa, 101266.43f, 0.5f));
 }
 
 static void test_decode_frame_propagates_sentinel(void)
@@ -409,6 +424,7 @@ int main(void)
     test_compensate_rejects_negative_adc_values();
     test_compensate_rejects_adc_above_maximum();
     test_decode_frame_datasheet_vector();
+    test_decode_frame_accepts_positive_temperature_above_half_scale();
     test_decode_frame_propagates_sentinel();
     test_decode_frame_rejects_null();
 

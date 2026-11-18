@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 list(APPEND EXTRA_COMPONENT_DIRS
     "../common/iot_driver_base"
     "../common/iot_usb_serial_jtag"
+    "../common/iot_log_throttle"
     "../common/iot_sensor_core"
     "../common/iot_i2c_bus"
     "../common/iot_sensor_aht21"

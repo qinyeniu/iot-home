@@ -46,6 +46,7 @@
 #include "esp_sleep.h"
 #include "iot_usb_serial_jtag.h"
 #include "iot_usb_sleep_policy.h"
+#include "iot_log_throttle.h"
 
 // ==================== Configuration ====================
 
@@ -116,6 +117,7 @@
 #define LINK_PROBE_RETIRED_TICKS pdMS_TO_TICKS(60000)
 #define ZIGBEE_RECENT_STEERING_ATTEMPT_MS 90000
 #define ZIGBEE_STALE_COMMISSIONING_WINDOW_MS 2000
+#define ZIGBEE_OFFLINE_LOG_INTERVAL_MS 60000U
 
 // Minimal ZCL Report Attributes frame used by the raw APS path below.
 #define ZCL_FRAME_REPORT_SERVER_TO_CLIENT  0x18
@@ -220,6 +222,9 @@ static volatile bool s_link_resteer_forced = false;
 static uint32_t s_bdb_busy_since_ms = 0;
 static uint32_t s_last_steering_attempt_ms = 0;
 static uint32_t s_rejoin_candidate_ms = 0;
+static iot_log_throttle_t s_log_steering;
+static iot_log_throttle_t s_log_rejoin;
+static iot_log_throttle_t s_log_waiting;
 static uint16_t s_short_addr = 0;
 static TaskHandle_t s_sensor_task_handle = NULL;
 
@@ -2299,6 +2304,9 @@ static void zigbee_mark_connected(const char *reason)
     s_zigbee_connected = true;
     s_bdb_busy_since_ms = 0;
     s_rejoin_candidate_ms = zigbee_uptime_ms();
+    iot_log_throttle_reset(&s_log_steering);
+    iot_log_throttle_reset(&s_log_rejoin);
+    iot_log_throttle_reset(&s_log_waiting);
     s_short_addr = esp_zb_get_short_address();
     esp_zb_scheduler_alarm_cancel(network_steering_timer_cb,
                                   ESP_ZB_BDB_MODE_NETWORK_STEERING);
@@ -2312,8 +2320,12 @@ static void network_steering_timer_cb(uint8_t mode_mask)
 
     s_network_steering_pending = false;
     bdb_status = esp_zb_get_bdb_commissioning_status();
-    ESP_LOGI(TAG, "Zigbee: steering timer, bdb status=%d forced=%d",
-             (int)bdb_status, (int)s_link_resteer_forced);
+    if (iot_log_throttle_should_log(&s_log_steering, zigbee_uptime_ms(),
+                                    ZIGBEE_OFFLINE_LOG_INTERVAL_MS)) {
+        ESP_LOGI(TAG, "Zigbee: steering timer, bdb status=%d forced=%d (suppressed %u)",
+                 (int)bdb_status, (int)s_link_resteer_forced,
+                 (unsigned)iot_log_throttle_take_suppressed(&s_log_steering));
+    }
 
     if (bdb_status == ESP_ZB_BDB_STATUS_IN_PROGRESS) {
         uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000ULL);
@@ -2503,9 +2515,14 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
         } else {
             esp_zb_bdb_commissioning_status_t bdb_status =
                 esp_zb_get_bdb_commissioning_status();
-            ESP_LOGW(TAG,
-                     "Zigbee: Startup/rejoin failed (0x%x), bdb status=%d; retry steering",
-                     (unsigned)err_status, (int)bdb_status);
+            if (iot_log_throttle_should_log(&s_log_rejoin, zigbee_uptime_ms(),
+                                            ZIGBEE_OFFLINE_LOG_INTERVAL_MS)) {
+                ESP_LOGW(TAG,
+                         "Zigbee: Startup/rejoin failed (0x%x), bdb status=%d; "
+                         "retry steering (suppressed %u)",
+                         (unsigned)err_status, (int)bdb_status,
+                         (unsigned)iot_log_throttle_take_suppressed(&s_log_rejoin));
+            }
             if (commissioning_status_has_usable_network(bdb_status)) {
                 zigbee_accept_commissioning_network(bdb_status,
                                                     "rejoin APS verification");
@@ -3251,7 +3268,11 @@ static void sensor_task(void *arg)
              */
             offline_sample = true;
 #else
-            ESP_LOGI(TAG, "Waiting for Zigbee network...");
+            if (iot_log_throttle_should_log(&s_log_waiting, zigbee_uptime_ms(),
+                                            ZIGBEE_OFFLINE_LOG_INTERVAL_MS)) {
+                ESP_LOGI(TAG, "Waiting for Zigbee network... (suppressed %u)",
+                         (unsigned)iot_log_throttle_take_suppressed(&s_log_waiting));
+            }
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
 #endif

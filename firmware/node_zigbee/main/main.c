@@ -90,6 +90,10 @@
 
 #define SENSOR_INTERVAL_MS      180000  // 3 min (P1 low-power); radar stays 500ms continuous
 #define LIGHT_SLEEP_MAX_MS      500     // P1: active light sleep cap; kept short so radar 500ms polling tolerates it
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+/* 调试构建找不到网关时仍采样，周期缩短到 30 s，便于 USB 串口观察驱动状态。 */
+#define OFFLINE_SAMPLE_INTERVAL_MS 30000
+#endif
 #define REPORT_GAP_MS           200     // gap between the 3 ZCL reports
 #define REPORT_SEND_ATTEMPTS    3       // immediate retries if the ZCL stack refuses a report
 #define REPORT_RETRY_DELAY_MS   200
@@ -3238,10 +3242,19 @@ static void sensor_task(void *arg)
                      bh1750_ready ? "OK" : "failed; will retry");
         }
 
+        bool offline_sample = false;
         if (!s_zigbee_connected) {
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+            /*
+             * 调试构建：未入网也继续采样，仅通过 USB 串口输出 DATA 日志，
+             * 不产生任何 APS 流量。生产构建保持原有的离网等待行为。
+             */
+            offline_sample = true;
+#else
             ESP_LOGI(TAG, "Waiting for Zigbee network...");
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
+#endif
         }
 
         xTaskNotifyWait(0, UINT32_MAX, NULL, 0);
@@ -3249,7 +3262,7 @@ static void sensor_task(void *arg)
 
         // Normal running-link verification owns the radio window. A candidate
         // rejoin deliberately allows real samples so APS can verify the path.
-        if (link_probe_blocks_reports()) {
+        if (!offline_sample && link_probe_blocks_reports()) {
             vTaskDelay(pdMS_TO_TICKS(200));
             continue;
         }
@@ -3698,6 +3711,17 @@ static void sensor_task(void *arg)
 
         s_report_rounds++;
         report_window_reset();
+
+        if (offline_sample) {
+            /* 离网调试采样：没有 Zigbee 目标，跳过 send_sensor_reports。 */
+            report_window_close();
+            ESP_LOGI(TAG,
+                     "SAMPLE: offline debug round %lu complete (no APS report)",
+                     (unsigned long)s_report_rounds);
+            vTaskDelay(pdMS_TO_TICKS(OFFLINE_SAMPLE_INTERVAL_MS));
+            continue;
+        }
+
         bool queued = send_sensor_reports(report_flags, "sample");
         log_report_stats(xTaskGetTickCount());
 

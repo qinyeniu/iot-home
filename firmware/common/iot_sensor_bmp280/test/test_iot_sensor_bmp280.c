@@ -139,6 +139,18 @@ static void test_decode_calibration_rejects_zero_p1(void)
     CHECK(calibration.dig_p1 == 0xAAAAU);
 }
 
+static void test_decode_calibration_rejects_erased_block(void)
+{
+    uint8_t raw[IOT_BMP280_CALIBRATION_SIZE];
+    iot_bmp280_calibration_t calibration;
+
+    memset(raw, 0xFF, sizeof(raw));
+    memset(&calibration, 0xAA, sizeof(calibration));
+    CHECK(iot_bmp280_decode_calibration(raw, &calibration) ==
+          IOT_SENSOR_ERR_PROTOCOL);
+    CHECK(calibration.dig_t1 == 0xAAAAU);
+}
+
 static void test_decode_measurement_datasheet_vector(void)
 {
     uint8_t raw[IOT_BMP280_MEASUREMENT_SIZE];
@@ -379,6 +391,7 @@ int main(void)
     test_decode_calibration_rejects_null();
     test_decode_calibration_rejects_zero_t1();
     test_decode_calibration_rejects_zero_p1();
+    test_decode_calibration_rejects_erased_block();
     test_decode_measurement_datasheet_vector();
     test_decode_measurement_rejects_null();
     test_decode_measurement_rejects_pressure_sentinel();

@@ -3,9 +3,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#define TAG "iot_bmp280"
 
 #define BMP280_REG_CALIBRATION 0x88U
 #define BMP280_REG_CHIP_ID     0xD0U
@@ -111,10 +114,18 @@ static esp_err_t bmp280_read_calibration(iot_bmp280_handle_t handle)
     if (err != ESP_OK) {
         return err;
     }
-    return iot_bmp280_decode_calibration(raw, &handle->calibration) ==
-                   IOT_SENSOR_OK
-               ? ESP_OK
-               : ESP_ERR_INVALID_RESPONSE;
+    if (iot_bmp280_decode_calibration(raw, &handle->calibration) !=
+        IOT_SENSOR_OK) {
+        ESP_LOGW(TAG,
+                 "calibration rejected: %02x %02x %02x %02x %02x %02x "
+                 "(t1=%04x p1=%04x)",
+                 (unsigned)raw[0], (unsigned)raw[1], (unsigned)raw[2],
+                 (unsigned)raw[3], (unsigned)raw[4], (unsigned)raw[5],
+                 (unsigned)read_u16_le(&raw[0]),
+                 (unsigned)read_u16_le(&raw[6]));
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    return ESP_OK;
 }
 
 static esp_err_t bmp280_configure(iot_bmp280_handle_t handle)
@@ -262,6 +273,13 @@ esp_err_t iot_bmp280_read(iot_bmp280_handle_t handle,
     decode_error = iot_bmp280_decode_frame(frame, &handle->calibration,
                                            &sample);
     if (decode_error != IOT_SENSOR_OK) {
+        ESP_LOGW(TAG,
+                 "frame rejected: %02x %02x %02x %02x %02x %02x "
+                 "(t1=%u p1=%u err=%d)",
+                 (unsigned)frame[0], (unsigned)frame[1], (unsigned)frame[2],
+                 (unsigned)frame[3], (unsigned)frame[4], (unsigned)frame[5],
+                 (unsigned)handle->calibration.dig_t1,
+                 (unsigned)handle->calibration.dig_p1, (int)decode_error);
         bmp280_record_failure(handle, decode_error);
         return bmp280_map_error(decode_error);
     }
@@ -369,9 +387,22 @@ iot_sensor_error_t iot_bmp280_decode_calibration(
     iot_bmp280_calibration_t *out)
 {
     iot_bmp280_calibration_t calibration;
+    bool erased = true;
+    size_t i;
 
     if (raw == NULL || out == NULL) {
         return IOT_SENSOR_ERR_INVALID_ARG;
+    }
+
+    /* 整块 0xFF 表示 NVM 未写入或总线悬空，不是有效校准数据。 */
+    for (i = 0U; i < IOT_BMP280_CALIBRATION_SIZE; ++i) {
+        if (raw[i] != 0xFFU) {
+            erased = false;
+            break;
+        }
+    }
+    if (erased) {
+        return IOT_SENSOR_ERR_PROTOCOL;
     }
 
     calibration.dig_t1 = read_u16_le(&raw[0]);

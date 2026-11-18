@@ -44,6 +44,8 @@
 #include "ssd1306.h"
 #include "esp_pm.h"
 #include "esp_sleep.h"
+#include "iot_usb_serial_jtag.h"
+#include "iot_usb_sleep_policy.h"
 
 // ==================== Configuration ====================
 
@@ -90,10 +92,8 @@
 
 #define SENSOR_INTERVAL_MS      180000  // 3 min (P1 low-power); radar stays 500ms continuous
 #define LIGHT_SLEEP_MAX_MS      500     // P1: active light sleep cap; kept short so radar 500ms polling tolerates it
-#ifdef CONFIG_NODE_A_DEBUG_MODE
-/* 调试构建找不到网关时仍采样，周期缩短到 30 s，便于 USB 串口观察驱动状态。 */
+/* 仅调试构建的离网采样周期；生产构建不会走到该分支。 */
 #define OFFLINE_SAMPLE_INTERVAL_MS 30000
-#endif
 #define REPORT_GAP_MS           200     // gap between the 3 ZCL reports
 #define REPORT_SEND_ATTEMPTS    3       // immediate retries if the ZCL stack refuses a report
 #define REPORT_RETRY_DELAY_MS   200
@@ -3980,22 +3980,32 @@ static esp_err_t power_management_init(void)
 
 // Active light sleep helper: called in sensor sampling gaps. Keeps Zigbee
 // stack, I2C and UART peripheral state intact (peripheral power-down is NOT
-// enabled), so wake-up needs no re-init. Logs sleep duration, wake cause and
-// RTC time for power verification.
+// enabled), so wake-up needs no re-init. USB Serial/JTAG is unavailable in
+// light sleep, so an attached USB host keeps the CPU awake. Logs sleep
+// duration, wake cause and RTC time for power verification.
 static void low_power_light_sleep(uint32_t max_sleep_ms)
 {
-    // Runtime debug mode (gateway remote switch): keep CPU awake so the serial
-    // console stays responsive, regardless of the compile-time default.
-    if (s_debug_mode) {
+    static bool s_skip_logged = false;
+    bool debug_mode = s_debug_mode;
+#ifdef CONFIG_NODE_A_DEBUG_MODE
+    debug_mode = true;
+#endif
+
+    iot_usb_sleep_decision_t decision =
+        iot_usb_sleep_decide(debug_mode, iot_usb_serial_jtag_host_connected());
+    if (decision != IOT_USB_SLEEP_ALLOWED) {
+        if (!s_skip_logged) {
+            ESP_LOGI(TAG, "LIGHT_SLEEP: skipped (%s)",
+                     decision == IOT_USB_SLEEP_SKIP_DEBUG
+                         ? "debug mode"
+                         : "USB host connected");
+            s_skip_logged = true;
+        }
         (void)max_sleep_ms;
         return;
     }
-#ifdef CONFIG_NODE_A_DEBUG_MODE
-    // Compile-time debug mode: keep CPU awake so the serial console stays
-    // responsive.
-    (void)max_sleep_ms;
-    return;
-#else
+    s_skip_logged = false;
+
     if (max_sleep_ms == 0) {
         return;
     }
@@ -4008,7 +4018,6 @@ static void low_power_light_sleep(uint32_t max_sleep_ms)
     ESP_LOGI(TAG, "LIGHT_SLEEP: slept=%lld ms wake_cause=%d rtc=%lld",
              (long long)((t_after - t_before) / 1000), (int)cause,
              (long long)esp_timer_get_time());
-#endif /* CONFIG_NODE_A_DEBUG_MODE */
 }
 void app_main(void)
 {

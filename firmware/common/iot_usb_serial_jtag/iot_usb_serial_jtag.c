@@ -70,6 +70,11 @@ esp_err_t iot_usb_serial_jtag_stop(iot_usb_serial_jtag_t *self)
     return ret;
 }
 
+bool iot_usb_serial_jtag_host_connected(void)
+{
+    return usb_serial_jtag_is_connected();
+}
+
 int iot_usb_serial_jtag_write(iot_usb_serial_jtag_t *self,
                               const void *data,
                               size_t size,

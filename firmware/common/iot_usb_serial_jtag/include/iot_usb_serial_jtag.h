@@ -32,6 +32,9 @@ esp_err_t iot_usb_serial_jtag_init(iot_usb_serial_jtag_t *self,
 esp_err_t iot_usb_serial_jtag_start(iot_usb_serial_jtag_t *self);
 esp_err_t iot_usb_serial_jtag_stop(iot_usb_serial_jtag_t *self);
 
+/* USB Serial/JTAG 是否收到主机 SOF；供电型 USB 电源不会被误判为已连接。 */
+bool iot_usb_serial_jtag_host_connected(void);
+
 /* Task-context blocking I/O. Returns the number of bytes, or a negative error. */
 int iot_usb_serial_jtag_write(iot_usb_serial_jtag_t *self,
                               const void *data,

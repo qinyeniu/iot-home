@@ -10,6 +10,8 @@ CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# USB Serial/JTAG 在 light sleep 时不可用；主机在线时禁止自动 light sleep。
+CONFIG_USJ_NO_AUTO_LS_ON_CONNECTION=y
 
 # P1 low-power: enable Power Management + FreeRTOS tickless idle
 # (light sleep keeps peripheral registers, so I2C/UART/Zigbee survive wake)

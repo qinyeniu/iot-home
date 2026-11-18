@@ -1,3 +1,9 @@
+/*
+ * 旧版最小驱动，仅在 MPU6050_USE_DRIVER=0 时作为回退路径编译使用。
+ * 生产路径请使用 components/../common/iot_sensor_mpu6050（支持 MPU6050/MPU6500
+ * 双型号识别与各自温度换算）。本文件只实现 MPU6050 语义，遇到 MPU6500
+ * （WHO_AM_I=0x70）必须拒绝，避免用 6050 公式解出错误的温度。
+ */
 #include "mpu6050.h"
 
 #include <stdlib.h>
@@ -20,8 +26,8 @@
 #define MPU6050_TEMP_SENSITIVITY 340.0f
 #define MPU6050_TEMP_OFFSET_C    36.53f
 
-#define MPU6050_WHO_AM_I_EXPECTED 0x68
-#define MPU6050_WHO_AM_I_AD0_HIGH 0x70
+#define MPU6050_WHO_AM_I_MPU6050 0x68
+#define MPU6050_WHO_AM_I_MPU6500 0x70
 
 #define MPU6050_DATA_LEN 14
 
@@ -61,7 +67,7 @@ esp_err_t mpu6050_init(const mpu6050_config_t *cfg, mpu6050_handle_t *out)
         return err;
     }
 
-    /* WHO_AM_I：AD0 接地读 0x68，AD0 悬空读 0x70，两者都容忍 */
+    /* WHO_AM_I：0x68=MPU6050（bit0 跟随 AD0），0x70=MPU6500，两者不是同一颗芯片 */
     uint8_t reg = MPU6050_REG_WHO_AM_I;
     uint8_t who = 0;
     err = i2c_master_transmit_receive(h->dev, &reg, 1, &who, 1, timeout_ms);
@@ -70,8 +76,16 @@ esp_err_t mpu6050_init(const mpu6050_config_t *cfg, mpu6050_handle_t *out)
         free(h);
         return err;
     }
-    if (who != MPU6050_WHO_AM_I_EXPECTED && who != MPU6050_WHO_AM_I_AD0_HIGH) {
-        ESP_LOGW(TAG, "unexpected WHO_AM_I 0x%02X", who);
+    if (who != MPU6050_WHO_AM_I_MPU6050) {
+        if (who == MPU6050_WHO_AM_I_MPU6500) {
+            ESP_LOGE(TAG, "MPU6500 detected (WHO_AM_I=0x70); legacy driver only supports "
+                          "MPU6050, use iot_sensor_mpu6050 instead");
+        } else {
+            ESP_LOGE(TAG, "unexpected WHO_AM_I 0x%02X", who);
+        }
+        i2c_master_bus_rm_device(h->dev);
+        free(h);
+        return ESP_ERR_NOT_FOUND;
     }
 
     /* 唤醒：清复位位，使用内部时钟 */

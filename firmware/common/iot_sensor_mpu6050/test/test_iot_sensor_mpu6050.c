@@ -60,14 +60,37 @@ static void test_chip_id_accepts_expected_value(void)
           IOT_SENSOR_OK);
 }
 
-static void test_chip_id_rejects_ad0_high_value(void)
+static void test_chip_id_accepts_mpu6500_compatible(void)
 {
-    CHECK(iot_mpu6050_validate_chip_id(0x70U) == IOT_SENSOR_ERR_CHIP_ID);
+    CHECK(iot_mpu6050_validate_chip_id(IOT_MPU6500_CHIP_ID) ==
+          IOT_SENSOR_OK);
 }
 
 static void test_chip_id_rejects_zero(void)
 {
     CHECK(iot_mpu6050_validate_chip_id(0x00U) == IOT_SENSOR_ERR_CHIP_ID);
+}
+
+static void test_chip_id_rejects_unknown_value(void)
+{
+    CHECK(iot_mpu6050_validate_chip_id(0x71U) == IOT_SENSOR_ERR_CHIP_ID);
+}
+
+static void test_variant_from_chip_id(void)
+{
+    iot_mpu6050_variant_t variant = (iot_mpu6050_variant_t)0xFF;
+
+    CHECK(iot_mpu6050_variant_from_chip_id(IOT_MPU6050_CHIP_ID, &variant) ==
+          IOT_SENSOR_OK);
+    CHECK(variant == IOT_MPU6050_VARIANT_MPU6050);
+    CHECK(iot_mpu6050_variant_from_chip_id(IOT_MPU6500_CHIP_ID, &variant) ==
+          IOT_SENSOR_OK);
+    CHECK(variant == IOT_MPU6050_VARIANT_MPU6500);
+    CHECK(iot_mpu6050_variant_from_chip_id(0x71U, &variant) ==
+          IOT_SENSOR_ERR_CHIP_ID);
+    CHECK(variant == IOT_MPU6050_VARIANT_MPU6500);
+    CHECK(iot_mpu6050_variant_from_chip_id(IOT_MPU6050_CHIP_ID, NULL) ==
+          IOT_SENSOR_ERR_INVALID_ARG);
 }
 
 static void test_decode_all_zero_frame(void)
@@ -126,6 +149,34 @@ static void test_decode_negative_temperature(void)
     CHECK(near(sample.temperature_c, 35.53f, 0.0001f));
 }
 
+static void test_decode_frame_mpu6500_temperature(void)
+{
+    uint8_t raw[IOT_MPU6050_FRAME_SIZE];
+    iot_mpu6050_sample_t sample;
+
+    /* MPU6500：1335 / 333.87 + 21 = 25.00 C；同一帧按 MPU6050 公式约 40.46 C。 */
+    encode_frame(16384, 0, 0, 1335, 131, 0, 0, raw);
+    CHECK(iot_mpu6050_decode_frame_variant(raw, IOT_MPU6050_VARIANT_MPU6500,
+                                           &sample) == IOT_SENSOR_OK);
+    CHECK(near(sample.temperature_c, 25.00f, 0.01f));
+    CHECK(near(sample.accel_x_g, 1.0f, 0.0001f));
+    CHECK(near(sample.gyro_x_dps, 1.0f, 0.0001f));
+
+    CHECK(iot_mpu6050_decode_frame_variant(raw, IOT_MPU6050_VARIANT_MPU6050,
+                                           &sample) == IOT_SENSOR_OK);
+    CHECK(near(sample.temperature_c, 40.46f, 0.01f));
+}
+
+static void test_decode_frame_variant_rejects_unknown_variant(void)
+{
+    uint8_t raw[IOT_MPU6050_FRAME_SIZE] = {0};
+    iot_mpu6050_sample_t sample;
+
+    CHECK(iot_mpu6050_decode_frame_variant(raw, (iot_mpu6050_variant_t)7,
+                                           &sample) ==
+          IOT_SENSOR_ERR_INVALID_ARG);
+}
+
 static void test_decode_rejects_low_temperature_without_modifying_output(void)
 {
     uint8_t raw[IOT_MPU6050_FRAME_SIZE];
@@ -162,13 +213,17 @@ static void test_decode_rejects_null_arguments(void)
 int main(void)
 {
     test_chip_id_accepts_expected_value();
-    test_chip_id_rejects_ad0_high_value();
+    test_chip_id_accepts_mpu6500_compatible();
     test_chip_id_rejects_zero();
+    test_chip_id_rejects_unknown_value();
+    test_variant_from_chip_id();
     test_decode_all_zero_frame();
     test_decode_positive_and_negative_one_g();
     test_decode_uses_big_endian_axis_order();
     test_decode_axis_extremes();
     test_decode_negative_temperature();
+    test_decode_frame_mpu6500_temperature();
+    test_decode_frame_variant_rejects_unknown_variant();
     test_decode_rejects_low_temperature_without_modifying_output();
     test_decode_rejects_high_temperature();
     test_decode_rejects_null_arguments();

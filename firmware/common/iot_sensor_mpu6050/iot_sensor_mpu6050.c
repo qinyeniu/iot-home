@@ -4,9 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#define TAG "iot_mpu6050"
 
 #define MPU6050_REG_DATA         0x3BU
 #define MPU6050_REG_GYRO_CONFIG  0x1BU
@@ -27,6 +30,7 @@ struct iot_mpu6050_device {
     i2c_master_dev_handle_t dev;
     uint8_t address;
     uint32_t timeout_ms;
+    iot_mpu6050_variant_t variant;
     iot_driver_health_t health;
 };
 
@@ -85,15 +89,25 @@ static esp_err_t mpu6050_write_register(iot_mpu6050_handle_t handle,
 static esp_err_t mpu6050_read_chip_id(iot_mpu6050_handle_t handle)
 {
     uint8_t chip_id = 0U;
+    iot_mpu6050_variant_t variant;
     esp_err_t err = mpu6050_read_register(handle, MPU6050_REG_WHO_AM_I,
                                           &chip_id, 1U);
 
     if (err != ESP_OK) {
         return err;
     }
-    return iot_mpu6050_validate_chip_id(chip_id) == IOT_SENSOR_OK
-               ? ESP_OK
-               : ESP_ERR_NOT_FOUND;
+    if (iot_mpu6050_variant_from_chip_id(chip_id, &variant) != IOT_SENSOR_OK) {
+        ESP_LOGW(TAG,
+                 "chip ID mismatch: got 0x%02x expected 0x%02x or 0x%02x",
+                 (unsigned)chip_id, (unsigned)IOT_MPU6050_CHIP_ID,
+                 (unsigned)IOT_MPU6500_CHIP_ID);
+        return ESP_ERR_NOT_FOUND;
+    }
+    handle->variant = variant;
+    ESP_LOGI(TAG, "detected %s (WHO_AM_I=0x%02x)",
+             variant == IOT_MPU6050_VARIANT_MPU6500 ? "MPU6500" : "MPU6050",
+             (unsigned)chip_id);
+    return ESP_OK;
 }
 
 static esp_err_t mpu6050_verify_register(iot_mpu6050_handle_t handle,
@@ -158,17 +172,52 @@ static int16_t read_be16(const uint8_t *raw)
 
 iot_sensor_error_t iot_mpu6050_validate_chip_id(uint8_t chip_id)
 {
-    return chip_id == IOT_MPU6050_CHIP_ID ? IOT_SENSOR_OK
-                                          : IOT_SENSOR_ERR_CHIP_ID;
+    iot_mpu6050_variant_t variant;
+
+    return iot_mpu6050_variant_from_chip_id(chip_id, &variant);
 }
 
-iot_sensor_error_t iot_mpu6050_decode_frame(
+iot_sensor_error_t iot_mpu6050_variant_from_chip_id(
+    uint8_t chip_id, iot_mpu6050_variant_t *out)
+{
+    if (out == NULL) {
+        return IOT_SENSOR_ERR_INVALID_ARG;
+    }
+
+    switch (chip_id) {
+    case IOT_MPU6050_CHIP_ID:
+        *out = IOT_MPU6050_VARIANT_MPU6050;
+        return IOT_SENSOR_OK;
+    case IOT_MPU6500_CHIP_ID:
+        *out = IOT_MPU6050_VARIANT_MPU6500;
+        return IOT_SENSOR_OK;
+    default:
+        return IOT_SENSOR_ERR_CHIP_ID;
+    }
+}
+
+iot_sensor_error_t iot_mpu6050_decode_frame_variant(
     const uint8_t raw[IOT_MPU6050_FRAME_SIZE],
+    iot_mpu6050_variant_t variant,
     iot_mpu6050_sample_t *out)
 {
     iot_mpu6050_sample_t sample;
+    float temp_lsb_per_c;
+    float temp_offset_c;
 
     if (raw == NULL || out == NULL) {
+        return IOT_SENSOR_ERR_INVALID_ARG;
+    }
+    switch (variant) {
+    case IOT_MPU6050_VARIANT_MPU6050:
+        temp_lsb_per_c = IOT_MPU6050_TEMP_LSB_PER_C;
+        temp_offset_c = IOT_MPU6050_TEMP_OFFSET_C;
+        break;
+    case IOT_MPU6050_VARIANT_MPU6500:
+        temp_lsb_per_c = IOT_MPU6500_TEMP_LSB_PER_C;
+        temp_offset_c = IOT_MPU6500_TEMP_OFFSET_C;
+        break;
+    default:
         return IOT_SENSOR_ERR_INVALID_ARG;
     }
 
@@ -179,8 +228,7 @@ iot_sensor_error_t iot_mpu6050_decode_frame(
     sample.accel_z_g =
         (float)read_be16(&raw[4]) / IOT_MPU6050_ACCEL_LSB_PER_G;
     sample.temperature_c =
-        (float)read_be16(&raw[6]) / IOT_MPU6050_TEMP_LSB_PER_C +
-        IOT_MPU6050_TEMP_OFFSET_C;
+        (float)read_be16(&raw[6]) / temp_lsb_per_c + temp_offset_c;
     sample.gyro_x_dps =
         (float)read_be16(&raw[8]) / IOT_MPU6050_GYRO_LSB_PER_DPS;
     sample.gyro_y_dps =
@@ -195,6 +243,14 @@ iot_sensor_error_t iot_mpu6050_decode_frame(
 
     *out = sample;
     return IOT_SENSOR_OK;
+}
+
+iot_sensor_error_t iot_mpu6050_decode_frame(
+    const uint8_t raw[IOT_MPU6050_FRAME_SIZE],
+    iot_mpu6050_sample_t *out)
+{
+    return iot_mpu6050_decode_frame_variant(
+        raw, IOT_MPU6050_VARIANT_MPU6050, out);
 }
 
 esp_err_t iot_mpu6050_init(const iot_mpu6050_config_t *config,
@@ -246,6 +302,10 @@ esp_err_t iot_mpu6050_init(const iot_mpu6050_config_t *config,
 
     err = iot_i2c_bus_probe(handle->bus, handle->address,
                             (int)handle->timeout_ms);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "no ACK at 0x%02x: %s", (unsigned)address,
+                 esp_err_to_name(err));
+    }
     if (err == ESP_OK) {
         err = mpu6050_read_chip_id(handle);
     }
@@ -274,6 +334,10 @@ esp_err_t iot_mpu6050_probe(iot_mpu6050_handle_t handle)
 
     err = iot_i2c_bus_probe(handle->bus, handle->address,
                             (int)handle->timeout_ms);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "no ACK at 0x%02x: %s", (unsigned)handle->address,
+                 esp_err_to_name(err));
+    }
     if (err == ESP_OK) {
         chip_id_stage = true;
         err = mpu6050_read_chip_id(handle);
@@ -311,7 +375,8 @@ esp_err_t iot_mpu6050_read(iot_mpu6050_handle_t handle,
         return err;
     }
 
-    decode_error = iot_mpu6050_decode_frame(frame, &sample);
+    decode_error = iot_mpu6050_decode_frame_variant(frame, handle->variant,
+                                                    &sample);
     if (decode_error != IOT_SENSOR_OK) {
         mpu6050_record_failure(handle, decode_error);
         return mpu6050_map_error(decode_error);

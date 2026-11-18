@@ -176,13 +176,32 @@ static void test_init_add_device_failure(void)
     teardown(NULL);
 }
 
+static void test_init_accepts_mpu6500_variant(void)
+{
+    iot_mpu6050_config_t config = driver_config();
+    iot_mpu6050_handle_t handle = NULL;
+    iot_mpu6050_sample_t sample;
+    uint8_t frame[IOT_MPU6050_FRAME_SIZE];
+
+    setup_bus_and_profile();
+    fake_i2c_set_mpu6050_who_am_i(IOT_MPU6500_CHIP_ID);
+    CHECK(iot_mpu6050_init(&config, &handle) == ESP_OK);
+    CHECK(handle != NULL);
+    /* MPU6500 温度换算：1335 / 333.87 + 21 = 25.00 C。 */
+    load_frame(0, 0, 0, 1335, 0, 0, 0, frame);
+    fake_i2c_set_mpu6050_data(frame);
+    CHECK(iot_mpu6050_read(handle, &sample) == ESP_OK);
+    CHECK(near(sample.temperature_c, 25.00f, 0.01f));
+    teardown(handle);
+}
+
 static void test_init_rejects_wrong_chip_id(void)
 {
     iot_mpu6050_config_t config = driver_config();
     iot_mpu6050_handle_t handle = NULL;
 
     setup_bus_and_profile();
-    fake_i2c_set_mpu6050_who_am_i(0x70U);
+    fake_i2c_set_mpu6050_who_am_i(0x71U);
     CHECK(iot_mpu6050_init(&config, &handle) == ESP_ERR_NOT_FOUND);
     CHECK(handle == NULL);
     CHECK(fake_i2c_remove_device_count() == 1U);
@@ -277,7 +296,7 @@ static void test_probe_results(void)
     setup_bus_and_profile();
     CHECK(iot_mpu6050_init(&config, &handle) == ESP_OK);
     CHECK(iot_mpu6050_probe(handle) == ESP_OK);
-    fake_i2c_set_mpu6050_who_am_i(0x70U);
+    fake_i2c_set_mpu6050_who_am_i(0x71U);
     CHECK(iot_mpu6050_probe(handle) == ESP_ERR_NOT_FOUND);
     CHECK(iot_mpu6050_get_health(handle, &health) == ESP_OK);
     CHECK(health.last_error == IOT_SENSOR_ERR_CHIP_ID);
@@ -529,6 +548,7 @@ int main(void)
     test_init_defaults();
     test_init_validation();
     test_init_add_device_failure();
+    test_init_accepts_mpu6500_variant();
     test_init_rejects_wrong_chip_id();
     test_init_chip_id_timeout_rolls_back();
     test_init_probe_nack_rolls_back();

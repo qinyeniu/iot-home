@@ -11,8 +11,14 @@ extern "C" {
 
 #define IOT_MPU6050_I2C_ADDR_DEFAULT 0x68U
 
-/* AD0 接 GND 时必须为 0x68；0x70 是错误器件/错误接线，不默认容忍。 */
+/* AD0 接 GND 时必须为 0x68。 */
 #define IOT_MPU6050_CHIP_ID 0x68U
+/*
+ * MPU6500 常见于 GY-521 兼容板：I2C 地址与寄存器布局和 MPU6050 相同，
+ * 但温度换算是 raw/333.87+21（MPU6050 为 raw/340+36.53）。
+ * 仅这两个已记录型号被接受，其他 WHO_AM_I 仍按错误芯片拒绝。
+ */
+#define IOT_MPU6500_CHIP_ID 0x70U
 
 #define IOT_MPU6050_FRAME_SIZE 14U
 
@@ -20,6 +26,8 @@ extern "C" {
 #define IOT_MPU6050_GYRO_LSB_PER_DPS  131.0f
 #define IOT_MPU6050_TEMP_LSB_PER_C    340.0f
 #define IOT_MPU6050_TEMP_OFFSET_C     36.53f
+#define IOT_MPU6500_TEMP_LSB_PER_C    333.87f
+#define IOT_MPU6500_TEMP_OFFSET_C     21.0f
 
 #define IOT_MPU6050_TEMPERATURE_MIN_C (-40.0f)
 #define IOT_MPU6050_TEMPERATURE_MAX_C 85.0f
@@ -45,10 +53,19 @@ typedef struct {
     uint32_t timeout_ms;
 } iot_mpu6050_config_t;
 
+typedef enum {
+    IOT_MPU6050_VARIANT_MPU6050 = 0,
+    IOT_MPU6050_VARIANT_MPU6500 = 1,
+} iot_mpu6050_variant_t;
+
 typedef struct iot_mpu6050_device *iot_mpu6050_handle_t;
 
-/* 只有 0x68 被接受；其他 ID 返回 IOT_SENSOR_ERR_CHIP_ID。 */
+/* 0x68（MPU6050）与 0x70（MPU6500）被接受；其他返回 CHIP_ID。 */
 iot_sensor_error_t iot_mpu6050_validate_chip_id(uint8_t chip_id);
+
+/* 把 WHO_AM_I 映射为具体型号；未知 ID 返回 CHIP_ID 且不修改 out。 */
+iot_sensor_error_t iot_mpu6050_variant_from_chip_id(
+    uint8_t chip_id, iot_mpu6050_variant_t *out);
 
 /*
  * 解析 0x3B 起的 14 字节大端帧：
@@ -58,6 +75,11 @@ iot_sensor_error_t iot_mpu6050_validate_chip_id(uint8_t chip_id);
 iot_sensor_error_t iot_mpu6050_decode_frame(
     const uint8_t raw[IOT_MPU6050_FRAME_SIZE],
     iot_mpu6050_sample_t *out);
+
+/* 按指定型号换算；variant 未知返回 INVALID_ARG。 */
+iot_sensor_error_t iot_mpu6050_decode_frame_variant(
+    const uint8_t raw[IOT_MPU6050_FRAME_SIZE],
+    iot_mpu6050_variant_t variant, iot_mpu6050_sample_t *out);
 
 /*
  * 初始化 MPU6050：注册设备、探测地址、校验 WHO_AM_I、软复位、唤醒，

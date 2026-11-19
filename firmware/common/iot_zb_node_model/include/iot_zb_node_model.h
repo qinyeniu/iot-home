@@ -25,6 +25,13 @@ extern "C" {
 #define IOT_ZB_VALUE_INVALID          0xFFFF
 #define IOT_ZB_NODE_INVALID           0xFFu
 
+/**
+ * Maximum bytes needed by iot_zb_node_build_telemetry() for one node with
+ * every field present. Callers must allocate at least this size; a smaller
+ * buffer makes the builder return false instead of emitting truncated JSON.
+ */
+#define IOT_ZB_TELEMETRY_MAX_LEN      256
+
 /** A single Zigbee child node and the latest cached application state. */
 typedef struct {
     uint16_t addr;

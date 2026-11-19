@@ -212,7 +212,7 @@ static void test_take_due_and_snapshots(void)
 static void test_telemetry_builder(void)
 {
     iot_zb_node_t node = {0};
-    char buffer[256];
+    char buffer[IOT_ZB_TELEMETRY_MAX_LEN];
     char small[16];
 
     node.addr = 0x82cb;
@@ -253,6 +253,21 @@ static void test_telemetry_builder(void)
         "\"on_off\":1}}") == 0);
 
     assert(!iot_zb_node_build_telemetry(&node, small, sizeof(small)));
+
+    /* The declared maximum must cover the widest possible field values. */
+    node.temp_raw = -4000;
+    node.hum_raw = 10000;
+    node.lux_raw = 0xFFFF;
+    node.pressure_raw = 11000;
+    node.eco2_ppm = 0xFFFF;
+    node.tvoc_ppb = 0xFFFF;
+    node.radar_state = 255;
+    node.radar_move_dist_cm = 0xFFFF;
+    node.radar_move_energy = 255;
+    node.radar_static_dist_cm = 0xFFFF;
+    node.radar_static_energy = 255;
+    node.radar_detect_dist_cm = 0xFFFF;
+    assert(iot_zb_node_build_telemetry(&node, buffer, sizeof(buffer)));
 }
 
 int main(void)

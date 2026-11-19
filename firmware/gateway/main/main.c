@@ -286,9 +286,10 @@ static const char *product_mqtt_log_uri(char *buf, size_t buf_size)
 // Outage buffer for non-retained telemetry (definition of storage and
 // helpers follows below, after mqtt_start()).
 #define MQTT_OUTBOX_LEN 30
+#define MQTT_PAYLOAD_MAX (IOT_ZB_TELEMETRY_MAX_LEN + 96)
 typedef struct {
     char topic_suffix[64];
-    char payload[192];
+    char payload[MQTT_PAYLOAD_MAX];
 } mqtt_outbox_msg_t;
 static QueueHandle_t s_mqtt_outbox;
 static StaticQueue_t s_mqtt_outbox_struct;
@@ -2151,7 +2152,7 @@ static void mqtt_start(void)
 
 
 #define MQTT_MESSAGE_ID_MAX              48
-#define MQTT_ENRICHED_PAYLOAD_MAX       192
+#define MQTT_ENRICHED_PAYLOAD_MAX       MQTT_PAYLOAD_MAX
 
 static uint32_t s_mqtt_boot_epoch;
 static uint32_t s_mqtt_message_seq;
@@ -2945,7 +2946,8 @@ static void zb_handle_signal_event(const zb_app_event_t *event)
 #define ZB_TELEMETRY_DEDUP_MS       9000
 
 static uint32_t s_zb_last_telemetry_ms[MAX_ZB_NODES];
-static char s_zb_last_telemetry_payload[MAX_ZB_NODES][192];
+static char s_zb_last_telemetry_payload[MAX_ZB_NODES]
+                                        [IOT_ZB_TELEMETRY_MAX_LEN];
 
 static void zb_forward_pending(void)
 {
@@ -2970,11 +2972,19 @@ static void zb_forward_pending(void)
         const iot_zb_node_t *n = &due[msg].node;
         uint8_t slot = due[msg].index;
         char topic_suffix[40];
-        char payload[192];
+        char payload[IOT_ZB_TELEMETRY_MAX_LEN];
 
         snprintf(topic_suffix, sizeof(topic_suffix),
                  "nodes/zb-%04x/telemetry", n->addr);
         if (!iot_zb_node_build_telemetry(n, payload, sizeof(payload))) {
+            static uint32_t s_last_build_fail_log_ms;
+            if (now_ms - s_last_build_fail_log_ms >= 60000U) {
+                s_last_build_fail_log_ms = now_ms;
+                ESP_LOGW(TAG,
+                         "MQTT telemetry build failed (payload > %u B): node=0x%04x",
+                         (unsigned)IOT_ZB_TELEMETRY_MAX_LEN,
+                         (unsigned)n->addr);
+            }
             continue;
         }
 

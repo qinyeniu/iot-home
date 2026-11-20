@@ -538,14 +538,24 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             // erase some ZBOSS builds signal DEVICE_REBOOT on blank NVRAM and
             // skip formation, leaving the coordinator beaconless (nodes saw
             // "Can't find PAN"). Force formation until we have persisted one.
-            if (s_network_formed) {
+            // The gwzb/formed flag can outlive the ZBOSS network state (for
+            // example after zb_storage is erased). In that case the stack has
+            // no PAN and would stay beaconless, so treat it as not formed.
+            if (s_network_formed && esp_zb_get_pan_id() != 0xffff) {
                 ESP_LOGI(TAG, "Zigbee: Rebooted, open network");
                 ESP_LOGI(TAG, "Zigbee: PANID=0x%04x channel=%d",
                          (unsigned)esp_zb_get_pan_id(),
                          (int)esp_zb_get_current_channel());
                 esp_zb_bdb_open_network(180);
             } else {
-                ESP_LOGI(TAG, "Zigbee: Start network formation (flag absent)");
+                if (s_network_formed) {
+                    ESP_LOGW(TAG,
+                             "Zigbee: gwzb flag set but PANID invalid (0x%04x); "
+                             "re-forming network",
+                             (unsigned)esp_zb_get_pan_id());
+                } else {
+                    ESP_LOGI(TAG, "Zigbee: Start network formation (flag absent)");
+                }
                 esp_zb_bdb_start_top_level_commissioning(ESP_ZB_BDB_MODE_NETWORK_FORMATION);
             }
         } else {

@@ -253,6 +253,11 @@ static void test_batch_metadata(void)
     CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] ==
           IOT_SENSOR_ERR_NOT_READY);
 
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_AIR, false,
+                                      IOT_SENSOR_OK);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] == IOT_SENSOR_OK);
+    CHECK((meta.error_mask & (1U << IOT_SAMPLE_CHANNEL_AIR)) == 0);
+
     CHECK(iot_sample_batch_meta_format_json(&meta, json, sizeof(json)));
     size_t needed = strlen(json) + 1U;
     CHECK(iot_sample_batch_meta_format_json(&meta, json, needed));
@@ -269,6 +274,208 @@ static void test_batch_metadata(void)
         NULL, IOT_SAMPLE_CHANNEL_LUX, true, NULL);
 }
 
+static void test_sample_frame_roundtrip(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_sample_batch_meta_t decoded;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE + 4U];
+
+    iot_sample_batch_meta_init(&meta, 0x11223344U, 5000000U);
+    for (unsigned ch = 0; ch < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++ch) {
+        iot_sample_batch_meta_set_channel(&meta, (iot_sample_channel_t)ch, true,
+                                          IOT_SENSOR_OK);
+    }
+
+    memset(frame, 0xAA, sizeof(frame));
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    CHECK(frame[0] == IOT_SAMPLE_FRAME_VERSION);
+    CHECK(frame[1] == 0x3FU);
+    CHECK(frame[2] == 0U);
+    CHECK(frame[3] == 0x44U);
+    CHECK(frame[4] == 0x33U);
+    CHECK(frame[5] == 0x22U);
+    CHECK(frame[6] == 0x11U);
+    CHECK(frame[7] == 0x88U);
+    CHECK(frame[8] == 0x13U);
+    CHECK(frame[9] == 0U);
+    CHECK(frame[10] == 0U);
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        CHECK(frame[11U + i] == (uint8_t)IOT_SENSOR_OK);
+    }
+
+    memset(&decoded, 0xAA, sizeof(decoded));
+    CHECK(iot_sample_frame_decode(frame, IOT_SAMPLE_FRAME_SIZE, &decoded));
+    CHECK(decoded.sequence == 0x11223344U);
+    CHECK(decoded.timestamp_us == 5000000U);
+    CHECK(decoded.valid_mask == meta.valid_mask);
+    CHECK(decoded.error_mask == meta.error_mask);
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        CHECK(decoded.channel_error[i] == IOT_SENSOR_OK);
+    }
+
+    CHECK(iot_sample_frame_encode(&meta, frame, IOT_SAMPLE_FRAME_SIZE));
+    CHECK(iot_sample_frame_decode(frame, IOT_SAMPLE_FRAME_SIZE, &decoded));
+    CHECK(decoded.sequence == meta.sequence);
+}
+
+static void test_sample_frame_error_channels(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_sample_batch_meta_t decoded;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+
+    iot_sample_batch_meta_init(&meta, 7U, 1234567U);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_TEMP_HUM, true,
+                                      IOT_SENSOR_ERR_BUS);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_LUX, false,
+                                      IOT_SENSOR_ERR_CRC);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_PRESSURE, true,
+                                      IOT_SENSOR_OK);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_AIR, false,
+                                      IOT_SENSOR_ERR_TIMEOUT);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_IMU, false,
+                                      IOT_SENSOR_ERR_CHIP_ID);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_RADAR, true,
+                                      IOT_SENSOR_OK);
+    CHECK(meta.valid_mask == 0x25U);
+    CHECK(meta.error_mask == 0x1AU);
+
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    CHECK(frame[11U + IOT_SAMPLE_CHANNEL_LUX] == (uint8_t)IOT_SENSOR_ERR_CRC);
+    CHECK(frame[11U + IOT_SAMPLE_CHANNEL_AIR] ==
+          (uint8_t)IOT_SENSOR_ERR_TIMEOUT);
+    CHECK(frame[11U + IOT_SAMPLE_CHANNEL_IMU] ==
+          (uint8_t)IOT_SENSOR_ERR_CHIP_ID);
+
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded));
+    CHECK(decoded.sequence == 7U);
+    CHECK(decoded.timestamp_us == 1234000U);
+    CHECK(decoded.valid_mask == 0x25U);
+    CHECK(decoded.error_mask == 0x1AU);
+    CHECK(decoded.channel_error[IOT_SAMPLE_CHANNEL_TEMP_HUM] == IOT_SENSOR_OK);
+    CHECK(decoded.channel_error[IOT_SAMPLE_CHANNEL_LUX] == IOT_SENSOR_ERR_CRC);
+    CHECK(decoded.channel_error[IOT_SAMPLE_CHANNEL_AIR] ==
+          IOT_SENSOR_ERR_TIMEOUT);
+    CHECK(decoded.channel_error[IOT_SAMPLE_CHANNEL_IMU] ==
+          IOT_SENSOR_ERR_CHIP_ID);
+}
+
+static void test_sample_frame_encode_rejects(void)
+{
+    iot_sample_batch_meta_t meta;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE + 4U];
+
+    iot_sample_batch_meta_init(&meta, 1U, 2000U);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_TEMP_HUM, true,
+                                      IOT_SENSOR_OK);
+
+    CHECK(iot_sample_frame_encode(NULL, frame, sizeof(frame)) == false);
+    CHECK(iot_sample_frame_encode(&meta, NULL, sizeof(frame)) == false);
+
+    memset(frame, 0xAA, sizeof(frame));
+    CHECK(iot_sample_frame_encode(&meta, frame, IOT_SAMPLE_FRAME_SIZE - 1U) ==
+          false);
+    CHECK(frame[0] == 0U);
+    CHECK(frame[IOT_SAMPLE_FRAME_SIZE - 2U] == 0U);
+
+    CHECK(iot_sample_frame_encode(&meta, frame, 0U) == false);
+    CHECK(iot_sample_frame_encode(&meta, frame, 4U) == false);
+
+    iot_sample_batch_meta_init(&meta, 1U, 0U);
+    meta.valid_mask = 0x01U;
+    meta.error_mask = 0x01U;
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)) == false);
+
+    iot_sample_batch_meta_init(&meta, 1U, 0U);
+    meta.valid_mask = 0x40U;
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)) == false);
+
+    iot_sample_batch_meta_init(&meta, 1U, 0U);
+    meta.error_mask = 0x01U;
+    meta.channel_error[0] = (iot_sensor_error_t)0x7F;
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)) == false);
+
+    iot_sample_batch_meta_init(&meta, 1U, 0U);
+    meta.error_mask = 0x01U;
+    meta.channel_error[0] = IOT_SENSOR_OK;
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)) == false);
+
+    iot_sample_batch_meta_init(&meta, 1U, 0U);
+    meta.channel_error[2] = IOT_SENSOR_ERR_BUS;
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)) == false);
+}
+
+static void test_sample_frame_decode_rejects(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_sample_batch_meta_t decoded;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+
+    iot_sample_batch_meta_init(&meta, 9U, 9000U);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_RADAR, false,
+                                      IOT_SENSOR_ERR_PROTOCOL);
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+
+    memset(&decoded, 0xAA, sizeof(decoded));
+    CHECK(iot_sample_frame_decode(NULL, IOT_SAMPLE_FRAME_SIZE, &decoded) ==
+          false);
+    CHECK(decoded.sequence == 0U);
+    CHECK(decoded.valid_mask == 0U);
+
+    CHECK(iot_sample_frame_decode(frame, IOT_SAMPLE_FRAME_SIZE, NULL) == false);
+    CHECK(iot_sample_frame_decode(frame, 0U, &decoded) == false);
+    CHECK(iot_sample_frame_decode(frame, IOT_SAMPLE_FRAME_SIZE - 1U,
+                                  &decoded) == false);
+    CHECK(iot_sample_frame_decode(frame, IOT_SAMPLE_FRAME_SIZE + 1U,
+                                  &decoded) == false);
+    CHECK(decoded.sequence == 0U);
+
+    frame[0] = IOT_SAMPLE_FRAME_VERSION + 1U;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+
+    frame[0] = IOT_SAMPLE_FRAME_VERSION;
+    frame[1] |= 0x40U;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+
+    frame[1] = 0x01U;
+    frame[2] = 0x01U;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    frame[2] |= 0x40U;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    frame[1] = 0x01U;
+    frame[2] = 0x02U;
+    frame[11] = (uint8_t)IOT_SENSOR_ERR_INTERNAL + 1U;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+
+    frame[11] = (uint8_t)IOT_SENSOR_OK;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    frame[3] ^= 0x01U;
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded) == false);
+    CHECK(decoded.error_mask == 0U);
+}
+
+static void test_sample_frame_timestamp_truncation(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_sample_batch_meta_t decoded;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+
+    iot_sample_batch_meta_init(&meta, 1U, (uint64_t)0x100000000ULL * 1000ULL);
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    CHECK(frame[7] == 0U);
+    CHECK(frame[8] == 0U);
+    CHECK(frame[9] == 0U);
+    CHECK(frame[10] == 0U);
+    CHECK(iot_sample_frame_decode(frame, sizeof(frame), &decoded));
+    CHECK(decoded.timestamp_us == 0U);
+}
+
 int main(void)
 {
     test_reset_and_error_strings();
@@ -277,6 +484,11 @@ int main(void)
     test_failure_categories();
     test_recovery_counters();
     test_batch_metadata();
+    test_sample_frame_roundtrip();
+    test_sample_frame_error_channels();
+    test_sample_frame_encode_rejects();
+    test_sample_frame_decode_rejects();
+    test_sample_frame_timestamp_truncation();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

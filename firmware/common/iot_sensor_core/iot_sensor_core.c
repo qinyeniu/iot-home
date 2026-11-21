@@ -221,6 +221,146 @@ bool iot_sample_batch_meta_format_json(const iot_sample_batch_meta_t *meta,
     return true;
 }
 
+#define IOT_SAMPLE_MASK_ALL \
+    ((uint8_t)((1U << IOT_SAMPLE_BATCH_CHANNEL_COUNT) - 1U))
+
+static uint16_t iot_sample_crc16_ccitt(const uint8_t *data, size_t len)
+{
+    uint16_t crc = 0xFFFFU;
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= (uint16_t)((uint16_t)data[i] << 8);
+        for (unsigned bit = 0; bit < 8U; ++bit) {
+            if ((crc & 0x8000U) != 0U) {
+                crc = (uint16_t)((crc << 1) ^ 0x1021U);
+            } else {
+                crc = (uint16_t)(crc << 1);
+            }
+        }
+    }
+    return crc;
+}
+
+static void iot_sample_put_u16(uint8_t *out, uint16_t value)
+{
+    out[0] = (uint8_t)(value & 0xFFU);
+    out[1] = (uint8_t)((value >> 8) & 0xFFU);
+}
+
+static void iot_sample_put_u32(uint8_t *out, uint32_t value)
+{
+    out[0] = (uint8_t)(value & 0xFFU);
+    out[1] = (uint8_t)((value >> 8) & 0xFFU);
+    out[2] = (uint8_t)((value >> 16) & 0xFFU);
+    out[3] = (uint8_t)((value >> 24) & 0xFFU);
+}
+
+static uint16_t iot_sample_get_u16(const uint8_t *in)
+{
+    return (uint16_t)((uint16_t)in[0] | ((uint16_t)in[1] << 8));
+}
+
+static uint32_t iot_sample_get_u32(const uint8_t *in)
+{
+    return (uint32_t)in[0] | ((uint32_t)in[1] << 8) |
+           ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
+}
+
+/*
+ * 校验掩码与逐通道错误码的一致性。返回 false 时帧不可信。
+ * 规则：错误位必须与 channel_error 非 OK 一一对应；有效位与错误位互斥。
+ */
+static bool iot_sample_frame_state_valid(const iot_sample_batch_meta_t *meta)
+{
+    if ((meta->valid_mask & (uint8_t)~IOT_SAMPLE_MASK_ALL) != 0U ||
+        (meta->error_mask & (uint8_t)~IOT_SAMPLE_MASK_ALL) != 0U) {
+        return false;
+    }
+    if ((meta->valid_mask & meta->error_mask) != 0U) {
+        return false;
+    }
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        iot_sensor_error_t error = meta->channel_error[i];
+        if ((unsigned)error > (unsigned)IOT_SENSOR_ERR_INTERNAL) {
+            return false;
+        }
+        bool error_bit = ((meta->error_mask >> i) & 0x01U) != 0U;
+        bool has_error = error != IOT_SENSOR_OK;
+        if (error_bit != has_error) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool iot_sample_frame_encode(const iot_sample_batch_meta_t *meta,
+                             uint8_t *out, size_t out_size)
+{
+    if (out != NULL && out_size > 0U) {
+        memset(out, 0, out_size);
+    }
+    if (meta == NULL || out == NULL || out_size < IOT_SAMPLE_FRAME_SIZE) {
+        return false;
+    }
+    if (!iot_sample_frame_state_valid(meta)) {
+        return false;
+    }
+
+    out[0] = (uint8_t)IOT_SAMPLE_FRAME_VERSION;
+    out[1] = meta->valid_mask;
+    out[2] = meta->error_mask;
+    iot_sample_put_u32(&out[3], meta->sequence);
+    iot_sample_put_u32(&out[7], (uint32_t)(meta->timestamp_us / 1000U));
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        out[11U + i] = (uint8_t)meta->channel_error[i];
+    }
+    iot_sample_put_u16(&out[17], iot_sample_crc16_ccitt(out, 17U));
+    return true;
+}
+
+bool iot_sample_frame_decode(const uint8_t *frame, size_t frame_size,
+                             iot_sample_batch_meta_t *out)
+{
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    if (frame == NULL || frame_size != IOT_SAMPLE_FRAME_SIZE) {
+        return false;
+    }
+    if (frame[0] != (uint8_t)IOT_SAMPLE_FRAME_VERSION) {
+        return false;
+    }
+    if ((frame[1] & (uint8_t)~IOT_SAMPLE_MASK_ALL) != 0U ||
+        (frame[2] & (uint8_t)~IOT_SAMPLE_MASK_ALL) != 0U) {
+        return false;
+    }
+    if ((frame[1] & frame[2]) != 0U) {
+        return false;
+    }
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        uint8_t code = frame[11U + i];
+        if (code > (uint8_t)IOT_SENSOR_ERR_INTERNAL) {
+            return false;
+        }
+        bool error_bit = ((frame[2] >> i) & 0x01U) != 0U;
+        if (error_bit != (code != 0U)) {
+            return false;
+        }
+    }
+    if (iot_sample_get_u16(&frame[17]) != iot_sample_crc16_ccitt(frame, 17U)) {
+        return false;
+    }
+
+    out->sequence = iot_sample_get_u32(&frame[3]);
+    out->timestamp_us = (uint64_t)iot_sample_get_u32(&frame[7]) * 1000U;
+    out->valid_mask = frame[1];
+    out->error_mask = frame[2];
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        out->channel_error[i] = (iot_sensor_error_t)frame[11U + i];
+    }
+    return true;
+}
+
 const char *iot_sensor_error_to_string(iot_sensor_error_t error)
 {
     switch (error) {

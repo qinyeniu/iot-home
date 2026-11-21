@@ -124,6 +124,35 @@ void iot_sample_batch_meta_set_channel_from_health(
 bool iot_sample_batch_meta_format_json(const iot_sample_batch_meta_t *meta,
                                        char *out, size_t out_size);
 
+/*
+ * 样本元数据二进制帧 v1，用于 ZCL 自定义集群透传。
+ *
+ * 定长布局（小端）：
+ *   [0]     版本 = IOT_SAMPLE_FRAME_VERSION
+ *   [1]     valid_mask
+ *   [2]     error_mask
+ *   [3..6]  sequence (u32)
+ *   [7..10] timestamp_ms (u32，由 timestamp_us/1000 截断得到)
+ *   [11..16] 各通道错误码，顺序同 iot_sample_channel_t
+ *   [17..18] CRC16-CCITT-FALSE，覆盖 [0..16]
+ *
+ * 编码拒绝内部状态不一致的 meta（有效位与错误位重叠、保留位、错误码越界、
+ * 错误掩码与通道错误码不匹配），失败时清零输出，不发送半帧。
+ */
+#define IOT_SAMPLE_FRAME_VERSION 1U
+#define IOT_SAMPLE_FRAME_SIZE 19U
+
+bool iot_sample_frame_encode(const iot_sample_batch_meta_t *meta,
+                             uint8_t *out, size_t out_size);
+
+/*
+ * 严格解析定长帧：长度必须恰好等于 IOT_SAMPLE_FRAME_SIZE，版本、掩码、
+ * 通道错误码和 CRC 全部校验通过才写入 out；任何失败都清零 out 并返回
+ * false，避免上层把损坏数据当有效样本。
+ */
+bool iot_sample_frame_decode(const uint8_t *frame, size_t frame_size,
+                             iot_sample_batch_meta_t *out);
+
 const char *iot_sensor_error_to_string(iot_sensor_error_t error);
 
 #ifdef __cplusplus

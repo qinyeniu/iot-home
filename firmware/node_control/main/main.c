@@ -24,6 +24,7 @@
 #include "esp_err.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "esp_zigbee_core.h"
 #include "freertos/FreeRTOS.h"
@@ -70,6 +71,42 @@ static volatile bool s_join_settled;
 static volatile bool s_rejoin_pending;
 static uint32_t s_snapshot_sequence;
 static uint64_t s_last_snapshot_ms;
+static uint64_t s_last_sys_log_ms;
+static TaskHandle_t s_zigbee_task_handle;
+static TaskHandle_t s_onoff_report_handle;
+static TaskHandle_t s_actuator_tick_handle;
+
+/* TWDT 超时是全局 5 s（sdkconfig）。zigbee_task 跑在 ZBOSS 主循环里，
+ * 长时间阻塞属于正常行为，因此只订阅两个应用任务，避免误复位。 */
+static void task_wdt_subscribe(TaskHandle_t task, const char *name)
+{
+    esp_err_t err = esp_task_wdt_add(task);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "TWDT subscribe %s failed: %s", name,
+                 esp_err_to_name(err));
+    }
+}
+
+static unsigned stack_free_bytes(TaskHandle_t task)
+{
+    if (task == NULL) {
+        return 0U;
+    }
+    return (unsigned)(uxTaskGetStackHighWaterMark(task) * sizeof(StackType_t));
+}
+
+/* 每 60 s 一次：heap 是否泄漏、各任务栈还剩多少。 */
+static void log_sys_state(void)
+{
+    ESP_LOGI(TAG,
+             "SYS_STATE heap=%lu min=%lu up_ms=%llu stack act=%u onoff=%u zb=%u",
+             (unsigned long)esp_get_free_heap_size(),
+             (unsigned long)esp_get_minimum_free_heap_size(),
+             (unsigned long long)(esp_timer_get_time() / 1000),
+             stack_free_bytes(s_actuator_tick_handle),
+             stack_free_bytes(s_onoff_report_handle),
+             stack_free_bytes(s_zigbee_task_handle));
+}
 
 static bool short_address_is_usable(uint16_t short_addr)
 {
@@ -391,6 +428,7 @@ static void actuator_tick_task(void *arg)
 
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(ACTUATOR_TICK_PERIOD_MS));
+        esp_task_wdt_reset();
         if (!actuator_lock(pdMS_TO_TICKS(ACTUATOR_LOCK_TIMEOUT_MS))) {
             continue;
         }
@@ -416,6 +454,10 @@ static void actuator_tick_task(void *arg)
             log_actuator_snapshot_locked();
             actuator_unlock();
         }
+        if (now_ms - s_last_sys_log_ms >= 60000U) {
+            s_last_sys_log_ms = now_ms;
+            log_sys_state();
+        }
     }
 }
 
@@ -424,7 +466,11 @@ static void onoff_report_task(void *arg)
     (void)arg;
 
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(10000));
+        /* 分 10 段喂狗：单次 10 s 等待会超过 5 s 的 TWDT 超时。 */
+        for (int i = 0; i < 10; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(1000));
+            esp_task_wdt_reset();
+        }
 
         bool relay_on = false;
         if (actuator_lock(pdMS_TO_TICKS(ACTUATOR_LOCK_TIMEOUT_MS))) {
@@ -473,6 +519,7 @@ static void onoff_report_task(void *arg)
             err = esp_zb_zcl_report_attr_cmd_req(&req);
         }
         esp_zb_lock_release();
+        esp_task_wdt_reset();
 
         if (err == ESP_OK) {
             ESP_LOGI(TAG, "ONOFF report sent short=0x%04x value=%u",
@@ -695,17 +742,20 @@ void app_main(void)
     }
 
     ESP_ERROR_CHECK(xTaskCreate(zigbee_task, "zb_control", 8192, NULL, 5,
-                                NULL) == pdPASS
+                                &s_zigbee_task_handle) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(xTaskCreate(onoff_report_task, "zb_onoff_report", 4096,
-                                NULL, 4, NULL) == pdPASS
+                                NULL, 4, &s_onoff_report_handle) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);
     /* 3072 B overflowed on the first 60 s ACT_STATE snapshot (ESP_LOG path).
      * 5120 B keeps the driver tick and periodic snapshot inside one task. */
     ESP_ERROR_CHECK(xTaskCreate(actuator_tick_task, "actuator_tick", 5120,
-                                NULL, 4, NULL) == pdPASS
+                                NULL, 4, &s_actuator_tick_handle) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);
+
+    task_wdt_subscribe(s_actuator_tick_handle, "actuator_tick");
+    task_wdt_subscribe(s_onoff_report_handle, "zb_onoff_report");
 }

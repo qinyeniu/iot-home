@@ -17,6 +17,23 @@ agent 上下文压缩后必然丢失部分记忆，对话记忆不可靠；**本
 1. 开工：读本 README → 读最新入口 → 读对应完整交接；
 2. 收工：更新/新建当天完整交接与入口 → 显式 `git add` 这些文件 → 提交。
 
+## 调试前必做（节点 A 必看）
+
+**节点 A 每次做串口调试/烧录验证前，必须确认
+`firmware/node_zigbee/sdkconfig` 里是 `CONFIG_NODE_A_DEBUG_MODE=y`。**
+
+原因：节点 A 的省电模式开着 `CONFIG_PM_ENABLE` +
+`CONFIG_FREERTOS_USE_TICKLESS_IDLE`，空闲会自动进 light sleep，
+而 USB-Serial/JTAG 在 light sleep 期间会从主机侧消失，
+表现为 `COM5` 时有时无、设备管理器出现 `VID_0000&PID_0002/0003`
+描述符请求失败的幽灵项（详见 `_2026-11-22.md`）。
+
+调试模式会输出 `POWER: debug mode ON (light sleep disabled, serial always on)`，
+并让 `pm` 打印 `Light sleep: DISABLED`；看到这两行才说明串口不会再掉。
+
+注意：`sdkconfig` 未被 git 跟踪，换机器或重新生成配置后要再确认一次。
+量产/低功耗验收前需要另行评审“省电与 USB 共存”方案，不要直接沿用本开关。
+
 ## 入口索引（最新在上）
 - [_2026-11-22.md](_2026-11-22.md) — 节点 A「COM5 消失」根因定位为 tickless light sleep 掉 USB（非线材/供电），启用 `CONFIG_NODE_A_DEBUG_MODE` 修复并烧录；首烧暴露 sensor 任务栈溢出（`fields[384]` 在栈上，高水位 616 B），改静态缓冲 + 栈 4096→5120 B 后稳定；HEALTH 调用点前移到驱动 init 之后；主机测试全过、双固件构建通过
 - [_2026-11-21.md](_2026-11-21.md) — 换位复测仍零信标；真正断电 10 s 后恢复：节点以 `0x941c` 入网，遥测与雷达字段完整，256 B 修复真机生效；关闭 USB 选择性暂停后 20 min 干净窗口 0 空档/0 黑障/0 rejoin，`aps_ok +78`、`aps_fail/unavail/queue_fail` 均 +0；固定摆位链路已稳定，具备排 8 h 长测条件

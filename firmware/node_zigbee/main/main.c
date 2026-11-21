@@ -3349,7 +3349,10 @@ static void log_driver_health_if_due(void)
         return;
     }
 
-    char fields[384] = {0};
+    /* Kept in static storage: this runs on sensor_task's 5 KB stack and the
+       ESP_LOGI below already needs a large vprintf frame. */
+    static char fields[384];
+    memset(fields, 0, sizeof(fields));
     size_t used = 0;
     health_append_sensor(fields, sizeof(fields), &used, "aht21",
                          aht21_health_snapshot);
@@ -3477,8 +3480,6 @@ static void sensor_task(void *arg)
                      aht20_ready ? "OK" : "failed; will retry",
                      bh1750_ready ? "OK" : "failed; will retry");
         }
-
-        log_driver_health_if_due();
 
         bool offline_sample = false;
         if (!s_zigbee_connected) {
@@ -3960,6 +3961,9 @@ static void sensor_task(void *arg)
             &s_sample_meta, IOT_SAMPLE_CHANNEL_RADAR, radar_ok,
             meta_health_ok ? &meta_health : NULL);
 
+        /* 放在所有驱动本轮 init/read 之后，避免首帧把尚未初始化的一律记成 off。 */
+        log_driver_health_if_due();
+
         char meta_json[160];
         if (iot_sample_batch_meta_format_json(&s_sample_meta, meta_json,
                                               sizeof(meta_json))) {
@@ -4382,7 +4386,7 @@ void app_main(void)
     xTaskCreate(rf_power_task, "rf-power", 3072, NULL, 5, &s_rf_power_task);
     // Create the sensor task first so its notification handle exists before
     // the Zigbee task registers the APS confirm callback.
-    xTaskCreate(sensor_task, "sensor", 4096, NULL, 5, &s_sensor_task_handle);
+    xTaskCreate(sensor_task, "sensor", 5120, NULL, 5, &s_sensor_task_handle);
     xTaskCreate(radar_sample_task, "radar-sample", 3072, NULL, 4, NULL);
     xTaskCreate(zigbee_task, "zigbee", 16384, NULL, 5, NULL);
     ESP_LOGI(TAG, "Creating OLED task...");

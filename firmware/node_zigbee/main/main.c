@@ -25,6 +25,7 @@
 #include "aps/esp_zigbee_aps.h"
 #include "driver/i2c_master.h"
 #include "iot_i2c_bus.h"
+#include "iot_sensor_core.h"
 #include "iot_sensor_aht21.h"
 #include "iot_sensor_bh1750.h"
 #include "driver/gpio.h"
@@ -454,6 +455,8 @@ typedef enum {
 } sensor_read_status_t;
 
 static sensor_sample_t s_last_sample = {0};
+static iot_sample_batch_meta_t s_sample_meta;
+static uint32_t s_sample_sequence = 0;
 
 static portMUX_TYPE s_report_state_lock = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool s_report_window_open = false;
@@ -524,6 +527,66 @@ static ld2410c_sample_t s_radar_cache = {0};
 static SemaphoreHandle_t s_radar_mutex = NULL;
 static bool              s_radar_motion_latched = false;  /* 自上次上报以来是否检测到过运动 */
 
+static bool aht21_health_snapshot(iot_driver_health_t *out)
+{
+#if AHT20_USE_DRIVER
+    return s_aht21 != NULL && iot_aht21_get_health(s_aht21, out) == ESP_OK;
+#else
+    (void)out;
+    return false;
+#endif
+}
+
+static bool bh1750_health_snapshot(iot_driver_health_t *out)
+{
+#if BH1750_USE_DRIVER
+    return s_bh1750 != NULL && iot_bh1750_get_health(s_bh1750, out) == ESP_OK;
+#else
+    (void)out;
+    return false;
+#endif
+}
+
+static bool bmp280_health_snapshot(iot_driver_health_t *out)
+{
+#if BMP280_USE_DRIVER
+    return s_bmp280 != NULL && iot_bmp280_get_health(s_bmp280, out) == ESP_OK;
+#else
+    (void)out;
+    return false;
+#endif
+}
+
+static bool ens160_health_snapshot(iot_driver_health_t *out)
+{
+#if ENS160_USE_DRIVER
+    return s_ens160 != NULL && iot_ens160_get_health(s_ens160, out) == ESP_OK;
+#else
+    (void)out;
+    return false;
+#endif
+}
+
+static bool mpu6050_health_snapshot(iot_driver_health_t *out)
+{
+#if MPU6050_USE_DRIVER
+    return s_mpu6050 != NULL && iot_mpu6050_get_health(s_mpu6050, out) == ESP_OK;
+#else
+    (void)out;
+    return false;
+#endif
+}
+
+static bool ld2410c_health_snapshot(iot_driver_health_t *out)
+{
+#if LD2410C_USE_DRIVER
+    return s_ld2410c != NULL && iot_ld2410c_get_health(s_ld2410c, out) == ESP_OK;
+#else
+    (void)out;
+    return false;
+#endif
+}
+
 // ==================== I2C bus / sensors ====================
 
 static void i2c_sensor_bus_deinit(void)
@@ -567,7 +630,7 @@ static void i2c_sensor_bus_deinit(void)
     if (s_mpu6050 != NULL) {
         err = iot_mpu6050_deinit(s_mpu6050);
         if (err != ESP_OK) {
-            ESP_LOGE(TAG, "I2C: remove MPU6050 driver failed: %s",
+            ESP_LOGE(TAG, "I2C: remove IMU driver failed: %s",
                      esp_err_to_name(err));
         }
         s_mpu6050 = NULL;
@@ -3534,37 +3597,37 @@ static void sensor_task(void *arg)
 #if MPU6050_USE_DRIVER
         if (s_mpu6050 == NULL) {
             mpu_cfg.bus = &s_sensor_bus;
-            if (i2c_sensor_bus_ready() && i2c_guard_take("MPU6050 init")) {
+            if (i2c_sensor_bus_ready() && i2c_guard_take("IMU init")) {
                 esp_err_t mpu_err = iot_mpu6050_init(&mpu_cfg, &s_mpu6050);
                 if (mpu_err == ESP_OK) {
-                    ESP_LOGI(TAG, "MPU6050 setup OK");
+                    ESP_LOGI(TAG, "IMU setup OK (MPU6500/MPU6050)");
                 } else {
-                    ESP_LOGW(TAG, "MPU6050 driver init failed: %s",
+                    ESP_LOGW(TAG, "IMU driver init failed: %s",
                              esp_err_to_name(mpu_err));
                 }
                 mpu_recover_pending = false;
                 i2c_guard_give();
             }
         } else if (mpu_recover_pending) {
-            if (i2c_guard_take("MPU6050 recover")) {
+            if (i2c_guard_take("IMU recover")) {
                 esp_err_t mpu_err = iot_mpu6050_recover(s_mpu6050);
                 if (mpu_err == ESP_OK) {
                     mpu_recover_pending = false;
-                    ESP_LOGI(TAG, "MPU6050 driver recovered");
+                    ESP_LOGI(TAG, "IMU driver recovered");
                 } else {
-                    ESP_LOGW(TAG, "MPU6050 driver recover failed: %s",
+                    ESP_LOGW(TAG, "IMU driver recover failed: %s",
                              esp_err_to_name(mpu_err));
                 }
                 i2c_guard_give();
             }
         }
         if (s_mpu6050 != NULL) {
-            if (i2c_guard_take("MPU6050 read")) {
+            if (i2c_guard_take("IMU read")) {
                 esp_err_t mpu_err = iot_mpu6050_read(s_mpu6050, &mpu_data);
                 if (mpu_err == ESP_OK) {
                     mpu_ok = true;
                 } else {
-                    ESP_LOGW(TAG, "MPU6050 read failed: %s",
+                    ESP_LOGW(TAG, "IMU read failed: %s",
                              esp_err_to_name(mpu_err));
                     mpu_recover_pending = true;
                 }
@@ -3593,8 +3656,8 @@ static void sensor_task(void *arg)
         }
 #endif
         if (mpu_ok) {
-            // MPU6050 data is read for health monitoring; not reported over ZCL yet.
-            ESP_LOGD(TAG, "MPU6050 accel=(%.2f,%.2f,%.2f)g gyro=(%.1f,%.1f,%.1f)dps",
+            // GY-521 实测为 MPU6500；当前仅用于健康监测，未走 ZCL 上报。
+            ESP_LOGD(TAG, "IMU accel=(%.2f,%.2f,%.2f)g gyro=(%.1f,%.1f,%.1f)dps",
                      mpu_data.accel_x_g, mpu_data.accel_y_g, mpu_data.accel_z_g,
                      mpu_data.gyro_x_dps, mpu_data.gyro_y_dps, mpu_data.gyro_z_dps);
         }
@@ -3699,6 +3762,54 @@ static void sensor_task(void *arg)
             report_flags |= SAMPLE_FLAG_PRESENCE;
         }
 
+        /*
+         * 统一 META 行：seq/uptime 关联本轮全部通道，valid/err_mask 的位序
+         * 见 iot_sample_channel_t；err 是首个失败通道的原因。单位约定：
+         * temp=C、hum=%、lux=lx、pressure=hPa、eco2=ppm、tvoc=ppb、距离=cm。
+         */
+        iot_driver_health_t meta_health;
+        bool meta_health_ok;
+        iot_sample_batch_meta_init(&s_sample_meta, ++s_sample_sequence,
+                                   (uint64_t)esp_timer_get_time());
+
+        meta_health_ok = aht21_health_snapshot(&meta_health);
+        iot_sample_batch_meta_set_channel_from_health(
+            &s_sample_meta, IOT_SAMPLE_CHANNEL_TEMP_HUM, have_temp_hum,
+            meta_health_ok ? &meta_health : NULL);
+
+        meta_health_ok = bh1750_health_snapshot(&meta_health);
+        iot_sample_batch_meta_set_channel_from_health(
+            &s_sample_meta, IOT_SAMPLE_CHANNEL_LUX, have_lux,
+            meta_health_ok ? &meta_health : NULL);
+
+        meta_health_ok = bmp280_health_snapshot(&meta_health);
+        iot_sample_batch_meta_set_channel_from_health(
+            &s_sample_meta, IOT_SAMPLE_CHANNEL_PRESSURE, bmp_ok,
+            meta_health_ok ? &meta_health : NULL);
+
+        meta_health_ok = ens160_health_snapshot(&meta_health);
+        iot_sample_batch_meta_set_channel_from_health(
+            &s_sample_meta, IOT_SAMPLE_CHANNEL_AIR, ens_ok && ens_data.valid,
+            meta_health_ok ? &meta_health : NULL);
+
+        meta_health_ok = mpu6050_health_snapshot(&meta_health);
+        iot_sample_batch_meta_set_channel_from_health(
+            &s_sample_meta, IOT_SAMPLE_CHANNEL_IMU, mpu_ok,
+            meta_health_ok ? &meta_health : NULL);
+
+        meta_health_ok = ld2410c_health_snapshot(&meta_health);
+        iot_sample_batch_meta_set_channel_from_health(
+            &s_sample_meta, IOT_SAMPLE_CHANNEL_RADAR, radar_ok,
+            meta_health_ok ? &meta_health : NULL);
+
+        char meta_json[160];
+        if (iot_sample_batch_meta_format_json(&s_sample_meta, meta_json,
+                                              sizeof(meta_json))) {
+            ESP_LOGI(TAG, "META: %s", meta_json);
+        } else {
+            ESP_LOGW(TAG, "META: format failed (seq=%lu)",
+                     (unsigned long)s_sample_meta.sequence);
+        }
 
         ESP_LOGI(TAG,
                  "DATA: {\"temp\":%.1f,\"hum\":%.1f,\"lux\":%.1f,\"pres\":%.1f,\"eco2\":%u,\"tvoc\":%u,\"addr\":\"0x%04x\","

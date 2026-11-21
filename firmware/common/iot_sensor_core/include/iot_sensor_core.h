@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -31,6 +32,24 @@ typedef struct {
     iot_sensor_error_t error;
 } iot_sensor_sample_meta_t;
 
+/*
+ * 批量样本元数据 v1。
+ *
+ * 位序与 iot_sample_channel_t 一致；valid_mask 表示本轮哪些通道产出了
+ * 有效样本，error_mask 表示哪些通道本轮失败。JSON 中的单位约定：
+ * temp=C、hum=%、lux=lx、pressure=hPa、eco2=ppm、tvoc=ppb、距离=cm。
+ */
+#define IOT_SAMPLE_BATCH_CHANNEL_COUNT 6U
+
+typedef enum {
+    IOT_SAMPLE_CHANNEL_TEMP_HUM = 0,
+    IOT_SAMPLE_CHANNEL_LUX,
+    IOT_SAMPLE_CHANNEL_PRESSURE,
+    IOT_SAMPLE_CHANNEL_AIR,
+    IOT_SAMPLE_CHANNEL_IMU,
+    IOT_SAMPLE_CHANNEL_RADAR,
+} iot_sample_channel_t;
+
 /* 驱动健康快照。所有字段由驱动在读写/恢复路径中维护。 */
 typedef struct {
     bool initialized;
@@ -51,6 +70,14 @@ typedef struct {
     uint64_t last_sample_us;
 } iot_driver_health_t;
 
+typedef struct {
+    uint32_t sequence;
+    uint64_t timestamp_us;
+    uint8_t valid_mask;
+    uint8_t error_mask;
+    iot_sensor_error_t channel_error[IOT_SAMPLE_BATCH_CHANNEL_COUNT];
+} iot_sample_batch_meta_t;
+
 void iot_sensor_health_reset(iot_driver_health_t *health);
 void iot_sensor_health_mark_initialized(iot_driver_health_t *health);
 void iot_sensor_health_mark_deinitialized(iot_driver_health_t *health);
@@ -67,6 +94,35 @@ void iot_sensor_sample_meta_init(iot_sensor_sample_meta_t *meta,
 void iot_sensor_sample_meta_set_valid(iot_sensor_sample_meta_t *meta);
 void iot_sensor_sample_meta_set_error(iot_sensor_sample_meta_t *meta,
                                       iot_sensor_error_t error);
+
+void iot_sample_batch_meta_init(iot_sample_batch_meta_t *meta,
+                                uint32_t sequence, uint64_t timestamp_us);
+
+/*
+ * 记录一个通道。valid=true 时清除该通道错误并置有效位；valid=false 时
+ * 清除有效位并按 error 置错误位。通道越界或 meta 为 NULL 时不做修改。
+ */
+void iot_sample_batch_meta_set_channel(iot_sample_batch_meta_t *meta,
+                                       iot_sample_channel_t channel,
+                                       bool valid,
+                                       iot_sensor_error_t error);
+
+/*
+ * 从驱动健康快照记录通道。valid=true 一律记为 OK；valid=false 时优先
+ * 使用 health->last_error，health 缺失或仍为 OK 时回退到 NOT_INITIALIZED
+ * 或 NOT_READY。
+ */
+void iot_sample_batch_meta_set_channel_from_health(
+    iot_sample_batch_meta_t *meta, iot_sample_channel_t channel, bool valid,
+    const iot_driver_health_t *health);
+
+/*
+ * 输出样本元数据对象 {"v":1,...}，供节点 META 日志或后续 ZCL 透传使用。
+ * 输出缓冲区不足时写空字符串并返回 false；meta 或 out 为 NULL 时返回
+ * false。失败不会产生截断的 JSON。
+ */
+bool iot_sample_batch_meta_format_json(const iot_sample_batch_meta_t *meta,
+                                       char *out, size_t out_size);
 
 const char *iot_sensor_error_to_string(iot_sensor_error_t error);
 

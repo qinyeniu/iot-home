@@ -177,6 +177,98 @@ static void test_recovery_counters(void)
     iot_sensor_health_on_recover_result(NULL, true, 1U);
 }
 
+static void test_batch_metadata(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_driver_health_t health;
+    char json[192];
+
+    iot_sample_batch_meta_init(&meta, 42U, 1234567U);
+    CHECK(meta.sequence == 42U);
+    CHECK(meta.timestamp_us == 1234567U);
+    CHECK(meta.valid_mask == 0U);
+    CHECK(meta.error_mask == 0U);
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        CHECK(meta.channel_error[i] == IOT_SENSOR_OK);
+    }
+
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_TEMP_HUM, true,
+                                      IOT_SENSOR_ERR_BUS);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_LUX, false,
+                                      IOT_SENSOR_ERR_CRC);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_PRESSURE, true,
+                                      IOT_SENSOR_OK);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_AIR, false,
+                                      IOT_SENSOR_ERR_TIMEOUT);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_IMU, true,
+                                      IOT_SENSOR_OK);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_RADAR, true,
+                                      IOT_SENSOR_OK);
+    CHECK(meta.valid_mask == 0x35U);
+    CHECK(meta.error_mask == 0x0AU);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_TEMP_HUM] == IOT_SENSOR_OK);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_LUX] == IOT_SENSOR_ERR_CRC);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] == IOT_SENSOR_ERR_TIMEOUT);
+
+    CHECK(iot_sample_batch_meta_format_json(&meta, json, sizeof(json)));
+    CHECK(strcmp(json,
+                 "{\"v\":1,\"seq\":42,\"up_ms\":1234,\"valid\":53,"
+                 "\"err_mask\":10,\"err\":\"CRC\"}") == 0);
+
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_LUX, true,
+                                      IOT_SENSOR_OK);
+    CHECK(meta.valid_mask == 0x37U);
+    CHECK(meta.error_mask == 0x08U);
+    CHECK(iot_sample_batch_meta_format_json(&meta, json, sizeof(json)));
+    CHECK(strstr(json, "\"err_mask\":8,\"err\":\"TIMEOUT\"") != NULL);
+
+    uint8_t before_valid = meta.valid_mask;
+    uint8_t before_error = meta.error_mask;
+    iot_sample_batch_meta_set_channel(&meta,
+                                      (iot_sample_channel_t)IOT_SAMPLE_BATCH_CHANNEL_COUNT,
+                                      true, IOT_SENSOR_ERR_BUS);
+    CHECK(meta.valid_mask == before_valid);
+    CHECK(meta.error_mask == before_error);
+
+    iot_sensor_health_reset(&health);
+    health.last_error = IOT_SENSOR_ERR_RANGE;
+    iot_sample_batch_meta_set_channel_from_health(
+        &meta, IOT_SAMPLE_CHANNEL_AIR, false, &health);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] == IOT_SENSOR_ERR_RANGE);
+    CHECK((meta.error_mask & (1U << IOT_SAMPLE_CHANNEL_AIR)) != 0);
+
+    iot_sample_batch_meta_set_channel_from_health(
+        &meta, IOT_SAMPLE_CHANNEL_AIR, true, &health);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] == IOT_SENSOR_OK);
+    CHECK((meta.error_mask & (1U << IOT_SAMPLE_CHANNEL_AIR)) == 0);
+
+    iot_sample_batch_meta_set_channel_from_health(
+        &meta, IOT_SAMPLE_CHANNEL_AIR, false, NULL);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] ==
+          IOT_SENSOR_ERR_NOT_INITIALIZED);
+
+    iot_sensor_health_reset(&health);
+    iot_sample_batch_meta_set_channel_from_health(
+        &meta, IOT_SAMPLE_CHANNEL_AIR, false, &health);
+    CHECK(meta.channel_error[IOT_SAMPLE_CHANNEL_AIR] ==
+          IOT_SENSOR_ERR_NOT_READY);
+
+    CHECK(iot_sample_batch_meta_format_json(&meta, json, sizeof(json)));
+    size_t needed = strlen(json) + 1U;
+    CHECK(iot_sample_batch_meta_format_json(&meta, json, needed));
+    CHECK(iot_sample_batch_meta_format_json(&meta, json, needed - 1U) == false);
+    CHECK(json[0] == '\0');
+    CHECK(iot_sample_batch_meta_format_json(&meta, json, 0U) == false);
+    CHECK(iot_sample_batch_meta_format_json(&meta, NULL, sizeof(json)) == false);
+    CHECK(iot_sample_batch_meta_format_json(NULL, json, sizeof(json)) == false);
+
+    iot_sample_batch_meta_init(NULL, 1U, 2U);
+    iot_sample_batch_meta_set_channel(NULL, IOT_SAMPLE_CHANNEL_LUX, true,
+                                      IOT_SENSOR_OK);
+    iot_sample_batch_meta_set_channel_from_health(
+        NULL, IOT_SAMPLE_CHANNEL_LUX, true, NULL);
+}
+
 int main(void)
 {
     test_reset_and_error_strings();
@@ -184,6 +276,7 @@ int main(void)
     test_initialization_and_success();
     test_failure_categories();
     test_recovery_counters();
+    test_batch_metadata();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

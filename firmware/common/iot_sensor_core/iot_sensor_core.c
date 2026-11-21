@@ -1,5 +1,6 @@
 #include "iot_sensor_core.h"
 
+#include <stdio.h>
 #include <string.h>
 
 void iot_sensor_health_reset(iot_driver_health_t *health)
@@ -130,6 +131,94 @@ void iot_sensor_sample_meta_set_error(iot_sensor_sample_meta_t *meta,
     }
     meta->valid = false;
     meta->error = error;
+}
+
+void iot_sample_batch_meta_init(iot_sample_batch_meta_t *meta,
+                                uint32_t sequence, uint64_t timestamp_us)
+{
+    if (meta == NULL) {
+        return;
+    }
+    memset(meta, 0, sizeof(*meta));
+    meta->sequence = sequence;
+    meta->timestamp_us = timestamp_us;
+}
+
+void iot_sample_batch_meta_set_channel(iot_sample_batch_meta_t *meta,
+                                       iot_sample_channel_t channel,
+                                       bool valid,
+                                       iot_sensor_error_t error)
+{
+    if (meta == NULL ||
+        (unsigned)channel >= (unsigned)IOT_SAMPLE_BATCH_CHANNEL_COUNT) {
+        return;
+    }
+
+    uint8_t bit = (uint8_t)(1U << (unsigned)channel);
+    if (valid) {
+        meta->valid_mask |= bit;
+        meta->error_mask &= (uint8_t)~bit;
+        error = IOT_SENSOR_OK;
+    } else {
+        meta->valid_mask &= (uint8_t)~bit;
+        if (error != IOT_SENSOR_OK) {
+            meta->error_mask |= bit;
+        } else {
+            meta->error_mask &= (uint8_t)~bit;
+        }
+    }
+    meta->channel_error[channel] = error;
+}
+
+void iot_sample_batch_meta_set_channel_from_health(
+    iot_sample_batch_meta_t *meta, iot_sample_channel_t channel, bool valid,
+    const iot_driver_health_t *health)
+{
+    iot_sensor_error_t error = IOT_SENSOR_OK;
+    if (!valid) {
+        if (health == NULL) {
+            error = IOT_SENSOR_ERR_NOT_INITIALIZED;
+        } else if (health->last_error != IOT_SENSOR_OK) {
+            error = health->last_error;
+        } else {
+            error = IOT_SENSOR_ERR_NOT_READY;
+        }
+    }
+    iot_sample_batch_meta_set_channel(meta, channel, valid, error);
+}
+
+bool iot_sample_batch_meta_format_json(const iot_sample_batch_meta_t *meta,
+                                       char *out, size_t out_size)
+{
+    if (out == NULL || out_size == 0U) {
+        return false;
+    }
+    out[0] = '\0';
+    if (meta == NULL) {
+        return false;
+    }
+
+    iot_sensor_error_t first_error = IOT_SENSOR_OK;
+    for (size_t i = 0; i < IOT_SAMPLE_BATCH_CHANNEL_COUNT; ++i) {
+        if (meta->channel_error[i] != IOT_SENSOR_OK) {
+            first_error = meta->channel_error[i];
+            break;
+        }
+    }
+
+    int written = snprintf(
+        out, out_size,
+        "{\"v\":1,\"seq\":%lu,\"up_ms\":%llu,\"valid\":%u,"
+        "\"err_mask\":%u,\"err\":\"%s\"}",
+        (unsigned long)meta->sequence,
+        (unsigned long long)(meta->timestamp_us / 1000U),
+        (unsigned)meta->valid_mask, (unsigned)meta->error_mask,
+        iot_sensor_error_to_string(first_error));
+    if (written < 0 || (size_t)written >= out_size) {
+        out[0] = '\0';
+        return false;
+    }
+    return true;
 }
 
 const char *iot_sensor_error_to_string(iot_sensor_error_t error)

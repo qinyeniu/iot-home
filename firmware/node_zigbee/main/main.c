@@ -127,6 +127,8 @@
 #define ZCL_TYPE_8BIT_BITMAP              0x18
 #define ZCL_TYPE_UNSIGNED_8BIT             0x20
 #define ZCL_TYPE_UNSIGNED_16BIT            0x21
+#define ZCL_TYPE_UNSIGNED_24BIT            0x22
+#define ZCL_TYPE_UNSIGNED_64BIT            0x27
 #define ZCL_TYPE_SIGNED_16BIT              0x29
 #define ZCL_TYPE_SINGLE_PRECISION          0x39
 
@@ -140,6 +142,12 @@
 #define RADAR_ATTR_STATIC_DIST_ID  0x0003
 #define RADAR_ATTR_STATIC_ENERGY_ID 0x0004
 #define RADAR_ATTR_DETECT_DIST_ID  0x0005
+// Private cluster carrying the binary sample metadata frame (v1).
+#define META_CLUSTER_ID            0xFC13
+#define META_ATTR_WORD0_ID         0x0000
+#define META_ATTR_WORD1_ID         0x0001
+#define META_ATTR_TAIL_ID          0x0002
+#define META_REPORT_INTERVAL_MS    60000U
 #define RF_PACKET_MAGIC0       0x52  // 'R'
 #define RF_PACKET_MAGIC1       0x46  // 'F'
 #define RF_PACKET_VERSION      2
@@ -456,6 +464,7 @@ typedef enum {
 
 static sensor_sample_t s_last_sample = {0};
 static iot_sample_batch_meta_t s_sample_meta;
+static uint32_t s_meta_report_failures;
 static uint32_t s_sample_sequence = 0;
 
 static portMUX_TYPE s_report_state_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -1455,6 +1464,19 @@ static esp_zb_ep_list_t *create_sensor_ep(void)
     esp_zb_custom_cluster_add_custom_attr(radar_attr_list, RADAR_ATTR_DETECT_DIST_ID,
         ESP_ZB_ZCL_ATTR_TYPE_U16, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &radar_dist_default);
     esp_zb_cluster_list_add_custom_cluster(clusters, radar_attr_list,
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    // Private manufacturer-range cluster for the sample metadata frame (0xFC13).
+    // Fixed-size numeric attributes avoid ZCL variable-length string semantics.
+    uint64_t meta_word_default = 0;
+    uint32_t meta_tail_default = 0;
+    esp_zb_attribute_list_t *meta_attr_list = esp_zb_zcl_attr_list_create(META_CLUSTER_ID);
+    esp_zb_custom_cluster_add_custom_attr(meta_attr_list, META_ATTR_WORD0_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U64, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &meta_word_default);
+    esp_zb_custom_cluster_add_custom_attr(meta_attr_list, META_ATTR_WORD1_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U64, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &meta_word_default);
+    esp_zb_custom_cluster_add_custom_attr(meta_attr_list, META_ATTR_TAIL_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U24, ESP_ZB_ZCL_ATTR_ACCESS_READ_ONLY, &meta_tail_default);
+    esp_zb_cluster_list_add_custom_cluster(clusters, meta_attr_list,
         ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
     // On/Off server cluster drives the co-located relay; off until commanded.
     esp_zb_on_off_cluster_cfg_t onoff_cfg = { .on_off = false };
@@ -2907,6 +2929,12 @@ static void report_window_close(void)
 // request uses APS acknowledgement and invokes aps_data_confirm_cb().
 static uint8_t zcl_attr_type_for(uint16_t cluster_id, uint16_t attr_id)
 {
+    if (cluster_id == META_CLUSTER_ID) {
+        if (attr_id == META_ATTR_TAIL_ID) {
+            return ZCL_TYPE_UNSIGNED_24BIT;
+        }
+        return ZCL_TYPE_UNSIGNED_64BIT;
+    }
     if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT ||
         cluster_id == ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT) {
         return ZCL_TYPE_SIGNED_16BIT;
@@ -2931,6 +2959,12 @@ static uint8_t zcl_attr_type_for(uint16_t cluster_id, uint16_t attr_id)
 }
 static size_t zcl_attr_size_for(uint16_t cluster_id, uint16_t attr_id)
 {
+    if (cluster_id == META_CLUSTER_ID) {
+        if (attr_id == META_ATTR_TAIL_ID) {
+            return 3U;
+        }
+        return sizeof(uint64_t);
+    }
     if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_CARBON_DIOXIDE_MEASUREMENT) {
         return sizeof(float);
     }
@@ -2959,7 +2993,7 @@ static esp_err_t report_one_attribute(uint16_t cluster_id,
     if (!zcl_report_sequence_allocate(&report_sequence)) {
         return ESP_ERR_INVALID_STATE;
     }
-    uint8_t asdu[3 + 2 + 1 + 4] = {
+    uint8_t asdu[3 + 2 + 1 + 8] = {
         ZCL_FRAME_REPORT_SERVER_TO_CLIENT,
         report_sequence,
         ZCL_CMD_REPORT_ATTRIBUTES,
@@ -2968,6 +3002,9 @@ static esp_err_t report_one_attribute(uint16_t cluster_id,
         attr_type,
         0, 0, 0, 0,
     };
+    if (value_size > sizeof(asdu) - 6U) {
+        return ESP_ERR_INVALID_ARG;
+    }
     memcpy(&asdu[6], value, value_size);
 
     esp_zb_apsde_data_req_t req = {
@@ -3033,6 +3070,52 @@ static bool report_one_attribute_with_retry(uint16_t cluster_id,
 
     s_report_items_failed++;
     return false;
+}
+
+/*
+ * 每 60 s 最多上报一次样本元数据帧，避免给边缘链路增加额外 APS 负载。
+ * 三个属性都是定长数值类型；任一属性失败都记一次告警，不伪装成成功。
+ */
+static void report_sample_meta_if_due(void)
+{
+    static uint32_t last_ms;
+    static uint32_t last_sequence = UINT32_MAX;
+
+    if (last_sequence == s_sample_meta.sequence) {
+        return;
+    }
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (last_ms != 0U &&
+        (uint32_t)(now_ms - last_ms) < META_REPORT_INTERVAL_MS) {
+        return;
+    }
+    last_ms = now_ms;
+    last_sequence = s_sample_meta.sequence;
+
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+    iot_sample_frame_parts_t parts;
+    if (!iot_sample_frame_encode(&s_sample_meta, frame, sizeof(frame))) {
+        ESP_LOGW(TAG, "META_REPORT: encode failed seq=%lu",
+                 (unsigned long)s_sample_meta.sequence);
+        return;
+    }
+    iot_sample_frame_to_parts(frame, &parts);
+
+    bool ok = report_one_attribute_with_retry(
+        META_CLUSTER_ID, META_ATTR_WORD0_ID, &parts.word[0], "meta_w0");
+    vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    ok &= report_one_attribute_with_retry(
+        META_CLUSTER_ID, META_ATTR_WORD1_ID, &parts.word[1], "meta_w1");
+    vTaskDelay(pdMS_TO_TICKS(REPORT_GAP_MS));
+    ok &= report_one_attribute_with_retry(
+        META_CLUSTER_ID, META_ATTR_TAIL_ID, &parts.tail, "meta_tail");
+
+    if (!ok) {
+        s_meta_report_failures++;
+        ESP_LOGW(TAG, "META_REPORT: failed seq=%lu failures=%lu",
+                 (unsigned long)s_sample_meta.sequence,
+                 (unsigned long)s_meta_report_failures);
+    }
 }
 
 static bool send_sensor_reports(uint8_t flags, const char *reason)
@@ -3854,6 +3937,7 @@ static void sensor_task(void *arg)
             continue;
         }
 
+        report_sample_meta_if_due();
         bool queued = send_sensor_reports(report_flags, "sample");
         log_report_stats(xTaskGetTickCount());
 

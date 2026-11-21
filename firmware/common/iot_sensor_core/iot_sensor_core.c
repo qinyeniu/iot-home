@@ -361,6 +361,44 @@ bool iot_sample_frame_decode(const uint8_t *frame, size_t frame_size,
     return true;
 }
 
+void iot_sample_frame_to_parts(const uint8_t *frame,
+                               iot_sample_frame_parts_t *parts)
+{
+    if (frame == NULL || parts == NULL) {
+        return;
+    }
+    memset(parts, 0, sizeof(*parts));
+    parts->word[0] = (uint64_t)iot_sample_get_u32(&frame[0]) |
+                     ((uint64_t)iot_sample_get_u32(&frame[4]) << 32);
+    parts->word[1] = (uint64_t)iot_sample_get_u32(&frame[8]) |
+                     ((uint64_t)iot_sample_get_u32(&frame[12]) << 32);
+    parts->tail = (uint32_t)frame[16] | ((uint32_t)frame[17] << 8) |
+                  ((uint32_t)frame[18] << 16);
+}
+
+bool iot_sample_frame_from_parts(const iot_sample_frame_parts_t *parts,
+                                 uint8_t *out, size_t out_size)
+{
+    if (out != NULL && out_size > 0U) {
+        memset(out, 0, out_size);
+    }
+    if (parts == NULL || out == NULL || out_size < IOT_SAMPLE_FRAME_SIZE) {
+        return false;
+    }
+    if (parts->tail > 0xFFFFFFU) {
+        return false;
+    }
+
+    iot_sample_put_u32(&out[0], (uint32_t)(parts->word[0] & 0xFFFFFFFFU));
+    iot_sample_put_u32(&out[4], (uint32_t)(parts->word[0] >> 32));
+    iot_sample_put_u32(&out[8], (uint32_t)(parts->word[1] & 0xFFFFFFFFU));
+    iot_sample_put_u32(&out[12], (uint32_t)(parts->word[1] >> 32));
+    out[16] = (uint8_t)(parts->tail & 0xFFU);
+    out[17] = (uint8_t)((parts->tail >> 8) & 0xFFU);
+    out[18] = (uint8_t)((parts->tail >> 16) & 0xFFU);
+    return true;
+}
+
 const char *iot_sensor_error_to_string(iot_sensor_error_t error)
 {
     switch (error) {

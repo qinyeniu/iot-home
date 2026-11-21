@@ -476,6 +476,43 @@ static void test_sample_frame_timestamp_truncation(void)
     CHECK(decoded.timestamp_us == 0U);
 }
 
+static void test_sample_frame_parts(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_sample_batch_meta_t decoded;
+    iot_sample_frame_parts_t parts;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+    uint8_t joined[IOT_SAMPLE_FRAME_SIZE];
+
+    iot_sample_batch_meta_init(&meta, 0xDEADBEEFU, 1234567000U);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_LUX, false,
+                                      IOT_SENSOR_ERR_TIMEOUT);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_RADAR, true,
+                                      IOT_SENSOR_OK);
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+
+    iot_sample_frame_to_parts(NULL, &parts);
+    iot_sample_frame_to_parts(frame, NULL);
+
+    iot_sample_frame_to_parts(frame, &parts);
+    CHECK(iot_sample_frame_from_parts(&parts, joined, sizeof(joined)));
+    CHECK(memcmp(frame, joined, sizeof(frame)) == 0);
+    CHECK(iot_sample_frame_decode(joined, sizeof(joined), &decoded));
+    CHECK(decoded.sequence == 0xDEADBEEFU);
+    CHECK(decoded.timestamp_us == 1234567000U);
+    CHECK(decoded.error_mask == 0x02U);
+
+    parts.tail = 0x01000000U;
+    memset(joined, 0xAA, sizeof(joined));
+    CHECK(iot_sample_frame_from_parts(&parts, joined, sizeof(joined)) == false);
+    CHECK(joined[0] == 0U);
+
+    CHECK(iot_sample_frame_from_parts(NULL, joined, sizeof(joined)) == false);
+    CHECK(iot_sample_frame_from_parts(&parts, NULL, sizeof(joined)) == false);
+    CHECK(iot_sample_frame_from_parts(&parts, joined,
+                                      IOT_SAMPLE_FRAME_SIZE - 1U) == false);
+}
+
 int main(void)
 {
     test_reset_and_error_strings();
@@ -489,6 +526,7 @@ int main(void)
     test_sample_frame_encode_rejects();
     test_sample_frame_decode_rejects();
     test_sample_frame_timestamp_truncation();
+    test_sample_frame_parts();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

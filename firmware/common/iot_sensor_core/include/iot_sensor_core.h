@@ -153,6 +153,26 @@ bool iot_sample_frame_encode(const iot_sample_batch_meta_t *meta,
 bool iot_sample_frame_decode(const uint8_t *frame, size_t frame_size,
                              iot_sample_batch_meta_t *out);
 
+/*
+ * 定长帧的三段表示，便于映射到 ZCL 的 U64/U64/U24 属性：
+ *   word[0] = 帧字节 [0..7]
+ *   word[1] = 帧字节 [8..15]
+ *   tail    = 帧字节 [16..18]，只用低 24 位
+ *
+ * 转换按小端解释字节，与 ZCL 数值属性的线格式一致。网关可用
+ * iot_sample_frame_from_parts() 重组后交给 iot_sample_frame_decode()。
+ * from_parts 拒绝 tail 超出 24 位，失败时清零输出。
+ */
+typedef struct {
+    uint64_t word[2];
+    uint32_t tail;
+} iot_sample_frame_parts_t;
+
+void iot_sample_frame_to_parts(const uint8_t *frame,
+                               iot_sample_frame_parts_t *parts);
+bool iot_sample_frame_from_parts(const iot_sample_frame_parts_t *parts,
+                                 uint8_t *out, size_t out_size);
+
 const char *iot_sensor_error_to_string(iot_sensor_error_t error);
 
 #ifdef __cplusplus

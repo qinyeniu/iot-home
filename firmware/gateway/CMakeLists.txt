@@ -11,6 +11,7 @@ endif()
 # Shared productization components.
 list(APPEND EXTRA_COMPONENT_DIRS "../common/iot_product_config"
                              "../common/iot_driver_base"
+                             "../common/iot_sensor_core"
                              "../common/iot_ssd1306"
                              "../common/iot_wifi_sta"
                              "../common/iot_wifi_connection"

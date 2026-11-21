@@ -399,6 +399,52 @@ bool iot_sample_frame_from_parts(const iot_sample_frame_parts_t *parts,
     return true;
 }
 
+void iot_sample_frame_accum_reset(iot_sample_frame_accum_t *accum)
+{
+    if (accum == NULL) {
+        return;
+    }
+    memset(accum, 0, sizeof(*accum));
+}
+
+bool iot_sample_frame_accum_add(iot_sample_frame_accum_t *accum, uint8_t part,
+                                const uint8_t *data, size_t len)
+{
+    if (accum == NULL || data == NULL || part > 2U) {
+        return false;
+    }
+    switch (part) {
+    case 0:
+        if (len != 8U) {
+            return false;
+        }
+        accum->parts.word[0] = (uint64_t)iot_sample_get_u32(&data[0]) |
+                               ((uint64_t)iot_sample_get_u32(&data[4]) << 32);
+        break;
+    case 1:
+        if (len != 8U) {
+            return false;
+        }
+        accum->parts.word[1] = (uint64_t)iot_sample_get_u32(&data[0]) |
+                               ((uint64_t)iot_sample_get_u32(&data[4]) << 32);
+        break;
+    default:
+        if (len != 3U) {
+            return false;
+        }
+        accum->parts.tail = (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+                            ((uint32_t)data[2] << 16);
+        break;
+    }
+    accum->seen_mask |= (uint8_t)(1U << part);
+    return true;
+}
+
+bool iot_sample_frame_accum_complete(const iot_sample_frame_accum_t *accum)
+{
+    return accum != NULL && accum->seen_mask == IOT_SAMPLE_FRAME_SEEN_ALL;
+}
+
 const char *iot_sensor_error_to_string(iot_sensor_error_t error)
 {
     switch (error) {

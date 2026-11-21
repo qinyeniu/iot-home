@@ -513,6 +513,52 @@ static void test_sample_frame_parts(void)
                                       IOT_SAMPLE_FRAME_SIZE - 1U) == false);
 }
 
+static void test_sample_frame_accumulator(void)
+{
+    iot_sample_batch_meta_t meta;
+    iot_sample_frame_parts_t parts;
+    iot_sample_frame_accum_t accum;
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+    uint8_t joined[IOT_SAMPLE_FRAME_SIZE];
+    const uint8_t *word0 = &frame[0];
+    const uint8_t *word1 = &frame[8];
+    const uint8_t *tail = &frame[16];
+
+    iot_sample_batch_meta_init(&meta, 77U, 9000000U);
+    iot_sample_batch_meta_set_channel(&meta, IOT_SAMPLE_CHANNEL_IMU, false,
+                                      IOT_SENSOR_ERR_BUS);
+    CHECK(iot_sample_frame_encode(&meta, frame, sizeof(frame)));
+    iot_sample_frame_to_parts(frame, &parts);
+
+    iot_sample_frame_accum_reset(NULL);
+    iot_sample_frame_accum_reset(&accum);
+    CHECK(iot_sample_frame_accum_complete(&accum) == false);
+    CHECK(iot_sample_frame_accum_complete(NULL) == false);
+
+    CHECK(iot_sample_frame_accum_add(&accum, 1U, word1, 8U));
+    CHECK(iot_sample_frame_accum_complete(&accum) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 0U, word0, 8U));
+    CHECK(iot_sample_frame_accum_complete(&accum) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 2U, tail, 3U));
+    CHECK(iot_sample_frame_accum_complete(&accum));
+
+    CHECK(iot_sample_frame_from_parts(&accum.parts, joined, sizeof(joined)));
+    CHECK(memcmp(frame, joined, sizeof(frame)) == 0);
+
+    CHECK(iot_sample_frame_accum_add(&accum, 2U, tail, 3U));
+    CHECK(iot_sample_frame_accum_complete(&accum));
+
+    iot_sample_frame_accum_reset(&accum);
+    CHECK(iot_sample_frame_accum_complete(&accum) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 0U, word0, 7U) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 1U, word1, 9U) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 2U, tail, 2U) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 3U, tail, 3U) == false);
+    CHECK(iot_sample_frame_accum_add(NULL, 0U, word0, 8U) == false);
+    CHECK(iot_sample_frame_accum_add(&accum, 0U, NULL, 8U) == false);
+    CHECK(iot_sample_frame_accum_complete(&accum) == false);
+}
+
 int main(void)
 {
     test_reset_and_error_strings();
@@ -527,6 +573,7 @@ int main(void)
     test_sample_frame_decode_rejects();
     test_sample_frame_timestamp_truncation();
     test_sample_frame_parts();
+    test_sample_frame_accumulator();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

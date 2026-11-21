@@ -59,6 +59,7 @@
 #include "local_control.h"
 #include "led_strip_encoder.h"
 #include "iot_zb_node_model.h"
+#include "iot_sensor_core.h"
 #include "iot_provisioning_wifi_owner.h"
 #include "iot_rule_engine.h"
 #include "cJSON.h"
@@ -92,6 +93,12 @@
 #define RADAR_ATTR_STATIC_DIST_ID      0x0003
 #define RADAR_ATTR_STATIC_ENERGY_ID    0x0004
 #define RADAR_ATTR_DETECT_DIST_ID      0x0005
+
+/* Custom sample metadata cluster (node side uses the same 0xFC13). */
+#define META_CLUSTER_ID                0xFC13
+#define META_ATTR_WORD0_ID             0x0000
+#define META_ATTR_WORD1_ID             0x0001
+#define META_ATTR_TAIL_ID              0x0002
 
 #define I2C_SDA_PIN             2
 #define I2C_SCL_PIN             3
@@ -327,6 +334,8 @@ typedef struct {
     uint16_t cluster;
     uint16_t raw;
     uint16_t attr_id;   /* ZCL attribute id for multi-attribute clusters */
+    uint8_t data[8];    /* raw attribute bytes for variable-width clusters */
+    uint8_t data_len;
     uint8_t ieee[8];
     uint8_t signal;
     uint8_t value;
@@ -870,6 +879,24 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
         default:
             return ESP_OK;
         }
+        break;
+    }
+    case META_CLUSTER_ID: {
+        /* Sample metadata frame arrives as three fixed-width attributes. */
+        size_t expected;
+        if (m->attribute.id == META_ATTR_TAIL_ID) {
+            expected = 3U;
+        } else if (m->attribute.id == META_ATTR_WORD0_ID ||
+                   m->attribute.id == META_ATTR_WORD1_ID) {
+            expected = 8U;
+        } else {
+            return ESP_OK;
+        }
+        if (m->attribute.data.size != expected) {
+            return ESP_OK;
+        }
+        event.data_len = (uint8_t)expected;
+        memcpy(event.data, v, expected);
         break;
     }
     default:
@@ -2798,6 +2825,113 @@ static bool zb_radar_accum_add(uint16_t addr, uint16_t attr_id, uint16_t raw, ui
     return true;
 }
 
+/* Per-node accumulator for the 0xFC13 sample metadata frame. The node sends
+ * U64/U64/U24 as three separate reports; a frame is complete only when all
+ * three arrive inside the window. Duplicate attributes overwrite in place. */
+typedef struct {
+    uint16_t addr;
+    bool used;
+    uint32_t first_seen_ms;
+    iot_sample_frame_accum_t accum;
+} zb_meta_accum_t;
+
+#define META_ACCUM_MAX_NODES        8
+#define META_ACCUM_TIMEOUT_MS       5000
+
+static zb_meta_accum_t s_meta_accum[META_ACCUM_MAX_NODES];
+static uint32_t s_meta_frames_ok;
+static uint32_t s_meta_frames_bad;
+
+static void zb_meta_accum_reset(zb_meta_accum_t *slot)
+{
+    memset(slot, 0, sizeof(*slot));
+}
+
+static zb_meta_accum_t *zb_meta_accum_acquire(uint16_t addr, uint32_t now_ms)
+{
+    zb_meta_accum_t *free_slot = NULL;
+    zb_meta_accum_t *oldest = NULL;
+
+    for (size_t i = 0; i < META_ACCUM_MAX_NODES; ++i) {
+        zb_meta_accum_t *slot = &s_meta_accum[i];
+        if (slot->used && slot->addr == addr) {
+            if ((uint32_t)(now_ms - slot->first_seen_ms) >=
+                META_ACCUM_TIMEOUT_MS) {
+                ESP_LOGW(TAG, "meta accum timeout node=0x%04x mask=0x%02x",
+                         slot->addr, slot->accum.seen_mask);
+                zb_meta_accum_reset(slot);
+                slot->used = true;
+                slot->addr = addr;
+                slot->first_seen_ms = now_ms;
+            }
+            return slot;
+        }
+        if (!slot->used && free_slot == NULL) {
+            free_slot = slot;
+        }
+        if (slot->used &&
+            (oldest == NULL ||
+             (int32_t)(slot->first_seen_ms - oldest->first_seen_ms) < 0)) {
+            oldest = slot;
+        }
+    }
+
+    zb_meta_accum_t *slot = free_slot != NULL ? free_slot : oldest;
+    if (slot == NULL) {
+        return NULL;
+    }
+    zb_meta_accum_reset(slot);
+    slot->used = true;
+    slot->addr = addr;
+    slot->first_seen_ms = now_ms;
+    return slot;
+}
+
+/* Returns 1 for a decoded frame, 0 while incomplete/dropped, -1 for a complete
+ * but invalid frame. Invalid frames are logged by the caller. */
+static int zb_meta_accum_add(uint16_t addr, uint16_t attr_id,
+                             const uint8_t *data, uint8_t len, uint32_t now_ms,
+                             iot_sample_batch_meta_t *out)
+{
+    uint8_t part;
+
+    if (data == NULL || out == NULL || len == 0U) {
+        return 0;
+    }
+    if (attr_id == META_ATTR_WORD0_ID) {
+        part = 0;
+    } else if (attr_id == META_ATTR_WORD1_ID) {
+        part = 1;
+    } else if (attr_id == META_ATTR_TAIL_ID) {
+        part = 2;
+    } else {
+        return 0;
+    }
+
+    zb_meta_accum_t *slot = zb_meta_accum_acquire(addr, now_ms);
+    if (slot == NULL) {
+        return 0;
+    }
+    if (!iot_sample_frame_accum_add(&slot->accum, part, data, len)) {
+        return 0;
+    }
+    if (!iot_sample_frame_accum_complete(&slot->accum)) {
+        return 0;
+    }
+
+    uint8_t frame[IOT_SAMPLE_FRAME_SIZE];
+    bool ok = iot_sample_frame_from_parts(&slot->accum.parts, frame,
+                                          sizeof(frame)) &&
+              iot_sample_frame_decode(frame, sizeof(frame), out);
+    zb_meta_accum_reset(slot);
+    if (!ok) {
+        s_meta_frames_bad++;
+        return -1;
+    }
+    s_meta_frames_ok++;
+    return 1;
+}
+
 static void zb_handle_report_event(const zb_app_event_t *event)
 {
     iot_zb_node_result_t model_result = {0};
@@ -2827,6 +2961,31 @@ static void zb_handle_report_event(const zb_app_event_t *event)
         field_mask = IOT_ZB_MASK_TVOC;
     } else if (event->cluster == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF) {
         onoff_event = true;
+    } else if (event->cluster == META_CLUSTER_ID) {
+        iot_sample_batch_meta_t meta;
+        int status = zb_meta_accum_add(event->addr, event->attr_id,
+                                       event->data, event->data_len, now_ms,
+                                       &meta);
+        if (status < 0) {
+            ESP_LOGW(TAG, "META_RX: invalid frame node=0x%04x bad=%lu",
+                     event->addr, (unsigned long)s_meta_frames_bad);
+            return;
+        }
+        if (status == 0) {
+            return;
+        }
+        char meta_json[160];
+        if (iot_sample_batch_meta_format_json(&meta, meta_json,
+                                              sizeof(meta_json))) {
+            ESP_LOGI(TAG, "META_RX: node=0x%04x %s ok=%lu",
+                     event->addr, meta_json,
+                     (unsigned long)s_meta_frames_ok);
+        } else {
+            ESP_LOGW(TAG, "META_RX: json format failed node=0x%04x seq=%lu",
+                     event->addr, (unsigned long)meta.sequence);
+        }
+        s_zb_report_events++;
+        return;
     } else if (event->cluster == RADAR_CLUSTER_ID) {
         /* Radar attributes arrive one at a time; accumulate until complete. */
         iot_zb_radar_sample_t sample;

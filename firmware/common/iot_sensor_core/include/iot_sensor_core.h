@@ -173,6 +173,23 @@ void iot_sample_frame_to_parts(const uint8_t *frame,
 bool iot_sample_frame_from_parts(const iot_sample_frame_parts_t *parts,
                                  uint8_t *out, size_t out_size);
 
+/*
+ * 三段属性聚合器：网关按到达顺序累积 U64/U64/U24，重复属性覆盖旧值。
+ * 只有三段都到齐才 complete；单段长度错误、part 越界或参数非法返回
+ * false 且不置位，避免错误长度污染已收到的段。
+ */
+#define IOT_SAMPLE_FRAME_SEEN_ALL 0x07U
+
+typedef struct {
+    uint8_t seen_mask;
+    iot_sample_frame_parts_t parts;
+} iot_sample_frame_accum_t;
+
+void iot_sample_frame_accum_reset(iot_sample_frame_accum_t *accum);
+bool iot_sample_frame_accum_add(iot_sample_frame_accum_t *accum, uint8_t part,
+                                const uint8_t *data, size_t len);
+bool iot_sample_frame_accum_complete(const iot_sample_frame_accum_t *accum);
+
 const char *iot_sensor_error_to_string(iot_sensor_error_t error);
 
 #ifdef __cplusplus

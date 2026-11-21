@@ -23,12 +23,14 @@
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_zigbee_core.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ha/esp_zigbee_ha_standard.h"
 #include "iot_actuator_buzzer.h"
+#include "iot_actuator_core.h"
 #include "iot_actuator_fan.h"
 #include "iot_actuator_relay.h"
 #include "iot_actuator_servo.h"
@@ -65,6 +67,8 @@ static SemaphoreHandle_t s_actuator_lock;
 static bool s_relay_last_accepted_on;
 static volatile bool s_join_settled;
 static volatile bool s_rejoin_pending;
+static uint32_t s_snapshot_sequence;
+static uint64_t s_last_snapshot_ms;
 
 static bool short_address_is_usable(uint16_t short_addr)
 {
@@ -160,6 +164,86 @@ static void log_ws2812_state_locked(void)
              (unsigned long)state.sequence);
 }
 
+static void log_actuator_snapshot_locked(void)
+{
+    iot_actuator_snapshot_t snapshot = {0};
+    snapshot.sequence = ++s_snapshot_sequence;
+    snapshot.timestamp_us = (uint64_t)esp_timer_get_time();
+    s_last_snapshot_ms = snapshot.timestamp_us / 1000U;
+
+    iot_relay_state_t relay;
+    if (s_relay != NULL && iot_relay_get_state(s_relay, &relay) == ESP_OK) {
+        snapshot.relay.available = true;
+        snapshot.relay.commanded_on = relay.commanded_on;
+        snapshot.relay.accepted_on = relay.accepted_on;
+        snapshot.relay.confirmed_on = relay.confirmed_on;
+        snapshot.relay.confirmation_supported = relay.confirmation_supported;
+        snapshot.relay.switch_count = relay.switch_count;
+        snapshot.relay.sequence = relay.sequence;
+    }
+
+    iot_buzzer_state_t buzzer;
+    if (s_buzzer != NULL &&
+        iot_buzzer_get_state(s_buzzer, &buzzer) == ESP_OK) {
+        snapshot.buzzer.available = true;
+        snapshot.buzzer.commanded_on = buzzer.commanded_on;
+        snapshot.buzzer.accepted_on = buzzer.accepted_on;
+        snapshot.buzzer.confirmed_on = buzzer.confirmed_on;
+        snapshot.buzzer.confirmation_supported =
+            buzzer.confirmation_supported;
+        snapshot.buzzer.remaining_ms = buzzer.remaining_ms;
+        snapshot.buzzer.auto_off_count = buzzer.auto_off_count;
+        snapshot.buzzer.sequence = buzzer.sequence;
+    }
+
+    iot_fan_state_t fan;
+    if (s_fan != NULL && iot_fan_get_state(s_fan, &fan) == ESP_OK) {
+        snapshot.fan.available = true;
+        snapshot.fan.commanded_mode = (uint8_t)fan.commanded_mode;
+        snapshot.fan.active_mode = (uint8_t)fan.active_mode;
+        snapshot.fan.pending = fan.pending;
+        snapshot.fan.accepted = fan.accepted;
+        snapshot.fan.confirmed = fan.confirmed;
+        snapshot.fan.confirmation_supported = fan.confirmation_supported;
+        snapshot.fan.transition_count = fan.transition_count;
+        snapshot.fan.sequence = fan.sequence;
+    }
+
+    iot_servo_state_t servo;
+    if (s_servo != NULL && iot_servo_get_state(s_servo, &servo) == ESP_OK) {
+        snapshot.servo.available = true;
+        snapshot.servo.commanded_pulse_us = servo.commanded_pulse_us;
+        snapshot.servo.applied_pulse_us = servo.applied_pulse_us;
+        snapshot.servo.safe_pulse_us = servo.safe_pulse_us;
+        snapshot.servo.accepted = servo.accepted;
+        snapshot.servo.confirmed = servo.confirmed;
+        snapshot.servo.confirmation_supported = servo.confirmation_supported;
+        snapshot.servo.move_count = servo.move_count;
+        snapshot.servo.sequence = servo.sequence;
+    }
+
+    iot_ws2812_state_t ws2812;
+    if (s_ws2812 != NULL &&
+        iot_ws2812_get_state(s_ws2812, &ws2812) == ESP_OK) {
+        snapshot.ws2812.available = true;
+        snapshot.ws2812.commanded_rgb = ws2812.commanded_rgb;
+        snapshot.ws2812.applied_rgb = ws2812.applied_rgb;
+        snapshot.ws2812.accepted = ws2812.accepted;
+        snapshot.ws2812.confirmed = ws2812.confirmed;
+        snapshot.ws2812.confirmation_supported = ws2812.confirmation_supported;
+        snapshot.ws2812.frame_count = ws2812.frame_count;
+        snapshot.ws2812.sequence = ws2812.sequence;
+    }
+
+    char json[640];
+    if (iot_actuator_snapshot_format_json(&snapshot, json, sizeof(json))) {
+        ESP_LOGI(TAG, "ACT_STATE: %s", json);
+    } else {
+        ESP_LOGW(TAG, "ACT_STATE: format failed (seq=%lu)",
+                 (unsigned long)snapshot.sequence);
+    }
+}
+
 static esp_err_t apply_relay_locked(bool on)
 {
     esp_err_t err = iot_relay_set(s_relay, on);
@@ -167,6 +251,7 @@ static esp_err_t apply_relay_locked(bool on)
         s_relay_last_accepted_on = on;
     }
     log_relay_state_locked();
+    log_actuator_snapshot_locked();
     return err;
 }
 
@@ -192,18 +277,22 @@ static esp_err_t apply_command(const iot_node_command_t *command)
     case IOT_NODE_COMMAND_TARGET_BUZZER:
         err = iot_buzzer_set(s_buzzer, command->value != 0U);
         log_buzzer_state_locked();
+        log_actuator_snapshot_locked();
         break;
     case IOT_NODE_COMMAND_TARGET_FAN:
         err = iot_fan_set_mode(s_fan, (iot_fan_mode_t)command->value);
         log_fan_state_locked();
+        log_actuator_snapshot_locked();
         break;
     case IOT_NODE_COMMAND_TARGET_SERVO:
         err = iot_servo_set_pulse_us(s_servo, command->pulse_us);
         log_servo_state_locked();
+        log_actuator_snapshot_locked();
         break;
     case IOT_NODE_COMMAND_TARGET_WS2812:
         err = iot_ws2812_set_rgb(s_ws2812, command->rgb);
         log_ws2812_state_locked();
+        log_actuator_snapshot_locked();
         break;
     case IOT_NODE_COMMAND_TARGET_AUDIO:
         err = ESP_ERR_NOT_SUPPORTED;
@@ -318,6 +407,13 @@ static void actuator_tick_task(void *arg)
             }
         } else {
             error_log_count = 0U;
+        }
+
+        uint64_t now_ms = (uint64_t)(esp_timer_get_time() / 1000);
+        if (now_ms - s_last_snapshot_ms >= 60000U &&
+            actuator_lock(pdMS_TO_TICKS(ACTUATOR_LOCK_TIMEOUT_MS))) {
+            log_actuator_snapshot_locked();
+            actuator_unlock();
         }
     }
 }
@@ -591,6 +687,10 @@ void app_main(void)
     init_actuators();
     ESP_LOGI(TAG,
              "started in safe defaults: relay OFF, buzzer OFF, fan STOP, servo 1500us, RGB black");
+    if (actuator_lock(pdMS_TO_TICKS(ACTUATOR_LOCK_TIMEOUT_MS))) {
+        log_actuator_snapshot_locked();
+        actuator_unlock();
+    }
 
     ESP_ERROR_CHECK(xTaskCreate(zigbee_task, "zb_control", 8192, NULL, 5,
                                 NULL) == pdPASS

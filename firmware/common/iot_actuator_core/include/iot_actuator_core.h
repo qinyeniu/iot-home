@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -66,6 +67,83 @@ void iot_actuator_command_state_reset(iot_actuator_command_state_t *state);
 void iot_actuator_command_state_set(iot_actuator_command_state_t *state,
                                     bool commanded, bool accepted,
                                     uint64_t now_us);
+
+/*
+ * 节点 B 执行器快照 v1。available=false 表示读取状态失败，其余字段保持 0。
+ * fan 的 cmd/act 取值与 iot_fan_mode_t 一致：0=stop、1=forward、2=reverse。
+ */
+typedef struct {
+    bool available;
+    bool commanded_on;
+    bool accepted_on;
+    bool confirmed_on;
+    bool confirmation_supported;
+    uint32_t switch_count;
+    uint32_t sequence;
+} iot_actuator_snapshot_relay_t;
+
+typedef struct {
+    bool available;
+    bool commanded_on;
+    bool accepted_on;
+    bool confirmed_on;
+    bool confirmation_supported;
+    uint32_t remaining_ms;
+    uint32_t auto_off_count;
+    uint32_t sequence;
+} iot_actuator_snapshot_buzzer_t;
+
+typedef struct {
+    bool available;
+    uint8_t commanded_mode;
+    uint8_t active_mode;
+    bool pending;
+    bool accepted;
+    bool confirmed;
+    bool confirmation_supported;
+    uint32_t transition_count;
+    uint32_t sequence;
+} iot_actuator_snapshot_fan_t;
+
+typedef struct {
+    bool available;
+    uint16_t commanded_pulse_us;
+    uint16_t applied_pulse_us;
+    uint16_t safe_pulse_us;
+    bool accepted;
+    bool confirmed;
+    bool confirmation_supported;
+    uint32_t move_count;
+    uint32_t sequence;
+} iot_actuator_snapshot_servo_t;
+
+typedef struct {
+    bool available;
+    uint32_t commanded_rgb;
+    uint32_t applied_rgb;
+    bool accepted;
+    bool confirmed;
+    bool confirmation_supported;
+    uint32_t frame_count;
+    uint32_t sequence;
+} iot_actuator_snapshot_ws2812_t;
+
+typedef struct {
+    uint32_t sequence;
+    uint64_t timestamp_us;
+    iot_actuator_snapshot_relay_t relay;
+    iot_actuator_snapshot_buzzer_t buzzer;
+    iot_actuator_snapshot_fan_t fan;
+    iot_actuator_snapshot_servo_t servo;
+    iot_actuator_snapshot_ws2812_t ws2812;
+} iot_actuator_snapshot_t;
+
+/*
+ * 输出单行 JSON 快照 {"v":1,...}。缓冲区不足时写空字符串并返回 false，
+ * 不产生截断 JSON；snapshot 或 out 为 NULL 时返回 false。
+ */
+bool iot_actuator_snapshot_format_json(const iot_actuator_snapshot_t *snapshot,
+                                       char *out, size_t out_size);
 
 const char *iot_actuator_error_to_string(iot_actuator_error_t error);
 

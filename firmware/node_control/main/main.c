@@ -23,6 +23,7 @@
 #include "driver/gpio.h"
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_zigbee_core.h"
 #include "freertos/FreeRTOS.h"
@@ -684,6 +685,7 @@ static void init_actuators(void)
 void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_LOGI(TAG, "reset reason=%d", (int)esp_reset_reason());
     init_actuators();
     ESP_LOGI(TAG,
              "started in safe defaults: relay OFF, buzzer OFF, fan STOP, servo 1500us, RGB black");

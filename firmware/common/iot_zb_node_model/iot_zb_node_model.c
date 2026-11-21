@@ -450,3 +450,20 @@ bool iot_zb_node_build_telemetry(const iot_zb_node_t *node,
 #undef APPEND
     return field_written;
 }
+
+bool iot_zb_node_build_meta_topic(uint16_t addr, char *buffer,
+                                  size_t buffer_size)
+{
+    if (buffer == NULL || buffer_size == 0U) {
+        return false;
+    }
+    buffer[0] = '\0';
+
+    int written = snprintf(buffer, buffer_size, "nodes/zb-%04x/meta",
+                           (unsigned)addr);
+    if (written < 0 || (size_t)written >= buffer_size) {
+        buffer[0] = '\0';
+        return false;
+    }
+    return true;
+}

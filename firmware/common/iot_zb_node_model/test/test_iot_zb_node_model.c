@@ -270,6 +270,25 @@ static void test_telemetry_builder(void)
     assert(iot_zb_node_build_telemetry(&node, buffer, sizeof(buffer)));
 }
 
+static void test_meta_topic_builder(void)
+{
+    char topic[IOT_ZB_META_TOPIC_MAX_LEN];
+    char small[8];
+
+    assert(iot_zb_node_build_meta_topic(0x941cU, topic, sizeof(topic)));
+    assert(strcmp(topic, "nodes/zb-941c/meta") == 0);
+    assert(iot_zb_node_build_meta_topic(0x0000U, topic, sizeof(topic)));
+    assert(strcmp(topic, "nodes/zb-0000/meta") == 0);
+    assert(iot_zb_node_build_meta_topic(0xffffU, topic, sizeof(topic)));
+    assert(strcmp(topic, "nodes/zb-ffff/meta") == 0);
+
+    memset(small, 0xAA, sizeof(small));
+    assert(!iot_zb_node_build_meta_topic(0x941cU, small, sizeof(small)));
+    assert(small[0] == '\0');
+    assert(!iot_zb_node_build_meta_topic(0x941cU, NULL, sizeof(topic)));
+    assert(!iot_zb_node_build_meta_topic(0x941cU, topic, 0U));
+}
+
 int main(void)
 {
     test_store_lookup_and_capacity();
@@ -277,6 +296,7 @@ int main(void)
     test_measurement_and_onoff_reports();
     test_take_due_and_snapshots();
     test_telemetry_builder();
+    test_meta_topic_builder();
     puts("iot_zb_node_model host tests passed");
     return 0;
 }

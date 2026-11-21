@@ -2975,14 +2975,28 @@ static void zb_handle_report_event(const zb_app_event_t *event)
             return;
         }
         char meta_json[160];
-        if (iot_sample_batch_meta_format_json(&meta, meta_json,
-                                              sizeof(meta_json))) {
-            ESP_LOGI(TAG, "META_RX: node=0x%04x %s ok=%lu",
-                     event->addr, meta_json,
-                     (unsigned long)s_meta_frames_ok);
-        } else {
+        char meta_topic[IOT_ZB_META_TOPIC_MAX_LEN];
+        if (!iot_sample_batch_meta_format_json(&meta, meta_json,
+                                               sizeof(meta_json))) {
             ESP_LOGW(TAG, "META_RX: json format failed node=0x%04x seq=%lu",
                      event->addr, (unsigned long)meta.sequence);
+            return;
+        }
+        if (!iot_zb_node_build_meta_topic(event->addr, meta_topic,
+                                          sizeof(meta_topic))) {
+            ESP_LOGW(TAG, "META_RX: topic build failed node=0x%04x",
+                     event->addr);
+            return;
+        }
+        ESP_LOGI(TAG, "META_RX: node=0x%04x %s ok=%lu",
+                 event->addr, meta_json, (unsigned long)s_meta_frames_ok);
+        if (mqtt_is_connected()) {
+            mqtt_pub(meta_topic, meta_json);
+            ESP_LOGI(TAG, "MQTT -> %s: %s", meta_topic, meta_json);
+        } else {
+            /* Diagnostics must not crowd the telemetry outage outbox. */
+            ESP_LOGI(TAG, "META_RX: MQTT offline, not queued node=0x%04x",
+                     event->addr);
         }
         s_zb_report_events++;
         return;

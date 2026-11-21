@@ -32,6 +32,9 @@ extern "C" {
  */
 #define IOT_ZB_TELEMETRY_MAX_LEN      256
 
+/** Topic suffix buffer for one node's sample metadata frame. */
+#define IOT_ZB_META_TOPIC_MAX_LEN     24
+
 /** A single Zigbee child node and the latest cached application state. */
 typedef struct {
     uint16_t addr;
@@ -130,6 +133,13 @@ uint8_t iot_zb_node_take_due(const iot_zb_node_store_t *store,
 /** Build the telemetry payload. Returns false if output is too small. */
 bool iot_zb_node_build_telemetry(const iot_zb_node_t *node,
                                  char *buffer, size_t buffer_size);
+
+/*
+ * 构造 "nodes/zb-xxxx/meta" 主题后缀（不含全局前缀）。buffer 不足或参数
+ * 非法时返回 false 并写空字符串，不产生截断主题。
+ */
+bool iot_zb_node_build_meta_topic(uint16_t addr, char *buffer,
+                                  size_t buffer_size);
 
 #ifdef __cplusplus
 }

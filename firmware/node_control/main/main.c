@@ -700,7 +700,9 @@ void app_main(void)
                                 NULL, 4, NULL) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);
-    ESP_ERROR_CHECK(xTaskCreate(actuator_tick_task, "actuator_tick", 3072,
+    /* 3072 B overflowed on the first 60 s ACT_STATE snapshot (ESP_LOG path).
+     * 5120 B keeps the driver tick and periodic snapshot inside one task. */
+    ESP_ERROR_CHECK(xTaskCreate(actuator_tick_task, "actuator_tick", 5120,
                                 NULL, 4, NULL) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);

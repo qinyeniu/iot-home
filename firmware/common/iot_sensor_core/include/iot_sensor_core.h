@@ -83,6 +83,18 @@ void iot_sensor_health_mark_initialized(iot_driver_health_t *health);
 void iot_sensor_health_mark_deinitialized(iot_driver_health_t *health);
 void iot_sensor_health_on_success(iot_driver_health_t *health, uint64_t now_us,
                                   bool sample_valid);
+
+/*
+ * 输出一行紧凑健康状态：
+ *   name=online/last_error/consecutive_failures/read_ok/read_fail/
+ *        invalid_samples/recover_attempts
+ * 例：aht21=1/0/0/120/2/1/3
+ *
+ * 缓冲区不足或参数非法时把 out 写成空字符串并返回 false。
+ */
+bool iot_driver_health_format_line(const char *name,
+                                   const iot_driver_health_t *health,
+                                   char *out, size_t cap);
 void iot_sensor_health_on_failure(iot_driver_health_t *health,
                                   iot_sensor_error_t error, uint64_t now_us);
 void iot_sensor_health_on_recover_attempt(iot_driver_health_t *health);

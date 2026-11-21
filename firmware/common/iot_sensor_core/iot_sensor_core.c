@@ -102,6 +102,34 @@ void iot_sensor_health_on_recover_result(iot_driver_health_t *health,
     }
 }
 
+bool iot_driver_health_format_line(const char *name,
+                                   const iot_driver_health_t *health,
+                                   char *out, size_t cap)
+{
+    if (out == NULL || cap == 0U) {
+        return false;
+    }
+    out[0] = '\0';
+    if (name == NULL || health == NULL) {
+        return false;
+    }
+
+    int written = snprintf(out, cap, "%s=%u/%d/%lu/%lu/%lu/%lu/%lu",
+                           name,
+                           health->online ? 1U : 0U,
+                           (int)health->last_error,
+                           (unsigned long)health->consecutive_failures,
+                           (unsigned long)health->read_ok,
+                           (unsigned long)health->read_fail,
+                           (unsigned long)health->invalid_samples,
+                           (unsigned long)health->recover_attempts);
+    if (written < 0 || (size_t)written >= cap) {
+        out[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
 void iot_sensor_sample_meta_init(iot_sensor_sample_meta_t *meta,
                                  uint32_t sequence, uint64_t timestamp_us)
 {

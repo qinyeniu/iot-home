@@ -119,6 +119,9 @@
 #define ZIGBEE_RECENT_STEERING_ATTEMPT_MS 90000
 #define ZIGBEE_STALE_COMMISSIONING_WINDOW_MS 2000
 #define ZIGBEE_OFFLINE_LOG_INTERVAL_MS 60000U
+/* Driver health + heap/stack summary. One line per window keeps the normal
+ * periodic path quiet while still giving a bounded baseline in logs. */
+#define HEALTH_LOG_INTERVAL_MS 300000U
 
 // Minimal ZCL Report Attributes frame used by the raw APS path below.
 #define ZCL_FRAME_REPORT_SERVER_TO_CLIENT  0x18
@@ -3299,6 +3302,76 @@ static void radar_sample_task(void *arg)
 }
 
 static void low_power_light_sleep(uint32_t max_sleep_ms);
+
+typedef bool (*health_snapshot_fn_t)(iot_driver_health_t *out);
+
+static void health_append(char *buf, size_t cap, size_t *used,
+                          const char *text)
+{
+    if (*used + 1U >= cap) {
+        return;
+    }
+    int written = snprintf(buf + *used, cap - *used, " %s", text);
+    if (written < 0) {
+        return;
+    }
+    if ((size_t)written >= cap - *used) {
+        *used = cap - 1U;
+        return;
+    }
+    *used += (size_t)written;
+}
+
+static void health_append_sensor(char *buf, size_t cap, size_t *used,
+                                 const char *name,
+                                 health_snapshot_fn_t snapshot)
+{
+    iot_driver_health_t health;
+    char line[64];
+
+    if (snapshot(&health) &&
+        iot_driver_health_format_line(name, &health, line, sizeof(line))) {
+        health_append(buf, cap, used, line);
+        return;
+    }
+
+    char off[24];
+    snprintf(off, sizeof(off), "%s=off", name);
+    health_append(buf, cap, used, off);
+}
+
+static void log_driver_health_if_due(void)
+{
+    static iot_log_throttle_t throttle;
+
+    if (!iot_log_throttle_should_log(&throttle, zigbee_uptime_ms(),
+                                     HEALTH_LOG_INTERVAL_MS)) {
+        return;
+    }
+
+    char fields[384] = {0};
+    size_t used = 0;
+    health_append_sensor(fields, sizeof(fields), &used, "aht21",
+                         aht21_health_snapshot);
+    health_append_sensor(fields, sizeof(fields), &used, "bh1750",
+                         bh1750_health_snapshot);
+    health_append_sensor(fields, sizeof(fields), &used, "bmp280",
+                         bmp280_health_snapshot);
+    health_append_sensor(fields, sizeof(fields), &used, "ens160",
+                         ens160_health_snapshot);
+    health_append_sensor(fields, sizeof(fields), &used, "mpu",
+                         mpu6050_health_snapshot);
+    health_append_sensor(fields, sizeof(fields), &used, "radar",
+                         ld2410c_health_snapshot);
+
+    ESP_LOGI(TAG, "HEALTH heap=%lu min=%lu stack=%u%s",
+             (unsigned long)esp_get_free_heap_size(),
+             (unsigned long)esp_get_minimum_free_heap_size(),
+             (unsigned)(uxTaskGetStackHighWaterMark(NULL) *
+                        sizeof(StackType_t)),
+             fields);
+}
+
 static void sensor_task(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(5000));
@@ -3404,6 +3477,8 @@ static void sensor_task(void *arg)
                      aht20_ready ? "OK" : "failed; will retry",
                      bh1750_ready ? "OK" : "failed; will retry");
         }
+
+        log_driver_health_if_due();
 
         bool offline_sample = false;
         if (!s_zigbee_connected) {

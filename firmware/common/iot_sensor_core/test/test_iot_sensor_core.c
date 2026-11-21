@@ -559,6 +559,39 @@ static void test_sample_frame_accumulator(void)
     CHECK(iot_sample_frame_accum_complete(&accum) == false);
 }
 
+static void test_health_line_format(void)
+{
+    char line[80];
+    iot_driver_health_t health = {0};
+
+    CHECK(iot_driver_health_format_line("aht21", &health, line, sizeof(line)));
+    CHECK(strcmp(line, "aht21=0/0/0/0/0/0/0") == 0);
+
+    health.online = true;
+    health.read_ok = 120;
+    health.read_fail = 2;
+    health.invalid_samples = 1;
+    health.recover_attempts = 3;
+    CHECK(iot_driver_health_format_line("aht21", &health, line, sizeof(line)));
+    CHECK(strcmp(line, "aht21=1/0/0/120/2/1/3") == 0);
+
+    health.online = false;
+    health.last_error = IOT_SENSOR_ERR_TIMEOUT;
+    health.consecutive_failures = 4;
+    CHECK(iot_driver_health_format_line("bmp280", &health, line, sizeof(line)));
+    CHECK(strcmp(line, "bmp280=0/4/4/120/2/1/3") == 0);
+
+    CHECK(!iot_driver_health_format_line(NULL, &health, line, sizeof(line)));
+    CHECK(!iot_driver_health_format_line("x", NULL, line, sizeof(line)));
+    CHECK(!iot_driver_health_format_line("x", &health, NULL, sizeof(line)));
+    CHECK(!iot_driver_health_format_line("x", &health, line, 0));
+
+    char small[8] = "xxxxxxx";
+    CHECK(!iot_driver_health_format_line("aht21", &health, small,
+                                         sizeof(small)));
+    CHECK(small[0] == '\0');
+}
+
 int main(void)
 {
     test_reset_and_error_strings();
@@ -574,6 +607,7 @@ int main(void)
     test_sample_frame_timestamp_truncation();
     test_sample_frame_parts();
     test_sample_frame_accumulator();
+    test_health_line_format();
 
     if (s_failures != 0) {
         printf("%d check(s) failed\n", s_failures);

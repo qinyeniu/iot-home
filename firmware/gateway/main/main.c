@@ -2627,6 +2627,15 @@ static void zb_publish_node_status(const iot_zb_node_t *node,
         return;
     }
 
+    /* Nodes created from an attribute report before their join/announce have
+     * only a short address. Publishing that placeholder would overwrite the
+     * retained status that carries the real IEEE address. */
+    if (!iot_zb_node_ieee_known(node)) {
+        ESP_LOGW(TAG, "status skipped: IEEE unknown for addr=0x%04x event=%s",
+                 node->addr, event);
+        return;
+    }
+
     char topic_suffix[40];
     char data[144];
     snprintf(topic_suffix, sizeof(topic_suffix), "nodes/zb-%04x/status", node->addr);

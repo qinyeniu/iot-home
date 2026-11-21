@@ -289,6 +289,24 @@ static void test_meta_topic_builder(void)
     assert(!iot_zb_node_build_meta_topic(0x941cU, topic, 0U));
 }
 
+static void test_ieee_known(void)
+{
+    iot_zb_node_t node = {0};
+    uint8_t ieee[8];
+
+    assert(!iot_zb_node_ieee_known(NULL));
+    assert(!iot_zb_node_ieee_known(&node));
+
+    make_ieee(ieee, 0x30);
+    memcpy(node.ieee, ieee, sizeof(ieee));
+    assert(iot_zb_node_ieee_known(&node));
+
+    /* Zero bytes inside a real IEEE are legal; only all-zero is unknown. */
+    memset(node.ieee, 0, sizeof(node.ieee));
+    node.ieee[3] = 0x01;
+    assert(iot_zb_node_ieee_known(&node));
+}
+
 int main(void)
 {
     test_store_lookup_and_capacity();
@@ -297,6 +315,7 @@ int main(void)
     test_take_due_and_snapshots();
     test_telemetry_builder();
     test_meta_topic_builder();
+    test_ieee_known();
     puts("iot_zb_node_model host tests passed");
     return 0;
 }

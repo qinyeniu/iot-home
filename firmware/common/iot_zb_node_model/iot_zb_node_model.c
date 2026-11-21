@@ -52,6 +52,19 @@ uint8_t iot_zb_node_find_ieee(const iot_zb_node_store_t *store,
     return IOT_ZB_NODE_INVALID;
 }
 
+bool iot_zb_node_ieee_known(const iot_zb_node_t *node)
+{
+    if (node == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < sizeof(node->ieee); ++i) {
+        if (node->ieee[i] != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint8_t iot_zb_node_get_or_create(const iot_zb_node_store_t *store,
                                   uint16_t addr)
 {

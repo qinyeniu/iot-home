@@ -102,6 +102,12 @@ uint8_t iot_zb_node_find_ieee(const iot_zb_node_store_t *store,
 uint8_t iot_zb_node_get_or_create(const iot_zb_node_store_t *store,
                                   uint16_t addr);
 
+/**
+ * True when the node pointer is non-NULL and its IEEE address is not the
+ * all-zero placeholder used before a join/announce fills it in.
+ */
+bool iot_zb_node_ieee_known(const iot_zb_node_t *node);
+
 bool iot_zb_node_is_active(const iot_zb_node_store_t *store, uint16_t addr);
 bool iot_zb_node_get_last_seen(const iot_zb_node_store_t *store,
                                uint16_t addr, uint32_t *last_seen_ms);

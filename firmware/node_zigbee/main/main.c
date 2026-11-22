@@ -58,6 +58,7 @@
 #define I2C_SCAN_TIMEOUT_MS     50
 #define I2C_BUS_REINIT_FAILURES 3
 #define I2C_GUARD_TIMEOUT_MS    1000
+#define OLED_RELEASE_TIMEOUT_MS 8000
 
 #define AHT20_ADDR              0x38
 #define BH1750_ADDR             0x23
@@ -493,6 +494,14 @@ static uint32_t s_report_repairs = 0;
 
 static i2c_master_bus_handle_t s_i2c_bus = NULL;
 static SemaphoreHandle_t s_i2c_guard = NULL;
+/*
+ * OLED 与传感器共享 I2C 总线。i2c_del_master_bus() 在仍有设备挂载时
+ * 会返回 ESP_ERR_INVALID_STATE，因此重建前必须由 OLED 任务释放自己的
+ * 设备句柄；否则总线重建永远不会成功。
+ */
+static volatile bool s_oled_task_running = false;
+static volatile bool s_i2c_rebuild_request = false;
+static volatile bool s_oled_released = true;
 #if AHT20_USE_DRIVER || BH1750_USE_DRIVER || BMP280_USE_DRIVER || MPU6050_USE_DRIVER || ENS160_USE_DRIVER
 static iot_i2c_bus_t s_sensor_bus;
 #endif
@@ -601,7 +610,7 @@ static bool ld2410c_health_snapshot(iot_driver_health_t *out)
 
 // ==================== I2C bus / sensors ====================
 
-static void i2c_sensor_bus_deinit(void)
+static esp_err_t i2c_sensor_bus_deinit(void)
 {
     esp_err_t err;
 
@@ -611,6 +620,7 @@ static void i2c_sensor_bus_deinit(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "I2C: remove AHT21 driver failed: %s",
                      esp_err_to_name(err));
+            return err;
         }
         s_aht21 = NULL;
     }
@@ -622,6 +632,7 @@ static void i2c_sensor_bus_deinit(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "I2C: remove BH1750 driver failed: %s",
                      esp_err_to_name(err));
+            return err;
         }
         s_bh1750 = NULL;
     }
@@ -633,6 +644,7 @@ static void i2c_sensor_bus_deinit(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "I2C: remove BMP280 driver failed: %s",
                      esp_err_to_name(err));
+            return err;
         }
         s_bmp280 = NULL;
     }
@@ -644,6 +656,7 @@ static void i2c_sensor_bus_deinit(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "I2C: remove IMU driver failed: %s",
                      esp_err_to_name(err));
+            return err;
         }
         s_mpu6050 = NULL;
     }
@@ -655,6 +668,7 @@ static void i2c_sensor_bus_deinit(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "I2C: remove ENS160 driver failed: %s",
                      esp_err_to_name(err));
+            return err;
         }
         s_ens160 = NULL;
     }
@@ -666,6 +680,7 @@ static void i2c_sensor_bus_deinit(void)
         if (err != ESP_OK) {
             ESP_LOGE(TAG, "I2C: detach sensor driver bus failed: %s",
                      esp_err_to_name(err));
+            return err;
         }
     }
 #endif
@@ -677,6 +692,7 @@ static void i2c_sensor_bus_deinit(void)
             s_aht20_dev = NULL;
         } else {
             ESP_LOGE(TAG, "I2C: remove AHT20 device failed: %s", esp_err_to_name(err));
+            return err;
         }
     }
 #endif
@@ -688,6 +704,7 @@ static void i2c_sensor_bus_deinit(void)
             s_bh1750_dev = NULL;
         } else {
             ESP_LOGE(TAG, "I2C: remove BH1750 device failed: %s", esp_err_to_name(err));
+            return err;
         }
     }
 #endif
@@ -698,8 +715,10 @@ static void i2c_sensor_bus_deinit(void)
             s_i2c_bus = NULL;
         } else {
             ESP_LOGE(TAG, "I2C: delete bus failed: %s", esp_err_to_name(err));
+            return err;
         }
     }
+    return ESP_OK;
 }
 
 static esp_err_t i2c_sensor_bus_init(void)
@@ -743,12 +762,15 @@ static esp_err_t i2c_sensor_bus_init(void)
 
     // Rebuilding is only called from the sensor task, but make repeated calls
     // safe and ensure a partially initialized previous attempt is released.
-    i2c_sensor_bus_deinit();
+    err = i2c_sensor_bus_deinit();
+    if (err != ESP_OK) {
+        return err;
+    }
 
     err = i2c_new_master_bus(&bus_config, &s_i2c_bus);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: create bus failed: %s", esp_err_to_name(err));
-        i2c_sensor_bus_deinit();
+        (void)i2c_sensor_bus_deinit();
         return err;
     }
 
@@ -757,7 +779,7 @@ static esp_err_t i2c_sensor_bus_init(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: attach sensor driver bus failed: %s",
                  esp_err_to_name(err));
-        i2c_sensor_bus_deinit();
+        (void)i2c_sensor_bus_deinit();
         return err;
     }
 #endif
@@ -771,7 +793,7 @@ static esp_err_t i2c_sensor_bus_init(void)
     err = i2c_master_bus_add_device(s_i2c_bus, &aht20_config, &s_aht20_dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: add AHT20 failed: %s", esp_err_to_name(err));
-        i2c_sensor_bus_deinit();
+        (void)i2c_sensor_bus_deinit();
         return err;
     }
 #endif
@@ -780,7 +802,7 @@ static esp_err_t i2c_sensor_bus_init(void)
     err = i2c_master_bus_add_device(s_i2c_bus, &bh1750_config, &s_bh1750_dev);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: add BH1750 failed: %s", esp_err_to_name(err));
-        i2c_sensor_bus_deinit();
+        (void)i2c_sensor_bus_deinit();
         return err;
     }
 #endif
@@ -836,11 +858,36 @@ static esp_err_t i2c_sensor_bus_rebuild(const char *reason)
     ESP_LOGW(TAG, "I2C: rebuilding bus because %s (#%lu)",
              reason, (unsigned long)s_i2c_bus_reinits);
 
+    /*
+     * OLED 设备也挂在同一条总线上，且 i2c_del_master_bus() 在设备列表
+     * 非空时会拒绝删除。先请求 OLED 任务释放自己的设备，再重建总线；
+     * 等待有上限，OLED 任务异常时不会把传感器任务永久卡死。
+     */
+    s_oled_released = !s_oled_task_running;
+    s_i2c_rebuild_request = true;
+    TickType_t deadline =
+        xTaskGetTickCount() + pdMS_TO_TICKS(OLED_RELEASE_TIMEOUT_MS);
+    while (!s_oled_released) {
+        if ((int32_t)(deadline - xTaskGetTickCount()) <= 0) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    if (!s_oled_released) {
+        s_i2c_rebuild_request = false;
+        ESP_LOGE(TAG,
+                 "I2C: OLED did not release bus within %u ms; rebuild aborted",
+                 (unsigned)OLED_RELEASE_TIMEOUT_MS);
+        return ESP_ERR_TIMEOUT;
+    }
+
     if (!i2c_guard_take("bus rebuild")) {
+        s_i2c_rebuild_request = false;
         return ESP_ERR_TIMEOUT;
     }
     esp_err_t err = i2c_sensor_bus_init();
     i2c_guard_give();
+    s_i2c_rebuild_request = false;
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "I2C: rebuild after %s failed: %s",
                  reason, esp_err_to_name(err));
@@ -4098,19 +4145,25 @@ static void sensor_task(void *arg)
 
         if (bus_reinit_due) {
             esp_err_t bus_err = i2c_sensor_bus_rebuild("consecutive sensor bus failures");
-            aht20_ready = false;
-            bh1750_ready = false;
-            // Old device handles point to the deleted bus; re-init lazily next round.
-            s_bmp280 = NULL;
-            bmp_recover_pending = false;
-            s_ens160 = NULL;
-#if ENS160_USE_DRIVER
-            ens_recover_pending = false;
-#endif
-            s_mpu6050 = NULL;
-            mpu_recover_pending = false;
             if (bus_err == ESP_OK) {
+                aht20_ready = false;
+                bh1750_ready = false;
+                // Old device handles were released by the rebuild; re-init lazily.
+                s_bmp280 = NULL;
+                bmp_recover_pending = false;
+                s_ens160 = NULL;
+#if ENS160_USE_DRIVER
+                ens_recover_pending = false;
+#endif
+                s_mpu6050 = NULL;
+                mpu_recover_pending = false;
                 ESP_LOGI(TAG, "I2C: scheduled bus rebuild succeeded; sensors will initialize next round");
+            } else {
+                /* Rebuild failed before the bus was deleted; keep handles so
+                 * the next attempt can release them and retry safely. */
+                ESP_LOGW(TAG,
+                         "I2C: scheduled bus rebuild failed: %s; keeping driver handles for retry",
+                         esp_err_to_name(bus_err));
             }
         }
     }
@@ -4119,10 +4172,11 @@ static void sensor_task(void *arg)
 // ==================== OLED display ====================
 // Local SSD1306 (128x64, I2C addr 0x3C) shares the sensor I2C bus (SDA=GPIO2,
 // SCL=GPIO3). It is purely cosmetic: a failure must never disturb sensor reads
-// or Zigbee reporting, so the task retries init with a long backoff and the
-// sensor bus rebuild path deliberately does not know about the panel.
+// or Zigbee reporting, so the task retries init with a long backoff.
 // All panel transactions take the shared I2C guard so a bus rebuild cannot
 // delete the bus while the panel is initializing, flushing or being removed.
+// Before a rebuild, the panel must release its device because ESP-IDF refuses
+// to delete a bus that still has devices attached.
 #define OLED_REFRESH_MS        5000   // P1 low-power: 5s refresh (was 2s)
 #define OLED_INIT_RETRY_MS     5000
 #define OLED_TAG "oled"
@@ -4130,6 +4184,7 @@ static void sensor_task(void *arg)
 static void oled_task(void *arg)
 {
     ESP_LOGI(OLED_TAG, "oled_task started");
+    s_oled_task_running = true;
 
     ssd1306_config_t cfg = {
         .bus = s_i2c_bus,
@@ -4144,6 +4199,25 @@ static void oled_task(void *arg)
     vTaskDelay(pdMS_TO_TICKS(1000));
 
     for (;;) {
+        if (s_i2c_rebuild_request) {
+            if (oled != NULL) {
+                esp_err_t err = oled_deinit_guarded(oled);
+                if (err == ESP_OK) {
+                    oled = NULL;
+                    s_oled_released = true;
+                } else {
+                    s_oled_released = false;
+                    ESP_LOGW(OLED_TAG,
+                             "SSD1306 release for bus rebuild failed: %s; retry",
+                             esp_err_to_name(err));
+                }
+            } else {
+                s_oled_released = true;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+
         if (s_i2c_bus == NULL) {
             vTaskDelay(pdMS_TO_TICKS(OLED_INIT_RETRY_MS));
             continue;

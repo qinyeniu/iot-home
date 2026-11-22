@@ -77,16 +77,9 @@ static TaskHandle_t s_onoff_report_handle;
 static TaskHandle_t s_actuator_tick_handle;
 
 /* TWDT 超时是全局 5 s（sdkconfig）。zigbee_task 跑在 ZBOSS 主循环里，
- * 长时间阻塞属于正常行为，因此只订阅两个应用任务，避免误复位。 */
-static void task_wdt_subscribe(TaskHandle_t task, const char *name)
-{
-    esp_err_t err = esp_task_wdt_add(task);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "TWDT subscribe %s failed: %s", name,
-                 esp_err_to_name(err));
-    }
-}
-
+ * 长时间阻塞属于正常行为，因此只订阅两个应用任务，避免误复位。
+ * 订阅由任务自己在循环前完成：从 app_main 订阅存在竞态——
+ * 任务若先跑起来喂狗，会报 "esp_task_wdt_reset: task not found"。 */
 static unsigned stack_free_bytes(TaskHandle_t task)
 {
     if (task == NULL) {
@@ -424,6 +417,7 @@ static bool rf_aps_indication_cb(esp_zb_apsde_data_ind_t ind)
 static void actuator_tick_task(void *arg)
 {
     (void)arg;
+    esp_task_wdt_add(NULL);
     uint32_t error_log_count = 0U;
 
     while (true) {
@@ -464,6 +458,7 @@ static void actuator_tick_task(void *arg)
 static void onoff_report_task(void *arg)
 {
     (void)arg;
+    esp_task_wdt_add(NULL);
 
     while (true) {
         /* 分 10 段喂狗：单次 10 s 等待会超过 5 s 的 TWDT 超时。 */
@@ -757,6 +752,4 @@ void app_main(void)
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);
 
-    task_wdt_subscribe(s_actuator_tick_handle, "actuator_tick");
-    task_wdt_subscribe(s_onoff_report_handle, "zb_onoff_report");
 }

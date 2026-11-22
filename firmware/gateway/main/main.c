@@ -24,6 +24,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_system.h"
+#include "esp_task_wdt.h"
 #include "esp_mac.h"
 #include "esp_random.h"
 #include "esp_attr.h"
@@ -315,6 +316,21 @@ static TaskHandle_t s_zigbee_task_handle;
 static TaskHandle_t s_oled_task_handle;
 static TaskHandle_t s_status_task_handle;
 static TaskHandle_t s_zb_forward_task_handle;
+
+/* 全局 TWDT 超时是 5 s（sdkconfig）。zigbee_task 跑 ZBOSS 主循环，
+ * rf-dispatch 用 portMAX_DELAY 等队列，二者长阻塞属正常，故不订阅。
+ * 订阅必须由任务自己在循环前完成：从 app_main 订阅存在竞态——
+ * 任务若先跑起来喂狗，会报 "esp_task_wdt_reset: task not found"。 */
+/* 长等待切成 ≤1 s 的片段，保证每一段都能喂狗。 */
+static void task_wdt_delay_ms(uint32_t total_ms)
+{
+    while (total_ms > 0U) {
+        uint32_t slice = total_ms > 1000U ? 1000U : total_ms;
+        vTaskDelay(pdMS_TO_TICKS(slice));
+        esp_task_wdt_reset();
+        total_ms -= slice;
+    }
+}
 
 // ZBOSS may deliver some signals with task preemption disabled.  Keep those
 // callbacks free of ESP_LOG/newlib/MQTT and hand a small copied event to a
@@ -2443,10 +2459,12 @@ static void oled_task(void *arg)
     // The screen shows 4 rows; every OLED_SCROLL_INTERVAL_MS the list scrolls
     // up one row and wraps around (ring), so adding new fields later does not
     // require changing this layout.
+    esp_task_wdt_add(NULL);
     int64_t last_scroll_us = 0;
     int scroll_offset = 0;
 
     while (1) {
+        esp_task_wdt_reset();
         if (local_control_is_active()) {
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
@@ -2537,6 +2555,7 @@ static void resource_log_snapshot(void)
 static void status_task(void *arg)
 {
     (void)arg;
+    esp_task_wdt_add(NULL);
 
     while (1) {
         rf_power_controller_health_check();
@@ -2572,7 +2591,7 @@ static void status_task(void *arg)
             mqtt_pub_retained(MQTT_GW_STATUS_SUFFIX, msg, true);
         }
         resource_log_snapshot();
-        vTaskDelay(pdMS_TO_TICKS(STATUS_INTERVAL_MS));
+        task_wdt_delay_ms(STATUS_INTERVAL_MS);
     }
 }
 
@@ -3240,6 +3259,7 @@ static void zb_handle_app_event(const zb_app_event_t *event)
 
 static void zb_forward_task(void *arg)
 {
+    esp_task_wdt_add(NULL);
     TickType_t last_app_drop_log_tick = xTaskGetTickCount();
     TickType_t last_signal_drop_log_tick = xTaskGetTickCount();
     uint32_t reported_app_drops = 0;
@@ -3250,6 +3270,7 @@ static void zb_forward_task(void *arg)
         QueueSetMemberHandle_t active_queue =
             xQueueSelectFromSet(s_zb_queue_set,
                                 pdMS_TO_TICKS(ZB_FORWARD_INTERVAL_MS));
+        esp_task_wdt_reset();
 
         if (active_queue == s_zb_app_q) {
             if (xQueueReceive(s_zb_app_q, &event, 0) == pdTRUE) {

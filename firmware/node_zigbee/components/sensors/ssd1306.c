@@ -1,11 +1,15 @@
 #include "ssd1306.h"
+#include "ssd1306_internal.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "iot_log_throttle.h"
 
 #define SSD1306_TIMEOUT_MS   1000
 #define SSD1306_TX_ATTEMPTS 3
@@ -15,6 +19,39 @@
 #define SSD1306_CTRL_DATA     0x40
 
 static const char *TAG = "ssd1306";
+static iot_log_throttle_t s_init_fail_log;
+
+bool ssd1306_init_failure_should_log(uint32_t now_ms)
+{
+    return iot_log_throttle_should_log(&s_init_fail_log, now_ms,
+                                       SSD1306_INIT_FAIL_LOG_INTERVAL_MS);
+}
+
+uint32_t ssd1306_init_failure_take_suppressed(void)
+{
+    return iot_log_throttle_take_suppressed(&s_init_fail_log);
+}
+
+void ssd1306_note_init_success(void)
+{
+    iot_log_throttle_reset(&s_init_fail_log);
+}
+
+static void ssd1306_log_init_failure(const char *what, esp_err_t err)
+{
+    uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+    if (!ssd1306_init_failure_should_log(now_ms)) {
+        return;
+    }
+
+    uint32_t suppressed = ssd1306_init_failure_take_suppressed();
+    if (suppressed > 0U) {
+        ESP_LOGE(TAG, "%s failed: %s (%lu retries suppressed)", what,
+                 esp_err_to_name(err), (unsigned long)suppressed);
+    } else {
+        ESP_LOGE(TAG, "%s failed: %s", what, esp_err_to_name(err));
+    }
+}
 
 struct ssd1306_device {
     i2c_master_bus_handle_t bus;
@@ -108,14 +145,16 @@ esp_err_t ssd1306_init(const ssd1306_config_t *cfg, ssd1306_handle_t *out)
     };
     esp_err_t err = i2c_master_bus_add_device(h->bus, &dev_cfg, &h->dev);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "add device 0x%02x failed: %s", cfg->addr, esp_err_to_name(err));
+        char what[32];
+        snprintf(what, sizeof(what), "add device 0x%02x", cfg->addr);
+        ssd1306_log_init_failure(what, err);
         free(h);
         return err;
     }
 
     err = ssd1306_write_cmd(h, INIT_CMDS_128X64, sizeof(INIT_CMDS_128X64));
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "init command failed: %s", esp_err_to_name(err));
+        ssd1306_log_init_failure("init command", err);
         i2c_master_bus_rm_device(h->dev);
         free(h);
         return err;
@@ -123,6 +162,7 @@ esp_err_t ssd1306_init(const ssd1306_config_t *cfg, ssd1306_handle_t *out)
 
     memset(h->framebuffer, 0, sizeof(h->framebuffer));
     *out = h;
+    ssd1306_note_init_success();
     ESP_LOGI(TAG, "SSD1306 128x64 at 0x%02x initialized", cfg->addr);
     return ESP_OK;
 }

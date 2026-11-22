@@ -56,12 +56,41 @@ static void ssd1306_log_init_failure(const char *what, esp_err_t err)
 struct ssd1306_device {
     i2c_master_bus_handle_t bus;
     i2c_master_dev_handle_t dev;
+    uint8_t addr;
     uint32_t timeout_ms;
     uint8_t width;
     uint8_t height;
     uint8_t framebuffer[SSD1306_FB_SIZE];
     uint8_t scratch[SSD1306_FB_SIZE];
+    bool online;
+    uint32_t io_count;
+    uint32_t io_error_count;
+    uint32_t consecutive_io_errors;
+    esp_err_t last_error;
 };
+
+static void ssd1306_note_io(ssd1306_handle_t h, esp_err_t err)
+{
+    h->io_count++;
+    if (err == ESP_OK) {
+        h->online = true;
+        h->consecutive_io_errors = 0U;
+    } else {
+        h->io_error_count++;
+        h->consecutive_io_errors++;
+        h->last_error = err;
+        h->online = false;
+    }
+}
+
+static esp_err_t ssd1306_transmit(ssd1306_handle_t h, const uint8_t *buf,
+                                  size_t len)
+{
+    esp_err_t err = i2c_master_transmit(h->dev, buf, len, h->timeout_ms);
+
+    ssd1306_note_io(h, err);
+    return err;
+}
 
 static esp_err_t ssd1306_write_cmd(ssd1306_handle_t h, const uint8_t *cmds, size_t len)
 {
@@ -71,7 +100,7 @@ static esp_err_t ssd1306_write_cmd(ssd1306_handle_t h, const uint8_t *cmds, size
     }
     buf[0] = SSD1306_CTRL_CMD;
     memcpy(buf + 1, cmds, len);
-    return i2c_master_transmit(h->dev, buf, len + 1, h->timeout_ms);
+    return ssd1306_transmit(h, buf, len + 1);
 }
 
 static esp_err_t ssd1306_write_data(ssd1306_handle_t h, const uint8_t *data, size_t len)
@@ -91,7 +120,7 @@ static esp_err_t ssd1306_write_data(ssd1306_handle_t h, const uint8_t *data, siz
         }
         buf[0] = ctrl;
         memcpy(buf + 1, data + off, n);
-        esp_err_t err = i2c_master_transmit(h->dev, buf, n + 1, h->timeout_ms);
+        esp_err_t err = ssd1306_transmit(h, buf, n + 1);
         free(buf);
         if (err != ESP_OK) {
             return err;
@@ -134,6 +163,7 @@ esp_err_t ssd1306_init(const ssd1306_config_t *cfg, ssd1306_handle_t *out)
     }
 
     h->bus = cfg->bus;
+    h->addr = cfg->addr;
     h->timeout_ms = cfg->timeout_ms > 0 ? cfg->timeout_ms : SSD1306_TIMEOUT_MS;
     h->width = SSD1306_WIDTH;
     h->height = SSD1306_HEIGHT;
@@ -164,6 +194,51 @@ esp_err_t ssd1306_init(const ssd1306_config_t *cfg, ssd1306_handle_t *out)
     *out = h;
     ssd1306_note_init_success();
     ESP_LOGI(TAG, "SSD1306 128x64 at 0x%02x initialized", cfg->addr);
+    return ESP_OK;
+}
+
+esp_err_t ssd1306_probe(ssd1306_handle_t h, bool *present)
+{
+    if (h == NULL || present == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *present = false;
+    esp_err_t err = i2c_master_probe(h->bus, h->addr, (int)h->timeout_ms);
+
+    ssd1306_note_io(h, err);
+    if (err == ESP_OK) {
+        *present = true;
+    }
+    return err;
+}
+
+esp_err_t ssd1306_recover(ssd1306_handle_t h)
+{
+    if (h == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    esp_err_t err = ssd1306_write_cmd(h, INIT_CMDS_128X64,
+                                      sizeof(INIT_CMDS_128X64));
+    if (err == ESP_OK) {
+        memset(h->framebuffer, 0, sizeof(h->framebuffer));
+        memset(h->scratch, 0, sizeof(h->scratch));
+    }
+    return err;
+}
+
+esp_err_t ssd1306_get_health(ssd1306_handle_t h, ssd1306_health_t *out)
+{
+    if (h == NULL || out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    out->online = h->online;
+    out->io_count = h->io_count;
+    out->io_error_count = h->io_error_count;
+    out->consecutive_io_errors = h->consecutive_io_errors;
+    out->last_error = h->last_error;
     return ESP_OK;
 }
 

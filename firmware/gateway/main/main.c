@@ -3594,7 +3594,8 @@ void app_main(void)
         xTaskCreate(status_task, "status", 6144, NULL, 5,
                     &s_status_task_handle);
     BaseType_t forward_task_ok =
-        xTaskCreate(zb_forward_task, "zb-fwd", 5120, NULL, 5,
+        /* SYS 观测到最深路径只剩 ~920 B，提到 6144 B 留出余量。 */
+        xTaskCreate(zb_forward_task, "zb-fwd", 6144, NULL, 5,
                     &s_zb_forward_task_handle);
     if (oled_task_ok != pdPASS || status_task_ok != pdPASS ||
         forward_task_ok != pdPASS) {

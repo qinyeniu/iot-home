@@ -4,6 +4,27 @@
 #include <stdio.h>
 #include <string.h>
 
+bool iot_zb_cluster_is_measurement(uint16_t cluster)
+{
+    switch (cluster) {
+    case IOT_ZB_CLUSTER_ILLUMINANCE:
+    case IOT_ZB_CLUSTER_TEMPERATURE:
+    case IOT_ZB_CLUSTER_PRESSURE:
+    case IOT_ZB_CLUSTER_HUMIDITY:
+    case IOT_ZB_CLUSTER_OCCUPANCY:
+    case IOT_ZB_CLUSTER_CO2:
+    case IOT_ZB_CLUSTER_TVOC:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool iot_zb_attr_is_measured_value(uint16_t attr_id)
+{
+    return attr_id == IOT_ZB_ATTR_MEASURED_VALUE;
+}
+
 static void result_init(iot_zb_node_result_t *result, uint8_t index)
 {
     if (result == NULL) {

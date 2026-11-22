@@ -307,6 +307,30 @@ static void test_ieee_known(void)
     assert(iot_zb_node_ieee_known(&node));
 }
 
+static void test_measurement_cluster_and_attr_guards(void)
+{
+    /* Only the primary measured-value attribute carries the sample. */
+    assert(iot_zb_cluster_is_measurement(0x0400));
+    assert(iot_zb_cluster_is_measurement(0x0402));
+    assert(iot_zb_cluster_is_measurement(0x0403));
+    assert(iot_zb_cluster_is_measurement(0x0405));
+    assert(iot_zb_cluster_is_measurement(0x0406));
+    assert(iot_zb_cluster_is_measurement(0x040D));
+    assert(iot_zb_cluster_is_measurement(0xFC11));
+
+    /* On/off, radar and meta clusters are not plain measurements. */
+    assert(!iot_zb_cluster_is_measurement(0x0006));
+    assert(!iot_zb_cluster_is_measurement(0xFC12));
+    assert(!iot_zb_cluster_is_measurement(0xFC13));
+    assert(!iot_zb_cluster_is_measurement(0x0000));
+
+    assert(iot_zb_attr_is_measured_value(0x0000));
+    /* min/max/tolerance and any other attribute must be ignored. */
+    assert(!iot_zb_attr_is_measured_value(0x0001));
+    assert(!iot_zb_attr_is_measured_value(0x0002));
+    assert(!iot_zb_attr_is_measured_value(0x0006));
+}
+
 int main(void)
 {
     test_store_lookup_and_capacity();
@@ -316,6 +340,7 @@ int main(void)
     test_telemetry_builder();
     test_meta_topic_builder();
     test_ieee_known();
+    test_measurement_cluster_and_attr_guards();
     puts("iot_zb_node_model host tests passed");
     return 0;
 }

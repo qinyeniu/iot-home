@@ -25,6 +25,26 @@ extern "C" {
 #define IOT_ZB_VALUE_INVALID          0xFFFF
 #define IOT_ZB_NODE_INVALID           0xFFu
 
+/* ZCL cluster ids whose 0x0000 attribute carries the measured value. */
+#define IOT_ZB_CLUSTER_ILLUMINANCE    0x0400u
+#define IOT_ZB_CLUSTER_TEMPERATURE    0x0402u
+#define IOT_ZB_CLUSTER_PRESSURE       0x0403u
+#define IOT_ZB_CLUSTER_HUMIDITY       0x0405u
+#define IOT_ZB_CLUSTER_OCCUPANCY      0x0406u
+#define IOT_ZB_CLUSTER_CO2            0x040Du
+#define IOT_ZB_CLUSTER_TVOC           0xFC11u
+#define IOT_ZB_ATTR_MEASURED_VALUE    0x0000u
+
+/**
+ * True for clusters that carry a single measured value in attribute 0x0000.
+ * Reports for any other attribute in these clusters (min/max/tolerance, etc.)
+ * must not be applied: their defaults would overwrite the real reading.
+ */
+bool iot_zb_cluster_is_measurement(uint16_t cluster);
+
+/** True only for the primary measured-value attribute id (0x0000). */
+bool iot_zb_attr_is_measured_value(uint16_t attr_id);
+
 /**
  * Maximum bytes needed by iot_zb_node_build_telemetry() for one node with
  * every field present. Callers must allocate at least this size; a smaller

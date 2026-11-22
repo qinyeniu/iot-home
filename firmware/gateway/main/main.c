@@ -394,6 +394,21 @@ static QueueHandle_t s_zb_app_q;
 static QueueHandle_t s_zb_signal_q;
 static QueueSetHandle_t s_zb_queue_set;
 static uint32_t s_zb_report_events;
+/* 被丢弃的非主属性报告数（只在回调里自增，由 zb-fwd 任务负责打印）。 */
+static volatile uint32_t s_zb_non_value_attr_drops;
+/* 被丢弃的测量值长度不符报告数（同上，回调里只自增）。 */
+static volatile uint32_t s_zb_attr_size_drops;
+/* 最近一次因长度被丢的报文，供 zb-fwd 任务打印（回调内不能打日志）。 */
+static volatile uint16_t s_zb_last_bad_cluster;
+static volatile uint8_t s_zb_last_bad_size;
+
+/* 仅做赋值，可在 ZBOSS 回调上下文安全调用。 */
+static void note_attr_size_drop(uint16_t cluster, uint8_t size)
+{
+    s_zb_attr_size_drops++;
+    s_zb_last_bad_cluster = cluster;
+    s_zb_last_bad_size = size;
+}
 // Keep task- and ISR-like-context drops separate so the counters themselves do
 // not need a lock or non-atomic read-modify-write.
 static volatile uint32_t s_zb_app_drops_task;
@@ -788,8 +803,20 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
     };
     const void *v = m->attribute.data.value;
 
+    /* 测量簇里只有 0x0000 是实测值；min/max/tolerance 等属性报告过来
+     * 会带默认 0，若照单全收就会把真实读数覆盖掉。 */
+    if (iot_zb_cluster_is_measurement(m->cluster) &&
+        !iot_zb_attr_is_measured_value(m->attribute.id)) {
+        s_zb_non_value_attr_drops++;
+        return ESP_OK;
+    }
+
     switch (m->cluster) {
     case ESP_ZB_ZCL_CLUSTER_ID_TEMP_MEASUREMENT: {
+        if (m->attribute.data.size != 2) {
+            note_attr_size_drop(m->cluster, m->attribute.data.size);
+            return ESP_OK;
+        }
         int16_t raw = *(const int16_t *)v;
         if (raw == IOT_ZB_TEMP_INVALID) {
             return ESP_OK;
@@ -799,6 +826,10 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
     }
     case ESP_ZB_ZCL_CLUSTER_ID_REL_HUMIDITY_MEASUREMENT:
     case ESP_ZB_ZCL_CLUSTER_ID_ILLUMINANCE_MEASUREMENT: {
+        if (m->attribute.data.size != 2) {
+            note_attr_size_drop(m->cluster, m->attribute.data.size);
+            return ESP_OK;
+        }
         uint16_t raw = *(const uint16_t *)v;
         if (raw == IOT_ZB_VALUE_INVALID) {
             return ESP_OK;
@@ -819,6 +850,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
     }
     case ESP_ZB_ZCL_CLUSTER_ID_PRESSURE_MEASUREMENT: {
         if (m->attribute.data.size != 2) {
+            note_attr_size_drop(m->cluster, m->attribute.data.size);
             return ESP_OK;
         }
         int16_t raw = *(const int16_t *)v;
@@ -832,6 +864,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
         /* Node reports eCO2 as a fraction of one (ppm / 1e6) in a
          * single-precision float. Convert back to whole ppm. */
         if (m->attribute.data.size != 4) {
+            note_attr_size_drop(m->cluster, m->attribute.data.size);
             return ESP_OK;
         }
         float fraction = *(const float *)v;
@@ -844,6 +877,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
     }
     case ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING: {
         if (m->attribute.data.size != 1) {
+            note_attr_size_drop(m->cluster, m->attribute.data.size);
             return ESP_OK;
         }
         uint8_t occ = *(const uint8_t *)v;
@@ -853,6 +887,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
     }
     case TVOC_CLUSTER_ID: {
         if (m->attribute.data.size != 2) {
+            note_attr_size_drop(m->cluster, m->attribute.data.size);
             return ESP_OK;
         }
         uint16_t raw = *(const uint16_t *)v;
@@ -3298,6 +3333,23 @@ static void zb_forward_task(void *arg)
             ESP_LOGI(TAG, "WS2812 GPIO8 level=%d (0=OFF)", gpio_get_level(GPIO_NUM_8));
         }
         mqtt_outbox_flush();
+
+        static uint32_t reported_non_value_attrs = 0;
+        static uint32_t reported_size_drops = 0;
+        uint32_t non_value_attrs = s_zb_non_value_attr_drops;
+        uint32_t size_drops = s_zb_attr_size_drops;
+        if (non_value_attrs != reported_non_value_attrs ||
+            size_drops != reported_size_drops) {
+            reported_non_value_attrs = non_value_attrs;
+            reported_size_drops = size_drops;
+            ESP_LOGI(TAG,
+                     "Zigbee: ignored attribute reports non_value=%lu size=%lu "
+                     "last cluster=0x%04x bytes=%u",
+                     (unsigned long)non_value_attrs,
+                     (unsigned long)size_drops,
+                     (unsigned)s_zb_last_bad_cluster,
+                     (unsigned)s_zb_last_bad_size);
+        }
 
         uint32_t app_drops = s_zb_app_drops_task + s_zb_app_drops_isr;
         if (app_drops != reported_app_drops &&

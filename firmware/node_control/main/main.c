@@ -750,8 +750,9 @@ void app_main(void)
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);
     /* 3072 B overflowed on the first 60 s ACT_STATE snapshot (ESP_LOG path).
-     * 5120 B keeps the driver tick and periodic snapshot inside one task. */
-    ESP_ERROR_CHECK(xTaskCreate(actuator_tick_task, "actuator_tick", 5120,
+     * 5120 B ran but left only ~1.2 KB free (the snapshot JSON alone is 640 B),
+     * so 6144 B keeps a safer margin for the tick + snapshot task. */
+    ESP_ERROR_CHECK(xTaskCreate(actuator_tick_task, "actuator_tick", 6144,
                                 NULL, 4, &s_actuator_tick_handle) == pdPASS
                         ? ESP_OK
                         : ESP_ERR_NO_MEM);

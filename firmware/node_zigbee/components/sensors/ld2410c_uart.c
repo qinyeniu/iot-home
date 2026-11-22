@@ -71,6 +71,22 @@ static int ld2410c_uart_ring_read_byte(void)
     return b;
 }
 
+/*
+ * 重同步时不能直接丢弃当前字节：噪声或串口丢字节会让下一帧的帧头
+ * 恰好落在任意中间状态，丢掉这个 0xF4 会连带吞掉整帧。
+ */
+static void ld2410c_parser_resync(uint8_t byte)
+{
+    if (byte == LD2410C_UART_FRAME_HEAD0) {
+        s_parser.buf[0] = byte;
+        s_parser.len = 1;
+        s_parser.state = LD2410C_STATE_WAIT_HEAD1;
+    } else {
+        s_parser.len = 0;
+        s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+    }
+}
+
 /* 状态机处理单个字节；返回 true 表示收到一帧完整帧 */
 static bool ld2410c_uart_feed_byte(uint8_t byte)
 {
@@ -92,7 +108,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.len = 2;
             s_parser.state = LD2410C_STATE_WAIT_HEAD2;
         } else {
-            s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+            ld2410c_parser_resync(byte);
         }
         break;
     case LD2410C_STATE_WAIT_HEAD2:
@@ -101,7 +117,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.len = 3;
             s_parser.state = LD2410C_STATE_WAIT_HEAD3;
         } else {
-            s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+            ld2410c_parser_resync(byte);
         }
         break;
     case LD2410C_STATE_WAIT_HEAD3:
@@ -110,7 +126,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.len = 4;
             s_parser.state = LD2410C_STATE_BODY;
         } else {
-            s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+            ld2410c_parser_resync(byte);
         }
         break;
     case LD2410C_STATE_BODY:
@@ -125,7 +141,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.state = LD2410C_STATE_WAIT_TAIL1;
         } else {
             /* 帧尾错误：丢弃整帧，重新同步 */
-            s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+            ld2410c_parser_resync(byte);
         }
         break;
     case LD2410C_STATE_WAIT_TAIL1:
@@ -133,7 +149,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.buf[s_parser.len++] = byte;
             s_parser.state = LD2410C_STATE_WAIT_TAIL2;
         } else {
-            s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+            ld2410c_parser_resync(byte);
         }
         break;
     case LD2410C_STATE_WAIT_TAIL2:
@@ -141,7 +157,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.buf[s_parser.len++] = byte;
             s_parser.state = LD2410C_STATE_WAIT_TAIL3;
         } else {
-            s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+            ld2410c_parser_resync(byte);
         }
         break;
     case LD2410C_STATE_WAIT_TAIL3:
@@ -150,7 +166,7 @@ static bool ld2410c_uart_feed_byte(uint8_t byte)
             s_parser.state = LD2410C_STATE_WAIT_HEAD0;
             return true;
         }
-        s_parser.state = LD2410C_STATE_WAIT_HEAD0;
+        ld2410c_parser_resync(byte);
         break;
     default:
         s_parser.state = LD2410C_STATE_WAIT_HEAD0;
@@ -305,5 +321,8 @@ esp_err_t ld2410c_uart_read(ld2410c_sample_t *out, uint32_t timeout_ms)
         }
     }
 
+    /* 半帧不能跨读取周期复用，否则下一帧会被拼进上一帧的数据区。 */
+    s_parser.len = 0;
+    s_parser.state = LD2410C_STATE_WAIT_HEAD0;
     return ESP_ERR_TIMEOUT;
 }

@@ -120,6 +120,46 @@ static void test_bad_tail_resynchronizes(void)
     CHECK(s_parser.len == LD2410C_UART_FRAME_LEN);
 }
 
+static void test_false_head_does_not_swallow_next_frame(void)
+{
+    static const uint8_t false_head[] = {0xF4};
+
+    reset_parser();
+    CHECK(feed(false_head, sizeof(false_head)) == 0);
+    CHECK(feed(k_golden_frame, sizeof(k_golden_frame)) == 1);
+    CHECK(s_parser.len == LD2410C_UART_FRAME_LEN);
+}
+
+static void test_truncated_tail_head_resynchronizes(void)
+{
+    uint8_t truncated[LD2410C_UART_FRAME_LEN - 1];
+
+    /* 模拟串口丢字节：上一帧缺最后一个尾字节，下一帧帧头落到 TAIL3。 */
+    memcpy(truncated, k_golden_frame, sizeof(truncated));
+
+    reset_parser();
+    CHECK(feed(truncated, sizeof(truncated)) == 0);
+    CHECK(feed(k_golden_frame, sizeof(k_golden_frame)) == 1);
+    CHECK(s_parser.len == LD2410C_UART_FRAME_LEN);
+}
+
+static void test_timeout_drops_partial_frame(void)
+{
+    ld2410c_sample_t sample = {0};
+
+    reset_parser();
+    CHECK(feed(k_golden_frame, 10) == 0);
+    CHECK(s_parser.len == 10);
+
+    fake_hal_reset_ticks();
+    CHECK(ld2410c_uart_read(&sample, 5) == ESP_ERR_TIMEOUT);
+    CHECK(s_parser.len == 0);
+    CHECK(s_parser.state == LD2410C_STATE_WAIT_HEAD0);
+
+    /* 超时后必须能重新同步到下一帧，而不是把半帧和整帧拼在一起。 */
+    CHECK(feed(k_golden_frame, sizeof(k_golden_frame)) == 1);
+}
+
 static void test_invalid_header_is_not_a_sample(void)
 {
     uint8_t invalid[LD2410C_UART_FRAME_LEN];
@@ -160,6 +200,9 @@ int main(void)
     test_golden_frame_parses();
     test_noise_prefix_and_partial_frame();
     test_bad_tail_resynchronizes();
+    test_false_head_does_not_swallow_next_frame();
+    test_truncated_tail_head_resynchronizes();
+    test_timeout_drops_partial_frame();
     test_invalid_header_is_not_a_sample();
     test_read_timeout_has_bound();
     test_invalid_arguments();

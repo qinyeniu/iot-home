@@ -19,8 +19,14 @@
 #define ENS160_OP_MODE_IDLE    0x00
 #define ENS160_OP_MODE_STD     0x02
 
-#define ENS160_STATUS_STATVALID 0x01
-#define ENS160_STATUS_DATAERR   0x04
+#define ENS160_STATUS_NEWDAT         0x01
+#define ENS160_STATUS_VALIDITY_MASK  0x0C
+#define ENS160_STATUS_STATER         0x40
+#define ENS160_STATUS_STATAS         0x80
+
+#define ENS160_VALIDITY_INVALID      0x00
+#define ENS160_VALIDITY_WARMUP       0x04
+#define ENS160_VALIDITY_STARTUP      0x08
 
 #define ENS160_OP_MODE_DELAY_MS 20
 
@@ -37,6 +43,7 @@ esp_err_t ens160_init(const ens160_config_t *cfg, ens160_handle_t *out)
     if (cfg == NULL || out == NULL || cfg->bus == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    *out = NULL;
 
     uint8_t addr = (cfg->addr == 0) ? ENS160_I2C_ADDR_DEFAULT : cfg->addr;
     uint32_t speed = (cfg->scl_speed_hz == 0) ? ENS160_I2C_SPEED_DEFAULT : cfg->scl_speed_hz;
@@ -71,7 +78,11 @@ esp_err_t ens160_init(const ens160_config_t *cfg, ens160_handle_t *out)
     }
     uint16_t part_id = (uint16_t)(pid[0] | (pid[1] << 8));
     if (part_id != ENS160_PART_ID) {
-        ESP_LOGW(TAG, "unexpected part id 0x%04X (expect 0x%04X)", part_id, ENS160_PART_ID);
+        ESP_LOGW(TAG, "unexpected part id 0x%04X (expect 0x%04X); rejecting",
+                 part_id, ENS160_PART_ID);
+        i2c_master_bus_rm_device(h->dev);
+        free(h);
+        return ESP_ERR_NOT_FOUND;
     }
 
     /* 标准工作模式 */
@@ -93,6 +104,7 @@ esp_err_t ens160_read(const ens160_handle_t handle, ens160_data_t *out)
     if (handle == NULL || out == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    memset(out, 0, sizeof(*out));
 
     uint8_t reg = ENS160_REG_DEV_STATUS;
     uint8_t status = 0;
@@ -101,20 +113,38 @@ esp_err_t ens160_read(const ens160_handle_t handle, ens160_data_t *out)
         return err;
     }
 
-    out->valid = (status & ENS160_STATUS_STATVALID) != 0;
-    out->data_error = (status & ENS160_STATUS_DATAERR) != 0;
+    uint8_t validity = status & ENS160_STATUS_VALIDITY_MASK;
+    if ((status & ENS160_STATUS_STATER) != 0) {
+        out->data_error = true;
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if ((status & ENS160_STATUS_STATAS) == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (validity == ENS160_VALIDITY_INVALID) {
+        out->data_error = true;
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+    if (validity == ENS160_VALIDITY_WARMUP ||
+        validity == ENS160_VALIDITY_STARTUP) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if ((status & ENS160_STATUS_NEWDAT) == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    out->valid = true;
 
-    /* AQI(1) + RAW(2) + eCO2(2) + TVOC(2)，一次读 7 字节 */
-    uint8_t buf[7] = {0};
+    /* AQI(1) + TVOC(2) + eCO2(2)，一次读 5 字节。 */
+    uint8_t buf[5] = {0};
     reg = ENS160_REG_DATA_AQI;
     err = i2c_master_transmit_receive(handle->dev, &reg, 1, buf, sizeof(buf), handle->timeout_ms);
     if (err != ESP_OK) {
         return err;
     }
 
-    out->aqi = buf[0];
+    out->aqi = (uint8_t)(buf[0] & 0x07U);
+    out->tvoc_ppb = (uint16_t)(buf[1] | (buf[2] << 8));
     out->eco2_ppm = (uint16_t)(buf[3] | (buf[4] << 8));
-    out->tvoc_ppb = (uint16_t)(buf[5] | (buf[6] << 8));
     return ESP_OK;
 }
 

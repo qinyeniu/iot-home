@@ -3,12 +3,17 @@
 #include "bmp280.h"
 #include "fake_i2c.h"
 
-/*
- * M0 缺陷用例：错误芯片 ID 必须被拒绝。
- * 当前 bmp280_init() 只告警并继续，因此本测试退出码为 1；
- * CMake 用 WILL_FAIL 标记为“已复现的已知缺陷”。
- */
-int main(void)
+static int s_failures;
+
+#define CHECK(condition) do {                                           \
+    if (!(condition)) {                                                 \
+        printf("CHECK failed: %s (%s:%d)\n", #condition, __FILE__,      \
+               __LINE__);                                               \
+        ++s_failures;                                                   \
+    }                                                                   \
+} while (0)
+
+static esp_err_t init_with_id(uint8_t chip_id, bmp280_handle_t *out)
 {
     bmp280_config_t cfg = {
         .bus = fake_i2c_bus(),
@@ -16,19 +21,36 @@ int main(void)
         .scl_speed_hz = BMP280_I2C_SPEED_DEFAULT,
         .timeout_ms = 100,
     };
-    bmp280_handle_t handle = NULL;
 
     fake_i2c_reset();
     fake_i2c_set_profile(FAKE_I2C_PROFILE_BMP280);
-    fake_i2c_set_bmp280_chip_id(0x00U);
+    fake_i2c_set_bmp280_chip_id(chip_id);
+    return bmp280_init(&cfg, out);
+}
 
-    esp_err_t err = bmp280_init(&cfg, &handle);
-    if (err == ESP_OK) {
-        printf("KNOWN DEFECT: bmp280 accepted chip id 0x00\n");
-        bmp280_deinit(handle);
-        return 1;
+int main(void)
+{
+    bmp280_handle_t handle = NULL;
+    bmp280_data_t sample = {0};
+
+    /* 错误芯片 ID 必须拒绝，且不能留下可用句柄。 */
+    CHECK(init_with_id(0x00U, &handle) == ESP_ERR_NOT_FOUND);
+    CHECK(handle == NULL);
+
+    /* 正确 ID 必须能初始化并读出样本。 */
+    CHECK(init_with_id(BMP280_CHIP_ID, &handle) == ESP_OK);
+    CHECK(handle != NULL);
+    if (handle != NULL) {
+        CHECK(bmp280_read(handle, &sample) == ESP_OK);
+        CHECK(sample.temperature_c > -50.0f && sample.temperature_c < 100.0f);
+        CHECK(sample.pressure_hpa > 0.0f);
+        CHECK(bmp280_deinit(handle) == ESP_OK);
     }
 
-    printf("bmp280 rejected wrong chip id: %s\n", esp_err_to_name(err));
+    if (s_failures != 0) {
+        printf("%d check(s) failed\n", s_failures);
+        return 1;
+    }
+    printf("bmp280 contract: all checks passed\n");
     return 0;
 }

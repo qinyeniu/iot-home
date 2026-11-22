@@ -21,7 +21,10 @@
 #define AHT21_MEAS_DELAY_MS   80
 #define AHT21_RETRY_COUNT     10
 #define AHT21_RETRY_DELAY_MS  50
-#define AHT21_DATA_LEN        6
+#define AHT21_DATA_LEN        7
+
+#define AHT21_CRC_INIT        0xFFU
+#define AHT21_CRC_POLY        0x31U
 
 static const char *TAG = "aht21";
 
@@ -31,11 +34,27 @@ struct aht21_device {
     uint32_t timeout_ms;
 };
 
+static uint8_t aht21_crc8(const uint8_t *data, size_t len)
+{
+    uint8_t crc = AHT21_CRC_INIT;
+
+    for (size_t i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (uint8_t bit = 0; bit < 8; ++bit) {
+            crc = (crc & 0x80U) != 0
+                      ? (uint8_t)((crc << 1) ^ AHT21_CRC_POLY)
+                      : (uint8_t)(crc << 1);
+        }
+    }
+    return crc;
+}
+
 esp_err_t aht21_init(const aht21_config_t *cfg, aht21_handle_t *out)
 {
     if (cfg == NULL || out == NULL || cfg->bus == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    *out = NULL;
 
     uint8_t addr = (cfg->addr == 0) ? AHT21_I2C_ADDR_DEFAULT : cfg->addr;
     uint32_t speed = (cfg->scl_speed_hz == 0) ? AHT21_I2C_SPEED_DEFAULT : cfg->scl_speed_hz;
@@ -93,6 +112,14 @@ esp_err_t aht21_read(const aht21_handle_t handle, aht21_data_t *out)
             return err;
         }
         if (!(buf[0] & AHT21_STATUS_BUSY)) {
+            if ((buf[0] & AHT21_STATUS_CALIB) == 0) {
+                ESP_LOGW(TAG, "not calibrated, status=0x%02X", buf[0]);
+                return ESP_ERR_INVALID_STATE;
+            }
+            if (aht21_crc8(buf, AHT21_DATA_LEN - 1) != buf[AHT21_DATA_LEN - 1]) {
+                ESP_LOGW(TAG, "bad measurement CRC");
+                return ESP_ERR_INVALID_CRC;
+            }
             uint32_t hum_raw = ((uint32_t)buf[1] << 12) | ((uint32_t)buf[2] << 4) | ((uint32_t)buf[3] >> 4);
             uint32_t temp_raw = ((uint32_t)(buf[3] & 0x0F) << 16) | ((uint32_t)buf[4] << 8) | (uint32_t)buf[5];
             out->humidity_pct = (float)hum_raw / 1048576.0f * 100.0f;

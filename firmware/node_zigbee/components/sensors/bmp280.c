@@ -118,6 +118,7 @@ esp_err_t bmp280_init(const bmp280_config_t *cfg, bmp280_handle_t *out)
     if (cfg == NULL || out == NULL || cfg->bus == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    *out = NULL;
 
     uint8_t addr = (cfg->addr == 0) ? BMP280_I2C_ADDR_DEFAULT : cfg->addr;
     uint32_t speed = (cfg->scl_speed_hz == 0) ? BMP280_I2C_SPEED_DEFAULT : cfg->scl_speed_hz;
@@ -141,7 +142,7 @@ esp_err_t bmp280_init(const bmp280_config_t *cfg, bmp280_handle_t *out)
         return err;
     }
 
-    /* 校验芯片 ID（兼容部分国产芯片 ID 不一致，仅告警） */
+    /* 错误芯片 ID 默认拒绝，避免把其他 I2C 设备当成 BMP280。 */
     uint8_t reg = BMP280_REG_CHIP_ID;
     uint8_t chip_id = 0;
     err = i2c_master_transmit_receive(h->dev, &reg, 1, &chip_id, 1, timeout_ms);
@@ -151,7 +152,11 @@ esp_err_t bmp280_init(const bmp280_config_t *cfg, bmp280_handle_t *out)
         return err;
     }
     if (chip_id != BMP280_CHIP_ID) {
-        ESP_LOGW(TAG, "unexpected chip id 0x%02X (expect 0x%02X)", chip_id, BMP280_CHIP_ID);
+        ESP_LOGW(TAG, "unexpected chip id 0x%02X (expect 0x%02X); rejecting",
+                 chip_id, BMP280_CHIP_ID);
+        i2c_master_bus_rm_device(h->dev);
+        free(h);
+        return ESP_ERR_NOT_FOUND;
     }
 
     /* 配置测量寄存器 */

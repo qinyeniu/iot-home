@@ -58,12 +58,5 @@ add_test(NAME ens160_contract COMMAND test_ens160_contract)
 add_test(NAME mpu6050_contract COMMAND test_mpu6050_contract)
 add_test(NAME aht21_contract COMMAND test_aht21_contract)
 
-# M0 已知缺陷：当前实现会接受错误 ID 或无效样本；测试退出码 1 表示缺陷
-# 仍可复现。修复驱动后应删除对应的 WILL_FAIL 标记。
-# mpu6050_contract 已修复（错误 WHO_AM_I 现在返回 ESP_ERR_NOT_FOUND），
-# 因此不再标记 WILL_FAIL。
-set_tests_properties(
-    bmp280_contract
-    ens160_contract
-    aht21_contract
-    PROPERTIES WILL_FAIL TRUE)
+# 旧回退驱动的 contract 测试不再使用 WILL_FAIL：
+# 错误 ID、未校准、CRC 错误和无效状态都必须让测试以 0 退出。

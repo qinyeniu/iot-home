@@ -85,6 +85,10 @@ Invoke-Checked "node_zigbee host tests" {
     & (Join-Path $repoRoot "firmware\node_zigbee\tests\host\run_host_tests.ps1")
 }
 
+Invoke-Checked "legacy sensor coverage" {
+    & (Join-Path $repoRoot "firmware\tests\run_legacy_sensor_coverage.ps1")
+}
+
 if (-not $SkipFirmwareBuild) {
     if (-not $env:IDF_PATH) {
         if (-not (Test-Path -LiteralPath $IdfExport)) {

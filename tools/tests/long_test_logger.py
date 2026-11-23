@@ -38,6 +38,7 @@ def main() -> int:
     links: dict[str, serial.Serial | None] = {port: None for port in ports}
     files: dict[str, object] = {}
     retry_at: dict[str, float] = {port: 0.0 for port in ports}
+    opened_once: set[str] = set()
 
     for port in ports:
         path = out_dir / f"{port.lower()}_{_stamp().replace(':', '')}.log"
@@ -65,6 +66,14 @@ def main() -> int:
                     link.rts = False
                     link.open()
                     print(f"[logger] opened {port}", file=sys.stderr, flush=True)
+                    # The USB CDC driver can hand over bytes that were
+                    # buffered before this open.  Right after a device reboot
+                    # those may end in a partial old line, which the analyzer
+                    # would read as a huge uptime rollback.  Flush only the
+                    # initial open; reconnects keep their boot banner.
+                    if port not in opened_once:
+                        link.reset_input_buffer()
+                        opened_once.add(port)
                     links[port] = link
                     handle.write(f"\n# {port} opened {_stamp()}\n".encode())
                     handle.flush()

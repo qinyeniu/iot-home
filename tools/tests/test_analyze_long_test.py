@@ -149,6 +149,57 @@ def test_paired_long_test_fail_on_uptime_rollback(tmp_path):
     assert any("uptime" in item for item in result["failure_reasons"])
 
 
+def test_paired_long_test_ignores_small_uptime_jitter(tmp_path):
+    node_log = tmp_path / "node.txt"
+    gateway_log = tmp_path / "gateway.txt"
+    write_log(
+        node_log,
+        [
+            node_stats(1000, 10),
+            node_stats(70000, 70),
+            node_stats(69990, 70),
+            node_stats(70180, 71),
+        ],
+    )
+    write_log(
+        gateway_log,
+        [gateway_line(1000, False), gateway_line(70180, True)],
+    )
+
+    result = analyze_long_test.analyze_pair(
+        node_log, gateway_log, target_duration_s=60, gap_threshold_s=300
+    )
+
+    assert result["verdict"] == "PASS"
+    assert result["node"]["uptime_rollbacks"] == 0
+    assert result["node"]["uptime_reorders"] == 1
+    assert result["node"]["restart_event_count"] == 0
+
+
+def test_coverage_tolerance_accepts_sampling_quantization(tmp_path):
+    node_log = tmp_path / "node.txt"
+    gateway_log = tmp_path / "gateway.txt"
+    write_log(node_log, [node_stats(1000, 10), node_stats(70000, 70)])
+    write_log(
+        gateway_log,
+        [gateway_line(1000, False), gateway_line(70900, True)],
+    )
+
+    strict = analyze_long_test.analyze_pair(
+        node_log, gateway_log, target_duration_s=72
+    )
+    tolerant = analyze_long_test.analyze_pair(
+        node_log,
+        gateway_log,
+        target_duration_s=72,
+        coverage_tolerance_s=5,
+    )
+
+    assert strict["verdict"] == "INCOMPLETE"
+    assert tolerant["verdict"] == "PASS"
+    assert tolerant["coverage_tolerance_s"] == 5
+
+
 def test_paired_long_test_fail_on_anis_colored_mac_burst(tmp_path):
     node_log = tmp_path / "node.txt"
     gateway_log = tmp_path / "gateway.txt"

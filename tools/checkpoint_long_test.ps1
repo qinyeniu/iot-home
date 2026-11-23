@@ -44,6 +44,7 @@ try {
         $json = Join-Path $resolved_output ("checkpoint-{0}s.json" -f $offset)
         $markdown = Join-Path $resolved_output ("checkpoint-{0}s.md" -f $offset)
         & $PythonExecutable tools/analyze_long_test.py --target-duration $offset `
+            --coverage-tolerance 300 `
             --json $json --markdown $markdown $resolved_node $resolved_gateway
 
         if ($LASTEXITCODE -ne 0) {

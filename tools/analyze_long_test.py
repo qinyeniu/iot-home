@@ -311,6 +311,7 @@ def analyze_log(
     mac_storm_threshold: int = 20,
     mac_window_s: float = 60.0,
     rf_failure_run_threshold: int = 5,
+    uptime_jitter_ms: int = 1000,
 ) -> dict[str, Any]:
     """流式分析单份 ESP 串口日志。"""
     total_lines = 0
@@ -319,6 +320,7 @@ def analyze_log(
     last_uptime_ms: int | None = None
     previous_uptime_ms: int | None = None
     uptime_rollbacks = 0
+    uptime_reorders = 0
     saw_uptime = False
 
     counts: Counter[str] = Counter()
@@ -427,11 +429,15 @@ def analyze_log(
 
             if first_uptime_ms is None:
                 first_uptime_ms = uptime_ms
-            last_uptime_ms = uptime_ms
+            if last_uptime_ms is None or uptime_ms > last_uptime_ms:
+                last_uptime_ms = uptime_ms
 
             if previous_uptime_ms is not None:
                 delta_ms = uptime_ms - previous_uptime_ms
-                if delta_ms < 0:
+                if delta_ms < 0 and -delta_ms <= uptime_jitter_ms:
+                    # 多任务日志可能相差几毫秒乱序，不能当成重启。
+                    uptime_reorders += 1
+                elif delta_ms < 0:
                     uptime_rollbacks += 1
                     restart_count += 1
                     # 先封存旧启动段，再按新启动段重置时间轴。
@@ -453,6 +459,7 @@ def analyze_log(
                     last_stats = None
                     first_uptime_ms = uptime_ms
                     last_uptime_ms = uptime_ms
+                    previous_uptime_ms = uptime_ms
                     reset_rf_failure_run()
                     add_sample(
                         restart_events,
@@ -587,7 +594,8 @@ def analyze_log(
                 elif window_count < mac_storm_threshold:
                     mac_burst_active = False
 
-            previous_uptime_ms = uptime_ms
+            if previous_uptime_ms is None or uptime_ms >= previous_uptime_ms:
+                previous_uptime_ms = uptime_ms
             saw_uptime = True
 
     if first_uptime_ms is not None and last_uptime_ms is not None:
@@ -657,6 +665,7 @@ def analyze_log(
         "initial_boot_markers": initial_boot_markers,
         "initial_boot_marker_count": initial_boot_count,
         "uptime_rollbacks": uptime_rollbacks,
+        "uptime_reorders": uptime_reorders,
         "mac_no_buffer": {
             "total": mac_total,
             "max_events_in_window": mac_max_in_window,
@@ -829,6 +838,8 @@ def analyze_pair(
     gap_threshold_s: float = 300,
     mac_storm_threshold: int = 20,
     rf_failure_run_threshold: int = 5,
+    uptime_jitter_ms: int = 1000,
+    coverage_tolerance_s: float = 0.0,
 ) -> dict[str, Any]:
     """分析双日志并给出汇总判定。"""
     node = analyze_log(
@@ -837,6 +848,7 @@ def analyze_pair(
         gap_threshold_s=gap_threshold_s,
         mac_storm_threshold=mac_storm_threshold,
         rf_failure_run_threshold=rf_failure_run_threshold,
+        uptime_jitter_ms=uptime_jitter_ms,
     )
     gateway = analyze_log(
         gateway_log,
@@ -844,6 +856,7 @@ def analyze_pair(
         gap_threshold_s=gap_threshold_s,
         mac_storm_threshold=mac_storm_threshold,
         rf_failure_run_threshold=rf_failure_run_threshold,
+        uptime_jitter_ms=uptime_jitter_ms,
     )
 
     first_stats = node.get("first_report_stats") or {}
@@ -976,7 +989,10 @@ def analyze_pair(
         )
 
     incomplete_reasons: list[str] = []
-    if duration_s < target_duration_s:
+    effective_target_s = max(
+        0.0, target_duration_s - max(0.0, coverage_tolerance_s)
+    )
+    if duration_s < effective_target_s:
         remaining = max(0.0, target_duration_s - duration_s)
         incomplete_reasons.append(
             f"目标时长 {target_duration_s:g} 秒未满足：当前覆盖 "
@@ -1004,6 +1020,7 @@ def analyze_pair(
         "verdict": verdict,
         "duration_s": duration_s,
         "target_duration_s": target_duration_s,
+        "coverage_tolerance_s": coverage_tolerance_s,
         "gap_threshold_s": gap_threshold_s,
         "failure_reasons": failure_reasons,
         "degraded_reasons": degraded_reasons,
@@ -1036,6 +1053,14 @@ def format_markdown(result: dict[str, Any]) -> str:
         "",
         f"- 日志覆盖时长：{result['duration_s']:.1f} 秒",
         f"- 目标时长：{result['target_duration_s']:g} 秒",
+        *(
+            [
+                f"- 覆盖容忍：{result['coverage_tolerance_s']:g} 秒"
+                "（采样周期量化）"
+            ]
+            if result.get("coverage_tolerance_s", 0) > 0
+            else []
+        ),
         f"- 观察缺口阈值：{result['gap_threshold_s']:g} 秒",
         f"- 节点日志：{node['lines']} 行，ESP 日志 {node['esp_lines']} 行",
         f"- 网关日志：{gateway['lines']} 行，ESP 日志 {gateway['esp_lines']} 行",
@@ -1157,10 +1182,12 @@ def format_markdown(result: dict[str, Any]) -> str:
             "## 重启与严重事件",
             "",
             f"- 节点 uptime 回跳：{node['uptime_rollbacks']}；"
+            f"乱序容忍：{node.get('uptime_reorders', 0)}；"
             f"严重事件：{node['fatal_event_count']}；"
             f"重启事件：{node['restart_event_count']}；"
             f"采集前 boot 标记：{node['initial_boot_marker_count']}。",
             f"- 网关 uptime 回跳：{gateway['uptime_rollbacks']}；"
+            f"乱序容忍：{gateway.get('uptime_reorders', 0)}；"
             f"严重事件：{gateway['fatal_event_count']}；"
             f"重启事件：{gateway['restart_event_count']}；"
             f"采集前 boot 标记：{gateway['initial_boot_marker_count']}。",
@@ -1268,6 +1295,18 @@ def parse_args() -> argparse.Namespace:
         default=5,
         help="连续 RF 下发失败阈值，默认 5 次",
     )
+    parser.add_argument(
+        "--uptime-jitter-ms",
+        type=positive_int,
+        default=1000,
+        help="允许的 uptime 日志乱序毫秒数，默认 1000",
+    )
+    parser.add_argument(
+        "--coverage-tolerance",
+        type=float,
+        default=0.0,
+        help="覆盖时长的采样量化容忍秒数，默认 0",
+    )
     parser.add_argument("--json", type=Path, help="写入 JSON 结果")
     parser.add_argument("--markdown", type=Path, help="写入 Markdown 报告")
     return parser.parse_args()
@@ -1288,6 +1327,8 @@ def main() -> int:
         gap_threshold_s=args.gap_threshold,
         mac_storm_threshold=args.mac_storm_threshold,
         rf_failure_run_threshold=args.rf_failure_run_threshold,
+        uptime_jitter_ms=args.uptime_jitter_ms,
+        coverage_tolerance_s=args.coverage_tolerance,
     )
 
     markdown = format_markdown(result)

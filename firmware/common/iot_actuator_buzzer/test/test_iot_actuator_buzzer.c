@@ -217,6 +217,56 @@ static void test_auto_off_gpio_error(void)
     CHECK(iot_buzzer_get_health(buzzer, &health) == ESP_OK);
     CHECK(health.gpio_errors == 1U);
     fake_gpio_set_level_error(BUZZER_GPIO, 0);
+    /*
+     * 安全关闭失败后不能就此放弃：tick() 必须继续重试静音，
+     * 否则蜂鸣器会一直响到人工断电。
+     */
+    CHECK(iot_buzzer_tick(buzzer) == ESP_OK);
+    CHECK(gpio_get_level(BUZZER_GPIO) == 1);
+    CHECK(iot_buzzer_get_state(buzzer, &state) == ESP_OK);
+    CHECK(state.auto_off_count == 1U);
+    CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
+}
+
+static void test_tick_retries_manual_off_after_gpio_error(void)
+{
+    iot_buzzer_handle_t buzzer = make_buzzer(1000U);
+    iot_buzzer_state_t state;
+
+    CHECK(iot_buzzer_set(buzzer, true) == ESP_OK);
+    CHECK(gpio_get_level(BUZZER_GPIO) == 0);
+    fake_gpio_set_level_error(BUZZER_GPIO, ESP_FAIL);
+    CHECK(iot_buzzer_set(buzzer, false) == ESP_FAIL);
+    CHECK(gpio_get_level(BUZZER_GPIO) == 0);
+
+    fake_gpio_set_level_error(BUZZER_GPIO, 0);
+    CHECK(iot_buzzer_tick(buzzer) == ESP_OK);
+    CHECK(gpio_get_level(BUZZER_GPIO) == 1);
+    CHECK(iot_buzzer_get_state(buzzer, &state) == ESP_OK);
+    /* 人工关闭的重试不是超时自动关闭，不应计入 auto_off_count。 */
+    CHECK(state.auto_off_count == 0U);
+    CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
+}
+
+static void test_tick_auto_off_survives_failed_repeat_on(void)
+{
+    iot_buzzer_handle_t buzzer = make_buzzer(1000U);
+    iot_buzzer_state_t state;
+
+    CHECK(iot_buzzer_set(buzzer, true) == ESP_OK);
+    fake_esp_timer_advance(500000);
+
+    /* 重复 ON 写失败时，蜂鸣器仍在响，最长鸣响计时不能被清掉。 */
+    fake_gpio_set_level_error(BUZZER_GPIO, ESP_FAIL);
+    CHECK(iot_buzzer_set(buzzer, true) == ESP_FAIL);
+    CHECK(gpio_get_level(BUZZER_GPIO) == 0);
+    fake_gpio_set_level_error(BUZZER_GPIO, 0);
+
+    fake_esp_timer_advance(700000);
+    CHECK(iot_buzzer_tick(buzzer) == ESP_OK);
+    CHECK(gpio_get_level(BUZZER_GPIO) == 1);
+    CHECK(iot_buzzer_get_state(buzzer, &state) == ESP_OK);
+    CHECK(state.auto_off_count == 1U);
     CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
 }
 
@@ -368,6 +418,8 @@ int main(void)
     test_set_does_not_use_input_readback_as_confirmation();
     test_tick_guards();
     test_auto_off_gpio_error();
+    test_tick_retries_manual_off_after_gpio_error();
+    test_tick_auto_off_survives_failed_repeat_on();
     test_init_failure_paths();
     test_init_preloads_silence_before_enabling_output();
     test_init_does_not_enable_output_if_preload_fails();

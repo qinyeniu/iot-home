@@ -84,12 +84,13 @@
 
 | ID | 动作 | 预期 | 证据 | 状态 |
 |---|---|---|---|---|
-| B-01 | 初始化 | 默认静音 | 初始化主机测试 | PASS(E1) |
+| B-01 | 初始化 | 默认静音；使能输出瞬间即为静音电平 | `test_init_defaults_to_off`、`test_init_preloads_silence_before_enabling_output` | PASS(E1) |
 | B-02 | ON 1 s | 到点自动关闭 | `test_on_off_and_remaining`、`test_auto_off_and_refresh` | PASS(E1) |
 | B-03 | 重复触发 | 刷新剩余时间，不阻塞任务 | 主机测试 | PASS(E1) |
 | B-04 | GPIO 失败 | 保持安全 OFF，健康记录错误 | `test_gpio_error_keeps_safe_state` | PASS(E1) |
 | B-05 | 100 次鸣叫 | 计数/状态一致 | `test_100_beep_cycles` | PASS(E1) |
 | B-06 | 复位 | 默认静音 | 2026-11-21 复位默认值逐项取证 | PASS(E2/E4) |
+| B-07 | 关闭写失败 | `tick()` 持续重试直至静音；超时关闭成功才计数 | `test_auto_off_gpio_error`、`test_tick_retries_manual_off_after_gpio_error`、`test_tick_auto_off_survives_failed_repeat_on` | PASS(E1) |
 
 未完成：
 

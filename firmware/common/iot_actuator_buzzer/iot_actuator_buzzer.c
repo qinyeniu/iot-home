@@ -10,6 +10,9 @@ struct iot_buzzer_device {
     iot_actuator_command_state_t command;
     bool commanded_on;
     bool accepted_on;
+    bool sounding;          /* 最近一次成功写入的物理状态 */
+    bool off_pending;       /* 关闭写入失败，tick 需继续重试 */
+    bool off_pending_auto;  /* 待重试的关闭来自最长鸣响超时 */
     uint64_t on_since_us;
     uint32_t auto_off_count;
     uint64_t last_change_us;
@@ -41,6 +44,7 @@ static esp_err_t buzzer_apply(iot_buzzer_handle_t handle, bool on,
 
     handle->commanded_on = on;
     handle->accepted_on = true;
+    handle->sounding = on;
     handle->last_change_us = now_us;
     if (on) {
         handle->on_since_us = now_us;
@@ -121,7 +125,16 @@ esp_err_t iot_buzzer_set(iot_buzzer_handle_t handle, bool on)
     }
     uint64_t now_us = (uint64_t)esp_timer_get_time();
     iot_actuator_health_on_command(&handle->health);
-    return buzzer_apply(handle, on, now_us);
+    esp_err_t err = buzzer_apply(handle, on, now_us);
+    if (err == ESP_OK) {
+        handle->off_pending = false;
+        handle->off_pending_auto = false;
+    } else if (!on) {
+        /* 关闭写失败必须保留重试，不能让蜂鸣器一直响。 */
+        handle->off_pending = true;
+        handle->off_pending_auto = false;
+    }
+    return err;
 }
 
 esp_err_t iot_buzzer_tick(iot_buzzer_handle_t handle)
@@ -132,10 +145,26 @@ esp_err_t iot_buzzer_tick(iot_buzzer_handle_t handle)
     if (!handle->health.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (!handle->commanded_on || !handle->accepted_on) {
+    uint64_t now_us = (uint64_t)esp_timer_get_time();
+    if (handle->off_pending) {
+        bool was_auto = handle->off_pending_auto;
+        esp_err_t err = buzzer_apply(handle, false, now_us);
+        if (err == ESP_OK) {
+            handle->off_pending = false;
+            handle->off_pending_auto = false;
+            if (was_auto) {
+                handle->auto_off_count++;
+            }
+        }
+        return err;
+    }
+    /*
+     * 只有最近一次成功写入仍是 ON 时才需要超时保护。
+     * 重复 ON 写失败不能清掉 on_since_us，否则会绕过最长鸣响限制。
+     */
+    if (!handle->sounding || !handle->commanded_on) {
         return ESP_OK;
     }
-    uint64_t now_us = (uint64_t)esp_timer_get_time();
     uint64_t limit_us = (uint64_t)handle->config.max_on_ms * 1000U;
     if (now_us < handle->on_since_us ||
         now_us - handle->on_since_us < limit_us) {
@@ -144,6 +173,9 @@ esp_err_t iot_buzzer_tick(iot_buzzer_handle_t handle)
     esp_err_t err = buzzer_apply(handle, false, now_us);
     if (err == ESP_OK) {
         handle->auto_off_count++;
+    } else {
+        handle->off_pending = true;
+        handle->off_pending_auto = true;
     }
     return err;
 }
@@ -158,7 +190,7 @@ esp_err_t iot_buzzer_get_state(iot_buzzer_handle_t handle,
         return ESP_ERR_INVALID_STATE;
     }
     uint32_t remaining_ms = 0U;
-    if (handle->commanded_on && handle->accepted_on) {
+    if (handle->sounding) {
         uint64_t now_us = (uint64_t)esp_timer_get_time();
         uint64_t limit_us = (uint64_t)handle->config.max_on_ms * 1000U;
         uint64_t elapsed = now_us >= handle->on_since_us

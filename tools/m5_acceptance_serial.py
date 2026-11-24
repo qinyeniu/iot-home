@@ -56,6 +56,10 @@ HEALTH_FIELD_RE = re.compile(
 
 SENSOR_KEYS = ("aht21", "bh1750", "bmp280", "ens160", "mpu", "radar")
 
+# 拔 I2C 总线（SDA=IO2 / SCL=IO3）只会影响这五个传感器；
+# LD2410C 走 UART，必须单独用 sensor-replug 验证。
+BUS_I2C_SENSOR_KEYS = ("aht21", "bh1750", "bmp280", "ens160", "mpu")
+
 SENSOR_RECOVERY_PATTERNS = {
     "aht21": (
         re.compile(r"AHT21:\s*driver recovered"),
@@ -121,6 +125,8 @@ class CycleResult:
     ready_seen: bool = False
     panic: list[str] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
+    recovered: list[str] = field(default_factory=list)
+    offline_seen: list[str] = field(default_factory=list)
 
 
 def _matches(patterns: tuple[re.Pattern[str], ...], line: str) -> bool:
@@ -188,6 +194,43 @@ def is_ready_meta(data: Optional[dict]) -> bool:
 
 def sensor_recovery_match(sensor: str, line: str) -> bool:
     return _matches(SENSOR_RECOVERY_PATTERNS[sensor], line)
+
+
+class BusRecoveryTracker:
+    """跟踪一次 I2C 总线断线后五个传感器是否全部恢复。"""
+
+    def __init__(self, baseline: Optional[dict[str, int]]) -> None:
+        self.baseline = baseline or {}
+        self.pending: set[str] = set(BUS_I2C_SENSOR_KEYS)
+        self.offline_seen: set[str] = set()
+        self.evidence: list[str] = []
+
+    def feed(self, line: str) -> bool:
+        for sensor in BUS_I2C_SENSOR_KEYS:
+            if sensor in self.pending and sensor_recovery_match(sensor, line):
+                self.pending.discard(sensor)
+                self.evidence.append(f"{sensor}: {line}")
+        sensors = parse_health(line)
+        if not sensors:
+            return not self.pending
+        for sensor, health in sensors.items():
+            if sensor not in self.pending:
+                continue
+            if health.online == 0:
+                self.offline_seen.add(sensor)
+                continue
+            baseline = self.baseline.get(sensor)
+            recovered = (health.read_ok > baseline
+                         if baseline is not None
+                         else health.read_ok > 0)
+            if recovered:
+                self.pending.discard(sensor)
+                self.evidence.append(f"{sensor}: {line}")
+        return not self.pending
+
+    @property
+    def recovered(self) -> list[str]:
+        return [s for s in BUS_I2C_SENSOR_KEYS if s not in self.pending]
 
 
 class SerialSession:
@@ -334,6 +377,28 @@ def wait_for_port_absent(port: str, timeout_s: float) -> bool:
             probe.close()
             time.sleep(0.3)
     return False
+
+
+def drain_for(
+    session: SerialSession,
+    seconds: float,
+    on_line: Callable[[str], None],
+) -> None:
+    """在固定窗口内持续消费串口，避免缓冲区堆积。"""
+    deadline = time.monotonic() + seconds
+    next_report = 0.0
+    while time.monotonic() < deadline:
+        if not session.ensure_open():
+            time.sleep(0.3)
+            continue
+        line = session.readline()
+        if line is not None:
+            on_line(line)
+        now = time.monotonic()
+        if now >= next_report:
+            print(f"  断线剩余 {deadline - now:.0f}s", end="\r", flush=True)
+            next_report = now + 5.0
+    print(" " * 30, end="\r", flush=True)
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -490,6 +555,109 @@ def run_cold_start(args: argparse.Namespace) -> int:
 
     passed = sum(1 for result in results if result.status == "PASS")
     print(f"\n冷启动完成：{passed}/{len(results)} PASS，"
+          f"输出 {json_path}")
+    return 0 if failures == 0 and len(results) == args.cycles else 1
+
+
+def run_bus_replug(args: argparse.Namespace) -> int:
+    run_dir = _new_run_dir(Path(args.out_dir), "bus-replug")
+    log_path = run_dir / "serial.log"
+    json_path = run_dir / "bus-replug.json"
+    md_path = run_dir / "bus-replug.md"
+    session = SerialSession(args.port, args.baud, log_path, args.verbose)
+    results: list[CycleResult] = []
+    failures = 0
+    baseline: Optional[dict[str, int]] = None
+
+    print(f"输出目录：{run_dir}")
+    print("总线：I2C SDA=IO2 / SCL=IO3；覆盖五个 I2C 传感器；"
+          "LD2410C 走 UART，不在此项。")
+
+    try:
+        print("等待 HEALTH 基线（最多 210s）...", flush=True)
+        state, line, panics = wait_for_line(
+            session, 210.0, lambda current: bool(parse_health(current)))
+        if state == "ok":
+            sensors = parse_health(line)
+            baseline = {
+                name: sensors[name].read_ok
+                for name in BUS_I2C_SENSOR_KEYS if name in sensors
+            }
+            print(f"基线 read_ok={baseline}")
+        else:
+            print("未取得 HEALTH 基线，将用恢复日志/read_ok>0 判定。")
+        if panics:
+            print("基线窗口检测到 panic，停止。", file=sys.stderr)
+            return 1
+
+        for cycle in range(1, args.cycles + 1):
+            input(
+                f"\n[{cycle}/{args.cycles}] 请保持节点 USB 供电，只拔下 "
+                f"I2C 总线 SDA=IO2 / SCL=IO3（不要拔 VCC/GND），"
+                f"然后按 Enter 开始断线窗口..."
+            )
+            tracker = BusRecoveryTracker(baseline)
+            print(f"  断线保持 {args.disconnect_seconds:.0f}s ...", flush=True)
+            drain_for(session, args.disconnect_seconds, tracker.feed)
+
+            input("请插回 IO2/IO3 两根总线线，然后按 Enter 开始恢复计时...")
+            tracker.pending = set(BUS_I2C_SENSOR_KEYS)
+            started = time.monotonic()
+            state, line, panics = wait_for_line(
+                session, args.recovery_timeout, tracker.feed)
+            duration = time.monotonic() - started
+
+            if state == "ok" and not panics:
+                status = "PASS"
+                detail = (
+                    f"五路 I2C 全部恢复：{', '.join(tracker.recovered)}；"
+                    f"断线期间离线："
+                    f"{', '.join(sorted(tracker.offline_seen)) or '未捕获'}"
+                )
+            elif panics:
+                status = "FAIL"
+                detail = "恢复窗口检测到 panic/复位标记"
+            else:
+                status = "FAIL"
+                detail = "I2C 总线恢复超时"
+
+            result = CycleResult(
+                cycle=cycle,
+                status=status,
+                detail=detail,
+                duration_s=duration,
+                ready_seen=(state == "ok"),
+                panic=panics,
+                evidence=tracker.evidence[-8:],
+                recovered=tracker.recovered,
+                offline_seen=sorted(tracker.offline_seen),
+            )
+            results.append(result)
+            if status != "PASS":
+                failures += 1
+            _write_json(json_path, {
+                "port": args.port,
+                "bus": "I2C SDA=IO2 SCL=IO3",
+                "cycles_requested": args.cycles,
+                "baseline_read_ok": baseline,
+                "results": [asdict(r) for r in results],
+            })
+            _write_markdown(
+                md_path,
+                "M5 I2C 总线级断线/重插验收",
+                results,
+                extra=(f"断开时长：{args.disconnect_seconds:.0f}s；"
+                       f"覆盖：{', '.join(BUS_I2C_SENSOR_KEYS)}；"
+                       f"基线 read_ok：{baseline}"),
+            )
+            print(f"  {status} 恢复用时 {duration:.2f}s")
+            if status != "PASS" and not args.keep_going:
+                break
+    finally:
+        session.close()
+
+    passed = sum(1 for result in results if result.status == "PASS")
+    print(f"\nI2C 总线重插完成：{passed}/{len(results)} PASS，"
           f"输出 {json_path}")
     return 0 if failures == 0 and len(results) == args.cycles else 1
 
@@ -683,6 +851,41 @@ def run_selftest() -> int:
     check(buffered.readline() == "line1", "buffered readline 1")
     check(buffered.readline() == "line2", "buffered readline 2")
     check(buffered.readline() == "line3", "buffered readline 3")
+
+    bus_tracker = BusRecoveryTracker({
+        name: 10 for name in BUS_I2C_SENSOR_KEYS
+    })
+    bus_recovery_lines = (
+        "AHT21: driver recovered",
+        "BH1750: driver recovered",
+        "BMP280 driver recovered",
+        "ENS160 driver recovered",
+        "IMU driver recovered",
+    )
+    for index, sample in enumerate(bus_recovery_lines):
+        finished = bus_tracker.feed(sample)
+        check(finished == (index == len(bus_recovery_lines) - 1),
+              f"bus recovery step {index + 1}")
+    check(bus_tracker.pending == set(), "bus recovery pending empty")
+
+    health_tracker = BusRecoveryTracker({
+        name: 5 for name in BUS_I2C_SENSOR_KEYS
+    })
+    health_line = (
+        "I (1) zb-sensor: HEALTH heap=1 min=1 stack=1 "
+        "aht21=1/0/0/6/0/0/0 bh1750=1/0/0/6/0/0/0 "
+        "bmp280=1/0/0/6/0/0/0 ens160=1/0/0/6/0/0/0 "
+        "mpu=1/0/0/6/0/0/0"
+    )
+    check(health_tracker.feed(health_line), "bus health recovery")
+
+    offline_tracker = BusRecoveryTracker({})
+    offline_line = (
+        "I (1) zb-sensor: HEALTH heap=1 min=1 stack=1 "
+        "aht21=0/8/1/5/0/0/0"
+    )
+    check(not offline_tracker.feed(offline_line), "bus offline pending")
+    check(offline_tracker.offline_seen == {"aht21"}, "bus offline seen")
     print(f"SELFTEST PASSED ({checks} checks)")
     return 0
 
@@ -723,6 +926,20 @@ def build_parser() -> argparse.ArgumentParser:
     replug.add_argument("--keep-going", action="store_true")
     replug.add_argument("--verbose", action="store_true")
     replug.set_defaults(func=run_sensor_replug)
+
+    bus = sub.add_parser(
+        "bus-replug",
+        help="record I2C bus disconnect/reconnect for five sensors")
+    bus.add_argument("--port", required=True, help="serial port, e.g. COM5")
+    bus.add_argument("--baud", type=int, default=115200)
+    bus.add_argument("--cycles", type=int, default=2)
+    bus.add_argument("--disconnect-seconds", type=float, default=190.0,
+                     help="must exceed the 3-minute sensor sample interval")
+    bus.add_argument("--recovery-timeout", type=float, default=240.0)
+    bus.add_argument("--out-dir", default="backups")
+    bus.add_argument("--keep-going", action="store_true")
+    bus.add_argument("--verbose", action="store_true")
+    bus.set_defaults(func=run_bus_replug)
 
     return parser
 

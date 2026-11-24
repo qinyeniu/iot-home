@@ -112,6 +112,46 @@ python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
 - `backups/m5-replug-<sensor>-日期时间/replug-<sensor>.json`
 - `backups/m5-replug-<sensor>-日期时间/replug-<sensor>.md`
 
+### 3.1 I2C 总线级断线/重插 2 次（一次验证五个 I2C 传感器）
+
+节点 A 的 I2C 模块有并联也有级联，单拔一个可能切断多个下游器件。
+这种情况下用总线级断线作为等效故障注入，一次验证五个 I2C 传感器：
+
+```powershell
+python tools/m5_acceptance_serial.py bus-replug --port COM5 --cycles 2
+```
+
+覆盖范围：`aht21`、`bh1750`、`bmp280`、`ens160`、`mpu`。
+
+**LD2410C 不在本项内**：雷达走 UART，不受 I2C 总线影响，必须单独执行：
+
+```powershell
+python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
+  --sensor radar --cycles 2
+```
+
+操作要求：
+
+1. 保持节点 USB 供电，**只拔 I2C 总线 `SDA=IO2`、`SCL=IO3`**；
+   不要拔 VCC/GND，否则会变成掉电重启而不是热断线；
+2. 拔下后按 Enter，保持默认 190 秒，让至少一个采样周期触发离线；
+3. 插回 IO2/IO3 后按 Enter，工具等待五个传感器全部恢复。
+
+判定：
+
+- PASS：五个 I2C 传感器都出现恢复日志，或 `HEALTH` 中 `online=1`
+  且 `read_ok` 超过断线前基线；
+- 断线期间捕获到的 `online=0` 会写入 `offline_seen`，便于复核；
+- 证据类型标记为 `bus-level`，不冒充六个传感器的单器件隔离测试。
+
+预计时长：每轮基线 + 190 秒断开 + 恢复约 4–6 分钟，2 轮约 10–12 分钟。
+
+输出：
+
+- `backups/m5-bus-replug-日期时间/serial.log`
+- `backups/m5-bus-replug-日期时间/bus-replug.json`
+- `backups/m5-bus-replug-日期时间/bus-replug.md`
+
 ## 4. 证据汇总与判定
 
 全部硬件证据采集完成后，用汇总器做一次机器判定，避免人工数轮次：

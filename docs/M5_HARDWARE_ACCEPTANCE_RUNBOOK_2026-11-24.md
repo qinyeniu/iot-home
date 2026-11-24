@@ -18,31 +18,41 @@
 python tools/m5_acceptance_serial.py selftest
 ```
 
-预期输出：`SELFTEST PASSED (15 checks)`。
+预期输出：`SELFTEST PASSED (24 checks)`。
 
-## 2. 冷启动 30 次
+## 2. 冷启动 5 次
 
 ```powershell
-python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 30
+python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 5
 ```
 
 流程：
 
-1. 工具提示后，手动断电，等待 2 秒再上电；
-2. 工具等待 `ESP-ROM:esp32c6` 或 `app_init: Project name:` 启动标记；
-3. 继续等待 `META valid>=63 err_mask=0` 或六个传感器全部在线的
-   `HEALTH` 行；
-4. 单轮通过后自动进入下一轮。
+1. 工具提示后，拔掉节点电源（USB）；工具会轮询串口，确认端口真正消失；
+2. 看到“已确认断电”后，等待 2 秒再把 USB 插回；
+3. 工具等待 `ESP-ROM:esp32c6` 或 `app_init: Project name:` 启动标记；
+4. 继续等待六个驱动初始化完成：AHT21、BH1750、BMP280、ENS160、
+   MPU6500、LD2410C 各出现一条 ready/setup OK 日志；
+5. 单轮通过后自动进入下一轮。
+
+注意：打开 USB-Serial/JTAG 串口本身可能触发一次复位。工具必须先看到
+端口消失，才能把后面的启动标记算作真正的冷启动；如果端口一直存在，
+该轮直接判 FAIL，避免把串口复位伪装成冷启动。
+
+冷启动只判定“六个驱动是否初始化成功”，不等待 180 秒采样周期和
+ENS160 预热。ENS160 预热、雷达首帧和样本有效性由 24 h 长测与断线/
+重插验收覆盖，避免每轮白等 3–5 分钟。
 
 判定：
 
-- PASS：看到启动标记 + 传感器就绪，且窗口内无 panic、断言、看门狗、
+- PASS：看到启动标记 + 六个驱动初始化完成，且窗口内无 panic、断言、看门狗、
   Brownout；
-- FAIL：启动标记缺失、就绪超时或检测到故障标记；
-- 默认第一次 FAIL 即停止，便于保留现场；需要跑满 30 轮可加
+- FAIL：启动标记缺失、驱动初始化超时或检测到故障标记；
+- 默认第一次 FAIL 即停止，便于保留现场；需要跑满 5 轮可加
   `--keep-going`。
 
-预计时长：每轮约 60–180 秒，30 轮约 30–90 分钟。
+预计时长：每轮约 10–20 秒（驱动初始化在启动后约 6 秒完成），
+5 轮约 2–5 分钟。
 
 输出：
 
@@ -50,13 +60,13 @@ python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 30
 - `backups/m5-cold-start-日期时间/cold-start.json`
 - `backups/m5-cold-start-日期时间/cold-start.md`
 
-## 3. 单传感器断线/重插 20 次
+## 3. 单传感器断线/重插 2 次
 
 一次只测一个传感器：
 
 ```powershell
 python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
-  --sensor aht21 --cycles 20
+  --sensor aht21 --cycles 2
 ```
 
 可选传感器：
@@ -88,13 +98,13 @@ python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
 
 - PASS：恢复日志/健康行在 `--recovery-timeout` 内出现，且无 panic；
 - FAIL：恢复超时或检测到 panic/复位/看门狗/Brownout；
-- 默认第一次 FAIL 即停止；需要跑满 20 轮可加 `--keep-going`。
+- 默认第一次 FAIL 即停止；需要跑满 2 轮可加 `--keep-going`。
 
 预计时长：
 
 - 每轮基线 + 190 秒断开 + 恢复约 4–5 分钟；
-- 20 轮约 80–100 分钟/传感器；
-- 六个传感器全部做完约 8–10 小时，建议分两天完成。
+- 2 轮约 8–10 分钟/传感器；
+- 六个传感器全部做完约 1 小时。
 
 输出：
 
@@ -120,8 +130,8 @@ python tools/m5_evidence_summary.py summarize `
 判定规则（任一不满足即退出码 1）：
 
 - 门禁日志必须出现 `ALL DRIVER CHECKS PASSED`，且不能有 `FAILED:` 行；
-- 冷启动必须正好 30 轮、轮次 1..30 不重不漏、全部 PASS；
-- 六个传感器必须各 20 轮、全部 PASS；
+- 冷启动必须正好 5 轮、轮次 1..5 不重不漏、全部 PASS；
+- 六个传感器必须各 2 轮、全部 PASS；
 - 任何一轮记录 panic、断言、看门狗或 Brownout 都算失败；
 - 冷启动 PASS 轮次必须同时记录 `boot_seen` 和 `ready_seen`；
 - 重插 JSON 内的 `sensor` 字段必须与传感器一致。

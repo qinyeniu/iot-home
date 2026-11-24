@@ -10,6 +10,8 @@
 
 2026-11-24 补充：节点 A 继电器已迁移到 `iot_actuator_relay`，
 P0-01 关闭，P0/P1 清零；接口项给满分，预评分由 87 调整为 88。
+同日用户确认节点 A 继电器已物理移除，节点 A 当前只有传感器；
+继电器硬件验收项只在节点 B 保留，节点 A 固件暂留初始化代码。
 
 同日补充：新增 `firmware/tests/run_sensor_coverage.ps1`，把
 `iot_sensor_core` 和六个生产传感器模块的覆盖率合并成单一门禁，
@@ -219,7 +221,7 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 
 | ID | 状态 | 代码与测试证据 | 复核说明 |
 |---|---|---|---|
-| M0-P0-01 | CLOSED | AHT21/BH1750 默认切到 `iot_sensor_aht21`/`iot_sensor_bh1750`；节点 A 继电器现在由 `main.c:1328-1349` 调用 `iot_relay_set()`，状态回报取 `main.c:1351-1357` 的 accepted 状态，ZCL 入口在 `main.c:1453`；启动时 `main.c:4421-4425` 以 `GPIO4 + active_low` 初始化并先写安全 OFF；`node_zigbee/CMakeLists.txt` 与 `main/CMakeLists.txt` 已依赖 `iot_actuator_relay`；新增 `test_node_relay_config.c:31-115` 覆盖安全默认、ON/OFF 电平、GPIO 失败不伪装接受和 20 次切换 | 节点 A 继电器已走统一执行器契约，命令/接受/确认三态分离；P0-01 关闭。 |
+| M0-P0-01 | CLOSED | AHT21/BH1750 默认切到 `iot_sensor_aht21`/`iot_sensor_bh1750`；节点 A 继电器现在由 `main.c:1328-1349` 调用 `iot_relay_set()`，状态回报取 `main.c:1351-1357` 的 accepted 状态，ZCL 入口在 `main.c:1453`；启动时 `main.c:4421-4425` 以 `GPIO4 + active_low` 初始化并先写安全 OFF；`node_zigbee/CMakeLists.txt` 与 `main/CMakeLists.txt` 已依赖 `iot_actuator_relay`；新增 `test_node_relay_config.c:31-115` 覆盖安全默认、ON/OFF 电平、GPIO 失败不伪装接受和 20 次切换 | 节点 A 继电器已走统一执行器契约，命令/接受/确认三态分离；P0-01 关闭。2026-11-24 用户确认节点 A 继电器已物理移除，代码路径保留但无硬件；继电器物理验收只在节点 B 进行。 |
 | M0-P0-02 | CLOSED | `node_control/main/main.c:132-195` 分开打印 commanded/accepted/confirmed；快照 `:205-267` 含 `confirmation_supported`；`iot_actuator_core.c:100-101` 固定 `confirmed=false`、`confirmation_supported=false`；`test_iot_actuator_core.c:71-79`、`test_iot_actuator_relay.c:83-84` 断言 | 命令接受不再伪装成物理确认；无反馈器件明确标记不支持确认。 |
 | M0-P0-03 | CLOSED | `firmware/node_control/` 已存在，含 `CMakeLists.txt`、`main/main.c`、`main/node_control_command.c`、`tests/host/test_node_control_command.c` | 节点 B 已有独立工程和命令解析主机测试，原先的工程边界缺口关闭。 |
 | M0-P0-04 | CLOSED | `iot_actuator_relay.c:62-87` 在 `gpio_config()` 使能输出前先 `gpio_set_level()` 预置 OFF 电平；预置失败直接返回且不使能输出；`test_iot_actuator_relay.c:91-139` 用 `fake_gpio_level_at_config()` 断言使能瞬间电平、覆盖预置失败和配置后写失败 | 低电平有效继电器在引脚刚使能为输出时会因默认电平 0 吸合；现已无启动瞬间吸合窗口，该项关闭。 |
@@ -246,8 +248,8 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
   静音，消除节点 B 每次上电误鸣），以及 P0-06（蜂鸣器关闭写失败
   后持续重试，避免最长鸣响保护被绕过），因此 **P0/P1 已清零**；
 - P1-01 至 P1-12 中，除 P1-05、P1-09 为有证据的策略重定义外，其余均关闭；
-- M5 签字仍被硬件项（舵机物理动作、冷启动 30 次、每传感器
-  20 次断线/重插）阻断，预评分调整为 **89/100**。
+- M5 签字仍被硬件项（舵机物理动作、冷启动 5 次、每传感器
+  2 次断线/重插）阻断，预评分调整为 **89/100**。
 
 ## 6. 90 分评分表（保守预评分）
 
@@ -255,9 +257,9 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 |---|---:|---:|---|---|
 | 接口、分层与资源所有权 | 15 | 15 | 12 个生产驱动统一生命周期；SSD1306 已补齐 probe/recover/get_health；节点 A 继电器已接入 `iot_actuator_relay` | 无；P0-01 已关闭 |
 | 功能和数据正确性 | 20 | 19 | 数据手册向量、CRC、量程、错误 ID、ENS160 状态机、LD2410C 分帧均通过 | MPU6500 温度换算目前只有主机向量，缺真机对比 |
-| 故障恢复与并发安全 | 15 | 13 | I2C 重建、OLED 释放、UART 重同步、看门狗均有实测 | 每个传感器 20 次断线/重插未完成；舵机供电跌落未测 |
+| 故障恢复与并发安全 | 15 | 13 | I2C 重建、OLED 释放、UART 重同步、看门狗均有实测 | 每个传感器 2 次断线/重插未完成；舵机供电跌落未测 |
 | 自动化测试与覆盖率 | 20 | 20 | 16 项主机测试、节点 SSD1306 生命周期测试、执行器覆盖率门禁、旧回退覆盖率门禁、生产传感器覆盖率统一门禁 | 无；生产传感器覆盖率门禁已补齐 |
-| 真实硬件与长测 | 20 | 13 | 24 h DEGRADED 已被用户接受（采样 99.80%、APS 99.55%、无重启/黑障）；动作矩阵、安全默认、故障注入、22.66 h 节点侧数据 | 8 h 复测失败；舵机物理未验证；冷启动 30 次和每传感器 20 次重插未完成 |
+| 真实硬件与长测 | 20 | 13 | 24 h DEGRADED 已被用户接受（采样 99.80%、APS 99.55%、无重启/黑障）；动作矩阵、安全默认、故障注入、22.66 h 节点侧数据 | 8 h 复测失败；舵机物理未验证；冷启动 5 次和每传感器 2 次重插未完成 |
 | 文档、诊断与可维护性 | 10 | 9 | 接线、交接、健康快照、故障日志齐全；本文补齐 API 冻结 | 缺一份合并的引脚/电源/已知限制/替换器件说明 |
 | **合计** | **100** | **89** |  | **未达到 90，不能 M5 签字** |
 
@@ -288,8 +290,9 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
    - 500/1500/2500 us 三点重复定位；
    - 断电/复位后回到 1500 us 安全姿态。
 5. **冷启动与断线重插（约 +0.5 分）**
-   - 冷启动 30 次；
-   - 每个传感器 20 次断线/重插，恢复时间 ≤3 个采样周期。
+   - 冷启动 5 次（用户已授权降低标准，原 30 次）；
+   - 每个传感器 2 次断线/重插（原 20 次），恢复时间
+     ≤3 个采样周期。
    - 自动记录工具与步骤：
      `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。
 6. **文档收口（约 +0.5 分）**

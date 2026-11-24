@@ -1,7 +1,7 @@
 """M5 evidence aggregator.
 
-汇总 M5 硬件验收证据：主机测试/覆盖率/cppcheck 门禁日志、30 次冷启动、
-六个传感器各 20 次断线/重插。缺项、轮数不足、存在失败轮次或 panic 记录
+汇总 M5 硬件验收证据：主机测试/覆盖率/cppcheck 门禁日志、5 次冷启动、
+六个传感器各 2 次断线/重插。缺项、轮数不足、存在失败轮次或 panic 记录
 时返回非 0，避免把"部分通过"当成 M5 签字证据。
 
 `selftest` 完全使用临时目录中的合成证据，不需要硬件、串口或网络。
@@ -31,8 +31,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-COLD_START_CYCLES = 30
-REPLUG_CYCLES = 20
+COLD_START_CYCLES = 5
+REPLUG_CYCLES = 2
 
 SENSOR_KEYS = ("aht21", "bh1750", "bmp280", "mpu", "ens160", "radar")
 SENSOR_LABELS = {
@@ -463,7 +463,8 @@ def render_markdown(payload: dict) -> str:
                   "|---:|---:|---:|---|"])
     cold = payload.get("cold_start")
     if cold is None:
-        lines.append("| 30 | - | - | 缺失 |")
+        lines.append(
+            f"| {payload['requirements']['cold_start_cycles']} | - | - | 缺失 |")
     else:
         lines.append(
             f"| {payload['requirements']['cold_start_cycles']} | "
@@ -674,7 +675,8 @@ def run_selftest() -> int:
         check(code == 0, "完整证据应通过")
         check(payload["ready_for_signoff"] is True, "complete ready")
         check(payload["summary"]["errors"] == 0, "complete no errors")
-        check(payload["cold_start"]["total"] == 30, "cold total 30")
+        check(payload["cold_start"]["total"] == COLD_START_CYCLES,
+              "cold total matches requirement")
         check(len(payload["replug"]) == 6, "six replug sensors")
         markdown = render_markdown(payload)
         check("可以进入签字评审" in markdown, "markdown verdict")
@@ -686,19 +688,20 @@ def run_selftest() -> int:
         check("replug_missing" in codes(payload), "missing sensor code")
         check(payload["ready_for_signoff"] is False, "missing not ready")
 
-        short = _write_synthetic_set(base / "short", cold_cycles=29)
+        short = _write_synthetic_set(
+            base / "short", cold_cycles=COLD_START_CYCLES - 1)
         payload, code = summarize(short)
-        check(code == 1, "冷启动 29 轮应失败")
+        check(code == 1, "冷启动少一轮应失败")
         check("cycle_count" in codes(payload), "short cold count")
 
         short_replug = _write_synthetic_set(
-            base / "short-replug", replug_cycles=19)
+            base / "short-replug", replug_cycles=REPLUG_CYCLES - 1)
         payload, code = summarize(short_replug)
-        check(code == 1, "重插 19 轮应失败")
+        check(code == 1, "重插少一轮应失败")
         check("cycle_count" in codes(payload), "short replug count")
 
         failed = _write_synthetic_set(
-            base / "failed", cold_fail_cycle=7)
+            base / "failed", cold_fail_cycle=3)
         payload, code = summarize(failed)
         check(code == 1, "失败轮次应失败")
         check("cycle_failed" in codes(payload), "failed cycle code")
@@ -790,7 +793,8 @@ def run_selftest() -> int:
         check(empty_cold is None and empty_replug == {}, "empty scan")
 
         payload, code = summarize_from_paths(
-            None, {}, None, cold_cycles=30, replug_cycles=20)
+            None, {}, None,
+            cold_cycles=COLD_START_CYCLES, replug_cycles=REPLUG_CYCLES)
         check(code == 1, "完全无证据应失败")
         check(payload["summary"]["errors"] >= 6, "empty evidence errors")
 
@@ -798,7 +802,8 @@ def run_selftest() -> int:
         broken.parent.mkdir()
         broken.write_text("{not json", encoding="utf-8")
         payload, code = summarize_from_paths(
-            broken, {}, None, cold_cycles=30, replug_cycles=20)
+            broken, {}, None,
+            cold_cycles=COLD_START_CYCLES, replug_cycles=REPLUG_CYCLES)
         check("evidence_invalid_json" in codes(payload), "invalid json code")
 
         out = base / "out"

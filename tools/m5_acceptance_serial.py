@@ -7,9 +7,9 @@ hardware.
 Typical usage (after the user is physically ready):
 
     python tools/m5_acceptance_serial.py selftest
-    python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 30
+    python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 5
     python tools/m5_acceptance_serial.py sensor-replug --port COM5 \
-        --sensor aht21 --cycles 20
+        --sensor aht21 --cycles 2
 
 The tool never flashes, erases NVS, or changes Wi-Fi settings. Opening an
 ESP32 USB-Serial/JTAG port may still reset the board; DTR/RTS are kept
@@ -82,6 +82,23 @@ SENSOR_LABELS = {
     "radar": "LD2410C",
 }
 
+# 冷启动判定：六个生产驱动都完成初始化即可通过，不再空等 180 s 采样周期。
+# ENS160 预热和雷达首帧由 24 h 长测/断线重插覆盖，不属于“启动是否成功”。
+DRIVER_READY_PATTERNS = {
+    "aht21": (
+        re.compile(r"AHT21:\s*driver ready"),
+        re.compile(r"AHT20 initial setup: OK"),
+    ),
+    "bh1750": (
+        re.compile(r"BH1750:\s*driver ready"),
+        re.compile(r"BH1750 initial setup: OK"),
+    ),
+    "bmp280": (re.compile(r"BMP280 setup OK"),),
+    "ens160": (re.compile(r"ENS160 setup OK"),),
+    "mpu": (re.compile(r"IMU setup OK"),),
+    "radar": (re.compile(r"LD2410C setup OK"),),
+}
+
 
 @dataclass
 class Health:
@@ -127,6 +144,15 @@ def parse_meta(line: str) -> Optional[dict]:
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None
+
+
+def is_fresh_meta(line: str) -> bool:
+    """判断 META 是否来自刚启动的会话（uptime 小于 10 秒）。"""
+    meta = parse_meta(line)
+    if not isinstance(meta, dict):
+        return False
+    up_ms = meta.get("up_ms")
+    return isinstance(up_ms, int) and 0 <= up_ms <= 10000
 
 
 def parse_health(line: str) -> dict[str, Health]:
@@ -195,6 +221,11 @@ class SerialSession:
             self._serial.dtr = False
             self._serial.rts = False
         except (AttributeError, OSError):
+            pass
+        # 丢弃重连前驱动缓冲里的旧数据，避免把旧启动行当成新冷启动。
+        try:
+            self._serial.reset_input_buffer()
+        except (AttributeError, OSError, serial.SerialException):
             pass
 
     def close(self) -> None:
@@ -273,6 +304,30 @@ def wait_for_line(
     return "timeout", "", panics
 
 
+def wait_for_port_absent(port: str, timeout_s: float) -> bool:
+    """等待串口从系统中消失，用于确认用户真的断了电。
+
+    打开 USB-Serial/JTAG 串口本身可能触发一次复位。如果只等启动标记，
+    这次复位会被误当成一次冷启动，证据不成立。
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            probe = serial.Serial(port, 115200, timeout=0)
+        except serial.SerialException as exc:
+            message = str(exc).lower()
+            if ("could not open port" in message
+                    or "file not found" in message
+                    or "cannot find" in message
+                    or "系统找不到" in message):
+                return True
+            time.sleep(0.3)
+        else:
+            probe.close()
+            time.sleep(0.3)
+    return False
+
+
 def _write_json(path: Path, payload: dict) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -318,17 +373,38 @@ def run_cold_start(args: argparse.Namespace) -> int:
     failures = 0
 
     print(f"输出目录：{run_dir}")
-    print("冷启动判定：看到启动标记 + META valid>=63/err_mask=0，"
+    print("冷启动判定：看到启动标记 + 六个驱动初始化完成，"
           "且窗口内无 panic/断言/看门狗/Brownout。")
 
     try:
         for cycle in range(1, args.cycles + 1):
-            print(f"\n[{cycle}/{args.cycles}] 请断电，等待 2 秒后重新上电。"
-                  f"正在等待启动（{args.boot_timeout}s 超时）...",
+            print(f"\n[{cycle}/{args.cycles}] 请拔掉节点电源（USB），"
+                  f"等待工具确认断电...",
                   flush=True)
             session.close()
+            if not wait_for_port_absent(args.port, args.power_off_timeout):
+                result = CycleResult(
+                    cycle=cycle,
+                    status="FAIL",
+                    detail="未检测到断电：串口一直存在，冷启动证据不成立",
+                )
+                results.append(result)
+                failures += 1
+                _write_json(json_path, {
+                    "port": args.port,
+                    "cycles_requested": args.cycles,
+                    "results": [asdict(r) for r in results],
+                })
+                _write_markdown(md_path, "M5 冷启动验收", results)
+                if not args.keep_going:
+                    break
+                continue
+            print("  已确认断电；请插回 USB 上电。"
+                  f"正在等待启动（{args.boot_timeout}s 超时）...",
+                  flush=True)
             boot_state, boot_line, boot_panics = wait_for_line(
-                session, args.boot_timeout, is_boot)
+                session, args.boot_timeout,
+                lambda current: is_boot(current) or is_fresh_meta(current))
             if boot_state != "ok":
                 result = CycleResult(
                     cycle=cycle,
@@ -346,15 +422,19 @@ def run_cold_start(args: argparse.Namespace) -> int:
 
             started = time.monotonic()
             print(f"  已看到启动标记：{boot_line}")
-            print(f"  等待传感器就绪（{args.ready_timeout}s 超时）...",
+            print(f"  等待六个驱动初始化（{args.ready_timeout}s 超时）...",
                   flush=True)
+            seen_drivers: set[str] = set()
+            driver_lines: list[str] = []
 
             def ready_predicate(line: str) -> bool:
-                meta = parse_meta(line)
-                if is_ready_meta(meta):
+                if is_ready_meta(parse_meta(line)):
                     return True
-                sensors = parse_health(line)
-                return bool(sensors) and all_sensors_online(sensors)
+                for name, patterns in DRIVER_READY_PATTERNS.items():
+                    if name not in seen_drivers and _matches(patterns, line):
+                        seen_drivers.add(name)
+                        driver_lines.append(line)
+                return len(seen_drivers) == len(DRIVER_READY_PATTERNS)
 
             ready_state, ready_line, ready_panics = wait_for_line(
                 session, args.ready_timeout, ready_predicate)
@@ -362,7 +442,11 @@ def run_cold_start(args: argparse.Namespace) -> int:
             panics = boot_panics + ready_panics
             if ready_state == "ok" and not panics:
                 status = "PASS"
-                detail = ready_line
+                if len(seen_drivers) == len(DRIVER_READY_PATTERNS):
+                    detail = (f"六个驱动初始化完成："
+                              f"{', '.join(sorted(seen_drivers))}")
+                else:
+                    detail = ready_line
             elif panics:
                 status = "FAIL"
                 detail = "检测到 panic/复位标记"
@@ -378,7 +462,8 @@ def run_cold_start(args: argparse.Namespace) -> int:
                 boot_seen=True,
                 ready_seen=(ready_state == "ok"),
                 panic=panics,
-                evidence=[boot_line, ready_line] if ready_line else [boot_line],
+                evidence=([boot_line] + driver_lines
+                          + ([ready_line] if ready_line else [])),
             )
             results.append(result)
             if status != "PASS":
@@ -535,6 +620,14 @@ def run_selftest() -> int:
 
     check(is_boot(boot), "boot marker")
     check(is_ready_meta(parse_meta(meta)), "META ready")
+    fresh_meta = ('I (5707) zb-sensor: META: {"v":1,"seq":1,'
+                  '"up_ms":5477,"valid":23,"err_mask":40,'
+                  '"err":"NOT_READY"}')
+    check(is_fresh_meta(fresh_meta), "META fresh")
+    check(not is_fresh_meta(
+        'I (218628) zb-sensor: META: {"up_ms":218398,"valid":63}'),
+        "META not fresh")
+    check(not is_fresh_meta("no meta here"), "META missing")
     check(not is_ready_meta({"valid": 31, "err_mask": 0}), "META invalid")
     check(not is_ready_meta({"valid": 63, "err_mask": 1}), "META err_mask")
     sensors = parse_health(health)
@@ -554,6 +647,16 @@ def run_selftest() -> int:
             "radar": "LD2410C driver recovered",
         }[name]
         check(_matches(patterns, sample), f"recovery {name}")
+    driver_samples = {
+        "aht21": "I (5287) zb-sensor: AHT21: driver ready (addr=0x38)",
+        "bh1750": "I (5287) zb-sensor: BH1750: driver ready (addr=0x23)",
+        "bmp280": "I (5557) zb-sensor: BMP280 setup OK",
+        "ens160": "I (5577) zb-sensor: ENS160 setup OK",
+        "mpu": "I (5707) zb-sensor: IMU setup OK (MPU6500/MPU6050)",
+        "radar": "I (5707) zb-sensor: LD2410C setup OK",
+    }
+    for name, patterns in DRIVER_READY_PATTERNS.items():
+        check(_matches(patterns, driver_samples[name]), f"driver ready {name}")
     print(f"SELFTEST PASSED ({checks} checks)")
     return 0
 
@@ -568,9 +671,12 @@ def build_parser() -> argparse.ArgumentParser:
     cold = sub.add_parser("cold-start", help="record cold-start cycles")
     cold.add_argument("--port", required=True, help="serial port, e.g. COM5")
     cold.add_argument("--baud", type=int, default=115200)
-    cold.add_argument("--cycles", type=int, default=30)
+    cold.add_argument("--cycles", type=int, default=5)
     cold.add_argument("--boot-timeout", type=float, default=90.0)
-    cold.add_argument("--ready-timeout", type=float, default=180.0)
+    # 驱动初始化在启动后约 6 s 完成；不再等 180 s 采样周期。
+    cold.add_argument("--ready-timeout", type=float, default=60.0)
+    cold.add_argument("--power-off-timeout", type=float, default=120.0,
+                      help="等待串口消失（确认真正断电）的超时")
     cold.add_argument("--out-dir", default="backups")
     cold.add_argument("--keep-going", action="store_true",
                       help="continue after a failed cycle")
@@ -583,7 +689,7 @@ def build_parser() -> argparse.ArgumentParser:
     replug.add_argument("--baud", type=int, default=115200)
     replug.add_argument("--sensor", required=True,
                         choices=sorted(SENSOR_RECOVERY_PATTERNS))
-    replug.add_argument("--cycles", type=int, default=20)
+    replug.add_argument("--cycles", type=int, default=2)
     replug.add_argument("--disconnect-seconds", type=float, default=190.0,
                         help="must exceed the 3-minute sensor sample interval")
     replug.add_argument("--recovery-timeout", type=float, default=240.0)

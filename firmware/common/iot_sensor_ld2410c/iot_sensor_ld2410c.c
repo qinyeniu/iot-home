@@ -532,6 +532,24 @@ esp_err_t iot_ld2410c_read(iot_ld2410c_handle_t handle,
     return ld2410c_read_uart(handle, out, timeout_ms);
 }
 
+static void ld2410c_record_recover_failure(iot_ld2410c_handle_t handle,
+                                           esp_err_t err)
+{
+    iot_sensor_error_t error = (err == ESP_ERR_TIMEOUT)
+                                   ? IOT_SENSOR_ERR_TIMEOUT
+                                   : IOT_SENSOR_ERR_BUS;
+
+    handle->health.online = false;
+    handle->health.last_error = error;
+    handle->health.consecutive_failures++;
+    handle->health.last_error_us = esp_timer_get_time();
+    if (error == IOT_SENSOR_ERR_TIMEOUT) {
+        handle->health.timeout_errors++;
+    } else {
+        handle->health.bus_errors++;
+    }
+}
+
 esp_err_t iot_ld2410c_recover(iot_ld2410c_handle_t handle)
 {
     esp_err_t err;
@@ -560,6 +578,7 @@ esp_err_t iot_ld2410c_recover(iot_ld2410c_handle_t handle)
                 return ESP_OK;
             }
         }
+        ld2410c_record_recover_failure(handle, err);
         iot_sensor_health_on_recover_result(&handle->health, false,
                                             esp_timer_get_time());
         return err;
@@ -567,6 +586,9 @@ esp_err_t iot_ld2410c_recover(iot_ld2410c_handle_t handle)
 
     ld2410c_gpio_stop(handle);
     err = ld2410c_gpio_start(handle);
+    if (err != ESP_OK) {
+        ld2410c_record_recover_failure(handle, err);
+    }
     iot_sensor_health_on_recover_result(&handle->health, err == ESP_OK,
                                         esp_timer_get_time());
     return err;

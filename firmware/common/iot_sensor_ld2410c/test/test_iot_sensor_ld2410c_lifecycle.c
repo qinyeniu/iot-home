@@ -389,12 +389,20 @@ static void test_recover_uart_failure_without_fallback(void)
 {
     iot_ld2410c_config_t config = uart_config();
     iot_ld2410c_handle_t handle = NULL;
+    iot_driver_health_t health;
 
     reset_fakes();
     config.allow_gpio_fallback = false;
     CHECK(iot_ld2410c_init(&config, &handle) == ESP_OK);
     fake_uart_set_install_error(-1);
     CHECK(iot_ld2410c_recover(handle) == (esp_err_t)-1);
+    CHECK(iot_ld2410c_get_health(handle, &health) == ESP_OK);
+    CHECK(health.recover_attempts == 1);
+    CHECK(health.recover_ok == 0);
+    CHECK(!health.online);
+    CHECK(health.last_error == IOT_SENSOR_ERR_BUS);
+    CHECK(health.consecutive_failures == 1);
+    CHECK(health.bus_errors == 1);
     CHECK(iot_ld2410c_deinit(handle) == ESP_OK);
 }
 
@@ -402,12 +410,41 @@ static void test_recover_uart_and_gpio_failure(void)
 {
     iot_ld2410c_config_t config = uart_config();
     iot_ld2410c_handle_t handle = NULL;
+    iot_driver_health_t health;
 
     reset_fakes();
     CHECK(iot_ld2410c_init(&config, &handle) == ESP_OK);
     fake_uart_set_install_error(-1);
     fake_gpio_set_config_error(-1);
     CHECK(iot_ld2410c_recover(handle) == (esp_err_t)-1);
+    CHECK(iot_ld2410c_get_health(handle, &health) == ESP_OK);
+    CHECK(health.recover_attempts == 1);
+    CHECK(health.recover_ok == 0);
+    CHECK(!health.online);
+    CHECK(health.last_error == IOT_SENSOR_ERR_BUS);
+    CHECK(health.consecutive_failures == 1);
+    CHECK(health.bus_errors == 1);
+    CHECK(iot_ld2410c_deinit(handle) == ESP_OK);
+}
+
+static void test_recover_timeout_updates_health(void)
+{
+    iot_ld2410c_config_t config = uart_config();
+    iot_ld2410c_handle_t handle = NULL;
+    iot_driver_health_t health;
+
+    reset_fakes();
+    config.allow_gpio_fallback = false;
+    CHECK(iot_ld2410c_init(&config, &handle) == ESP_OK);
+    fake_uart_set_install_error(ESP_ERR_TIMEOUT);
+    CHECK(iot_ld2410c_recover(handle) == ESP_ERR_TIMEOUT);
+    CHECK(iot_ld2410c_get_health(handle, &health) == ESP_OK);
+    CHECK(health.recover_attempts == 1);
+    CHECK(health.recover_ok == 0);
+    CHECK(!health.online);
+    CHECK(health.last_error == IOT_SENSOR_ERR_TIMEOUT);
+    CHECK(health.consecutive_failures == 1);
+    CHECK(health.timeout_errors == 1);
     CHECK(iot_ld2410c_deinit(handle) == ESP_OK);
 }
 
@@ -450,6 +487,7 @@ int main(void)
     test_recover_uart_failure_falls_back_to_gpio();
     test_recover_uart_failure_without_fallback();
     test_recover_uart_and_gpio_failure();
+    test_recover_timeout_updates_health();
     test_null_and_health_guards();
 
     if (s_failures != 0) {

@@ -16,6 +16,8 @@
   `node_relay_config` 主机测试；节点主机 8/8。
 - 生产传感器覆盖率统一门禁已补齐：`run_sensor_coverage.ps1` 覆盖
   `iot_sensor_core` 和六个生产传感器模块，全部达到行 ≥90%、分支 ≥85%。
+- LD2410C 恢复失败健康状态已修复：恢复失败会写入错误分类、连续失败
+  和总线/超时计数；新增 UART/GPIO 双失败与超时分类主机测试。
 - 执行器覆盖率与 cppcheck 全过；动作矩阵和故障注入现状见
   `docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`。
 - 剩余硬件阻断：

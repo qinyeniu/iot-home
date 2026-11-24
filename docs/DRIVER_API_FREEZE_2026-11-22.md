@@ -233,7 +233,7 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 | M0-P1-09 | **REDEFINED** | `iot_i2c_bus.c:453-477` reset 成功/失败分别计数；`:258-289` 只对超时有界重试，NACK 不盲目重试；测试 `test_iot_i2c_bus.c:525-561`、`:890-915`；节点 A 对 BMP/ENS/MPU 在任一次读错误后进入设备级 recover，AHT/BH 连续 3 次失败触发总线重建（`main.c:4138-4167`） | 策略重定义为：NACK 优先视为设备级故障，避免 reset 共享总线打断其他器件；超时才 reset，reset 失败有统计；连续故障再重建。生产路径不再只记录日志。 |
 | M0-P1-10 | CLOSED | `main.c:613-722` 重建前依次 deinit AHT21/BH1750/BMP280/MPU/ENS160 并释放总线；`:855-897` 重建前请求 OLED 释放且 8 s 超时；`:4201-4218` OLED 确认释放后重建；2026-11-22 真机 SDA 拔插实测无删除失败/重启 | BMP/ENS/MPU 不再直接置 NULL 泄漏句柄；OLED 并发使用已通过释放握手关闭。 |
 | M0-P1-11 | CLOSED | 六个传感器均提供 `get_health` 并记录 `online/last_error/consecutive_failures/read_ok/read_fail/invalid_samples/bus_errors/timeout_errors/last_ok_us`；例如 `iot_sensor_bmp280.c:352`、`iot_sensor_ens160.c:441`、`iot_sensor_mpu6050.c:447`、`iot_sensor_ld2410c.c:575`；LD2410C `recover` 失败现同步记录错误分类和连续失败 | 统一健康快照已落地，主机测试断言健康计数；2026-11-24 补齐 LD2410C 恢复失败健康状态。 |
-| M0-P1-12 | CLOSED | `firmware/tests/run_driver_checks.ps1` 串起 16 项主机测试、旧回退覆盖率门禁和新增的生产传感器覆盖率门禁；2026-11-24 全量运行通过；节点主机 8/8，生产传感器合并覆盖率 core 100.00/97.77、aht21 95.16/91.43、bh1750 97.73/97.06、bmp280 96.35/95.83、mpu6050 94.33/92.31、ens160 94.63/93.66、ld2410c 95.97/88.99 | 主机测试、fake I2C HAL 和覆盖率入口均存在并可重复运行；生产传感器不再只有分散测试而没有统一门禁。 |
+| M0-P1-12 | CLOSED | `firmware/tests/run_driver_checks.ps1` 串起 16 项主机测试、旧回退覆盖率门禁、生产传感器覆盖率门禁和 `run_sensor_static_checks.ps1`；2026-11-24 全量运行通过；节点主机 8/8，生产传感器合并覆盖率 core 100.00/97.77、aht21 95.16/91.43、bh1750 97.73/97.06、bmp280 96.35/95.83、mpu6050 94.33/92.31、ens160 94.63/93.66、ld2410c 95.84/88.84；7 个传感器 cppcheck 全通过 | 主机测试、fake I2C HAL、覆盖率与静态检查入口均存在并可重复运行；生产传感器不再只有分散测试而没有统一门禁。 |
 
 复核结论：
 

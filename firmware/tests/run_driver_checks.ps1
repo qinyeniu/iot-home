@@ -53,6 +53,10 @@ Invoke-Checked "iot_sensor_ld2410c host tests" {
     & (Join-Path $repoRoot "firmware\common\iot_sensor_ld2410c\test\run_host_test.ps1")
 }
 
+Invoke-Checked "production sensor static checks" {
+    & (Join-Path $repoRoot "firmware\tests\run_sensor_static_checks.ps1")
+}
+
 Invoke-Checked "iot_actuator_core host tests" {
     & (Join-Path $repoRoot "firmware\common\iot_actuator_core\test\run_host_test.ps1")
 }

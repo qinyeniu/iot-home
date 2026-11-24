@@ -18,6 +18,8 @@
   `iot_sensor_core` 和六个生产传感器模块，全部达到行 ≥90%、分支 ≥85%。
 - LD2410C 恢复失败健康状态已修复：恢复失败会写入错误分类、连续失败
   和总线/超时计数；新增 UART/GPIO 双失败与超时分类主机测试。
+- 生产传感器 cppcheck 统一门禁已接入 `run_driver_checks.ps1`，覆盖
+  `iot_sensor_core` 与六个传感器驱动；缺失工具或静态告警会直接失败。
 - 执行器覆盖率与 cppcheck 全过；动作矩阵和故障注入现状见
   `docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`。
 - 剩余硬件阻断：

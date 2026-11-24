@@ -257,6 +257,14 @@ class SerialSession:
     def readline(self) -> Optional[str]:
         if self._serial is None or not self._serial.is_open:
             return None
+        # 一次 read(4096) 可能带回多行；先把缓冲区里已有的完整行消费掉，
+        # 否则设备静默后剩余行会一直留在缓冲区，直到下一次新数据到达。
+        if "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            line = line.rstrip("\r")
+            if self.verbose:
+                print(f"[serial] {line}", flush=True)
+            return line
         try:
             data = self._serial.read(4096)
         except (serial.SerialException, OSError):
@@ -657,6 +665,24 @@ def run_selftest() -> int:
     }
     for name, patterns in DRIVER_READY_PATTERNS.items():
         check(_matches(patterns, driver_samples[name]), f"driver ready {name}")
+
+    class _SilentSerial:
+        is_open = True
+
+        def read(self, _size: int) -> bytes:
+            return b""
+
+    buffered = SerialSession.__new__(SerialSession)
+    buffered.port = "TEST"
+    buffered.baud = 115200
+    buffered.log_path = Path("unused")
+    buffered.verbose = False
+    buffered._serial = _SilentSerial()
+    buffered._buffer = "line1\nline2\nline3\n"
+    buffered._raw = None
+    check(buffered.readline() == "line1", "buffered readline 1")
+    check(buffered.readline() == "line2", "buffered readline 2")
+    check(buffered.readline() == "line3", "buffered readline 3")
     print(f"SELFTEST PASSED ({checks} checks)")
     return 0
 

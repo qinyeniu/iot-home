@@ -222,6 +222,7 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 | M0-P0-01 | CLOSED | AHT21/BH1750 默认切到 `iot_sensor_aht21`/`iot_sensor_bh1750`；节点 A 继电器现在由 `main.c:1328-1349` 调用 `iot_relay_set()`，状态回报取 `main.c:1351-1357` 的 accepted 状态，ZCL 入口在 `main.c:1453`；启动时 `main.c:4421-4425` 以 `GPIO4 + active_low` 初始化并先写安全 OFF；`node_zigbee/CMakeLists.txt` 与 `main/CMakeLists.txt` 已依赖 `iot_actuator_relay`；新增 `test_node_relay_config.c:31-115` 覆盖安全默认、ON/OFF 电平、GPIO 失败不伪装接受和 20 次切换 | 节点 A 继电器已走统一执行器契约，命令/接受/确认三态分离；P0-01 关闭。 |
 | M0-P0-02 | CLOSED | `node_control/main/main.c:132-195` 分开打印 commanded/accepted/confirmed；快照 `:205-267` 含 `confirmation_supported`；`iot_actuator_core.c:100-101` 固定 `confirmed=false`、`confirmation_supported=false`；`test_iot_actuator_core.c:71-79`、`test_iot_actuator_relay.c:83-84` 断言 | 命令接受不再伪装成物理确认；无反馈器件明确标记不支持确认。 |
 | M0-P0-03 | CLOSED | `firmware/node_control/` 已存在，含 `CMakeLists.txt`、`main/main.c`、`main/node_control_command.c`、`tests/host/test_node_control_command.c` | 节点 B 已有独立工程和命令解析主机测试，原先的工程边界缺口关闭。 |
+| M0-P0-04 | CLOSED | `iot_actuator_relay.c:62-87` 在 `gpio_config()` 使能输出前先 `gpio_set_level()` 预置 OFF 电平；预置失败直接返回且不使能输出；`test_iot_actuator_relay.c:91-139` 用 `fake_gpio_level_at_config()` 断言使能瞬间电平、覆盖预置失败和配置后写失败 | 低电平有效继电器在引脚刚使能为输出时会因默认电平 0 吸合；现已无启动瞬间吸合窗口，该项关闭。 |
 | M0-P1-01 | CLOSED | `iot_sensor_bmp280.c:379-382` 严格匹配芯片 ID；测试 `test_iot_sensor_bmp280_lifecycle.c:201-212`、`:528-537` | 错误 ID 初始化/恢复均拒绝，不再继续输出伪数据。 |
 | M0-P1-02 | CLOSED | `iot_sensor_bmp280.c:421-423` 拒绝 `dig_t1==0` 或 `dig_p1==0`；`:469-471` 补偿前再次拒绝；测试 `:230-240`、`:546-558` | 校准失败会回滚初始化；除零路径不再返回 `ESP_OK`。 |
 | M0-P1-03 | CLOSED | `iot_sensor_ens160.c:121-125` 严格匹配 `PART_ID=0x0160`；初始化 `:275-287` 校验失败即移除设备并返回；测试 `test_iot_sensor_ens160.c:39-48` | 错误 PART_ID 不再进入标准模式。 |
@@ -237,8 +238,9 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 
 复核结论：
 
-- P0-01 已关闭（节点 A 继电器迁移到 `iot_actuator_relay`），因此
-  **P0/P1 已清零**；
+- P0-01 已关闭（节点 A 继电器迁移到 `iot_actuator_relay`）；
+  2026-11-24 又发现并关闭 P0-04（继电器初始化前预置 OFF，消除
+  低有效继电器上电瞬间吸合窗口），因此 **P0/P1 已清零**；
 - P1-01 至 P1-12 中，除 P1-05、P1-09 为有证据的策略重定义外，其余均关闭；
 - M5 签字仍被硬件项（舵机物理动作、冷启动 30 次、每传感器
   20 次断线/重插）阻断，预评分调整为 **89/100**。

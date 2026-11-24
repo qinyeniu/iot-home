@@ -63,6 +63,18 @@ esp_err_t iot_relay_init(const iot_relay_config_t *config,
     handle->commanded_on = false;
     handle->accepted_on = true;
 
+    /*
+     * 低电平有效的继电器在引脚刚被使能为输出时默认输出 0，也就是吸合。
+     * 先把输出锁存预置成 OFF 电平，再使能输出，避免上电瞬间打一下继电器。
+     */
+    int safe_level = relay_level_for(&handle->config, false);
+    esp_err_t err = gpio_set_level(config->gpio, (uint32_t)safe_level);
+    if (err != ESP_OK) {
+        /* 不能保证安全电平时宁可不使能输出。 */
+        free(handle);
+        return err;
+    }
+
     gpio_config_t io = {
         .pin_bit_mask = 1ULL << config->gpio,
         .mode = GPIO_MODE_OUTPUT,
@@ -70,7 +82,7 @@ esp_err_t iot_relay_init(const iot_relay_config_t *config,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    esp_err_t err = gpio_config(&io);
+    err = gpio_config(&io);
     if (err != ESP_OK) {
         free(handle);
         return err;

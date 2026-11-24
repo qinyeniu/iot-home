@@ -88,6 +88,58 @@ static void test_init_defaults_to_off(void)
     CHECK(iot_relay_deinit(relay) == ESP_OK);
 }
 
+static void test_init_preloads_off_before_enabling_output(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    /*
+     * 低电平有效的继电器在引脚刚被配置为输出时默认是 0，也就是吸合。
+     * 必须在 gpio_config() 之前预置安全电平，避免启动瞬间打一下继电器。
+     */
+    fake_gpio_reset();
+    CHECK(iot_relay_init(&config, &relay) == ESP_OK);
+    CHECK(relay != NULL);
+    CHECK(fake_gpio_config_count() == 1);
+    CHECK(fake_gpio_level_at_config(RELAY_GPIO) == 1);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_init_does_not_enable_output_if_preload_fails(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    /* 无法预置安全电平时宁可不使能输出，也不冒险吸合继电器。 */
+    fake_gpio_reset();
+    fake_gpio_set_level_error_once(RELAY_GPIO, ESP_FAIL);
+    CHECK(iot_relay_init(&config, &relay) == ESP_FAIL);
+    CHECK(relay == NULL);
+    CHECK(fake_gpio_config_count() == 0);
+}
+
+static void test_init_reports_post_config_off_error(void)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+    };
+
+    /* 预置成功、输出已使能，但随后的安全 OFF 写入失败。 */
+    fake_gpio_reset();
+    fake_gpio_set_level_error_nth(RELAY_GPIO, 2, ESP_FAIL);
+    CHECK(iot_relay_init(&config, &relay) == ESP_FAIL);
+    CHECK(relay == NULL);
+    CHECK(fake_gpio_config_count() == 1);
+}
+
 static void test_set_on_off_and_idempotent(void)
 {
     iot_relay_handle_t relay = make_relay();
@@ -241,6 +293,9 @@ int main(void)
     test_init_reports_config_error();
     test_init_reports_safe_off_error();
     test_init_defaults_to_off();
+    test_init_preloads_off_before_enabling_output();
+    test_init_does_not_enable_output_if_preload_fails();
+    test_init_reports_post_config_off_error();
     test_set_on_off_and_idempotent();
     test_set_reports_gpio_write_error();
     test_set_does_not_use_input_readback_as_confirmation();

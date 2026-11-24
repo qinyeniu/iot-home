@@ -5,6 +5,11 @@ static int s_readback[64];
 static int s_readback_valid[64];
 static int s_level_error[64];
 static int s_level_error_once[64];
+static int s_level_nth[64];
+static int s_level_nth_error[64];
+static int s_level_call_count[64];
+static int s_level_at_config[64];
+static int s_level_at_config_valid[64];
 static int s_config_count;
 static int s_config_error;
 static int s_reset_error;
@@ -17,6 +22,11 @@ void fake_gpio_reset(void)
         s_readback_valid[i] = 0;
         s_level_error[i] = 0;
         s_level_error_once[i] = 0;
+        s_level_nth[i] = 0;
+        s_level_nth_error[i] = 0;
+        s_level_call_count[i] = 0;
+        s_level_at_config[i] = 0;
+        s_level_at_config_valid[i] = 0;
     }
     s_config_count = 0;
     s_config_error = 0;
@@ -42,6 +52,14 @@ int fake_gpio_config_count(void)
     return s_config_count;
 }
 
+int fake_gpio_level_at_config(gpio_num_t gpio)
+{
+    if (!GPIO_IS_VALID_GPIO(gpio) || !s_level_at_config_valid[gpio]) {
+        return -1;
+    }
+    return s_level_at_config[gpio];
+}
+
 void fake_gpio_set_level_error(gpio_num_t gpio, int error)
 {
     if (GPIO_IS_VALID_GPIO(gpio)) {
@@ -53,6 +71,15 @@ void fake_gpio_set_level_error_once(gpio_num_t gpio, int error)
 {
     if (GPIO_IS_VALID_GPIO(gpio)) {
         s_level_error_once[gpio] = error;
+    }
+}
+
+void fake_gpio_set_level_error_nth(gpio_num_t gpio, int nth, int error)
+{
+    if (GPIO_IS_VALID_GPIO(gpio)) {
+        s_level_nth[gpio] = nth;
+        s_level_nth_error[gpio] = error;
+        s_level_call_count[gpio] = 0;
     }
 }
 
@@ -84,6 +111,12 @@ esp_err_t gpio_config(const gpio_config_t *config)
     if (s_config_error != 0) {
         return s_config_error;
     }
+    for (int i = 0; i < 64; ++i) {
+        if ((config->pin_bit_mask & (1ULL << i)) != 0U) {
+            s_level_at_config[i] = s_levels[i];
+            s_level_at_config_valid[i] = 1;
+        }
+    }
     s_config_count++;
     return ESP_OK;
 }
@@ -114,6 +147,14 @@ esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level)
 {
     if (!GPIO_IS_VALID_GPIO(gpio)) {
         return ESP_ERR_INVALID_ARG;
+    }
+    s_level_call_count[gpio]++;
+    if (s_level_nth[gpio] != 0 &&
+        s_level_call_count[gpio] == s_level_nth[gpio] &&
+        s_level_nth_error[gpio] != 0) {
+        int error = s_level_nth_error[gpio];
+        s_level_nth[gpio] = 0;
+        return error;
     }
     if (s_level_error_once[gpio] != 0) {
         int error = s_level_error_once[gpio];

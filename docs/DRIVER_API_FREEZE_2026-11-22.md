@@ -223,6 +223,7 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 | M0-P0-02 | CLOSED | `node_control/main/main.c:132-195` 分开打印 commanded/accepted/confirmed；快照 `:205-267` 含 `confirmation_supported`；`iot_actuator_core.c:100-101` 固定 `confirmed=false`、`confirmation_supported=false`；`test_iot_actuator_core.c:71-79`、`test_iot_actuator_relay.c:83-84` 断言 | 命令接受不再伪装成物理确认；无反馈器件明确标记不支持确认。 |
 | M0-P0-03 | CLOSED | `firmware/node_control/` 已存在，含 `CMakeLists.txt`、`main/main.c`、`main/node_control_command.c`、`tests/host/test_node_control_command.c` | 节点 B 已有独立工程和命令解析主机测试，原先的工程边界缺口关闭。 |
 | M0-P0-04 | CLOSED | `iot_actuator_relay.c:62-87` 在 `gpio_config()` 使能输出前先 `gpio_set_level()` 预置 OFF 电平；预置失败直接返回且不使能输出；`test_iot_actuator_relay.c:91-139` 用 `fake_gpio_level_at_config()` 断言使能瞬间电平、覆盖预置失败和配置后写失败 | 低电平有效继电器在引脚刚使能为输出时会因默认电平 0 吸合；现已无启动瞬间吸合窗口，该项关闭。 |
+| M0-P0-05 | CLOSED | `iot_actuator_buzzer.c:77-99` 同样在 `gpio_config()` 前预置静音电平，预置失败不使能输出；`test_iot_actuator_buzzer.c:243-296` 覆盖使能瞬间电平、预置失败和配置后写失败 | 节点 B 蜂鸣器为 `active_low=true`，原先每次上电都会在使能输出到写静音之间响一下；现已消除。 |
 | M0-P1-01 | CLOSED | `iot_sensor_bmp280.c:379-382` 严格匹配芯片 ID；测试 `test_iot_sensor_bmp280_lifecycle.c:201-212`、`:528-537` | 错误 ID 初始化/恢复均拒绝，不再继续输出伪数据。 |
 | M0-P1-02 | CLOSED | `iot_sensor_bmp280.c:421-423` 拒绝 `dig_t1==0` 或 `dig_p1==0`；`:469-471` 补偿前再次拒绝；测试 `:230-240`、`:546-558` | 校准失败会回滚初始化；除零路径不再返回 `ESP_OK`。 |
 | M0-P1-03 | CLOSED | `iot_sensor_ens160.c:121-125` 严格匹配 `PART_ID=0x0160`；初始化 `:275-287` 校验失败即移除设备并返回；测试 `test_iot_sensor_ens160.c:39-48` | 错误 PART_ID 不再进入标准模式。 |
@@ -240,7 +241,8 @@ esp_err_t iot_<dev>_deinit(iot_<dev>_handle_t handle);
 
 - P0-01 已关闭（节点 A 继电器迁移到 `iot_actuator_relay`）；
   2026-11-24 又发现并关闭 P0-04（继电器初始化前预置 OFF，消除
-  低有效继电器上电瞬间吸合窗口），因此 **P0/P1 已清零**；
+  低有效继电器上电瞬间吸合窗口）和 P0-05（蜂鸣器初始化前预置
+  静音，消除节点 B 每次上电误鸣），因此 **P0/P1 已清零**；
 - P1-01 至 P1-12 中，除 P1-05、P1-09 为有证据的策略重定义外，其余均关闭；
 - M5 签字仍被硬件项（舵机物理动作、冷启动 30 次、每传感器
   20 次断线/重插）阻断，预评分调整为 **89/100**。

@@ -76,6 +76,18 @@ esp_err_t iot_buzzer_init(const iot_buzzer_config_t *config,
     iot_actuator_command_state_reset(&handle->command);
     handle->accepted_on = true; /* 初始化静音不算一次切换 */
 
+    /*
+     * 低电平有效的蜂鸣器在引脚刚被使能为输出时默认输出 0，也就是响。
+     * 先把输出锁存预置成静音电平，再使能输出，避免上电瞬间响一下。
+     */
+    int safe_level = buzzer_level_for(&handle->config, false);
+    esp_err_t err = gpio_set_level(config->gpio, (uint32_t)safe_level);
+    if (err != ESP_OK) {
+        /* 不能保证静音电平时宁可不使能输出。 */
+        free(handle);
+        return err;
+    }
+
     gpio_config_t io = {
         .pin_bit_mask = 1ULL << config->gpio,
         .mode = GPIO_MODE_OUTPUT,
@@ -83,7 +95,7 @@ esp_err_t iot_buzzer_init(const iot_buzzer_config_t *config,
         .pull_down_en = GPIO_PULLDOWN_DISABLE,
         .intr_type = GPIO_INTR_DISABLE,
     };
-    esp_err_t err = gpio_config(&io);
+    err = gpio_config(&io);
     if (err != ESP_OK) {
         free(handle);
         return err;

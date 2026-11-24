@@ -240,6 +240,60 @@ static void test_init_failure_paths(void)
     CHECK(buzzer == NULL);
 }
 
+static void test_init_preloads_silence_before_enabling_output(void)
+{
+    iot_buzzer_handle_t buzzer = NULL;
+    iot_buzzer_config_t config = {
+        .gpio = BUZZER_GPIO,
+        .active_low = true,
+        .max_on_ms = 1000U,
+    };
+
+    /*
+     * 低电平有效的蜂鸣器在引脚刚被使能为输出时默认是 0，也就是响。
+     * 必须在 gpio_config() 之前预置静音电平，避免每次上电都响一下。
+     */
+    fake_gpio_reset();
+    CHECK(iot_buzzer_init(&config, &buzzer) == ESP_OK);
+    CHECK(buzzer != NULL);
+    CHECK(fake_gpio_config_count() == 1);
+    CHECK(fake_gpio_level_at_config(BUZZER_GPIO) == 1);
+    CHECK(iot_buzzer_deinit(buzzer) == ESP_OK);
+}
+
+static void test_init_does_not_enable_output_if_preload_fails(void)
+{
+    iot_buzzer_handle_t buzzer = NULL;
+    iot_buzzer_config_t config = {
+        .gpio = BUZZER_GPIO,
+        .active_low = true,
+        .max_on_ms = 1000U,
+    };
+
+    fake_gpio_reset();
+    fake_gpio_set_level_error_once(BUZZER_GPIO, ESP_FAIL);
+    CHECK(iot_buzzer_init(&config, &buzzer) == ESP_FAIL);
+    CHECK(buzzer == NULL);
+    CHECK(fake_gpio_config_count() == 0);
+}
+
+static void test_init_reports_post_config_silence_error(void)
+{
+    iot_buzzer_handle_t buzzer = NULL;
+    iot_buzzer_config_t config = {
+        .gpio = BUZZER_GPIO,
+        .active_low = true,
+        .max_on_ms = 1000U,
+    };
+
+    /* 预置成功、输出已使能，但随后的静音写入失败。 */
+    fake_gpio_reset();
+    fake_gpio_set_level_error_nth(BUZZER_GPIO, 2, ESP_FAIL);
+    CHECK(iot_buzzer_init(&config, &buzzer) == ESP_FAIL);
+    CHECK(buzzer == NULL);
+    CHECK(fake_gpio_config_count() == 1);
+}
+
 static void test_active_high_and_nulls(void)
 {
     iot_buzzer_handle_t buzzer = NULL;
@@ -315,6 +369,9 @@ int main(void)
     test_tick_guards();
     test_auto_off_gpio_error();
     test_init_failure_paths();
+    test_init_preloads_silence_before_enabling_output();
+    test_init_does_not_enable_output_if_preload_fails();
+    test_init_reports_post_config_silence_error();
     test_active_high_and_nulls();
     test_deinit_failure_retries();
     test_deinit_reset_failure_retries();

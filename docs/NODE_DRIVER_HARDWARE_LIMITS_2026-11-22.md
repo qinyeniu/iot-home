@@ -277,8 +277,12 @@ P0-01 已于 2026-11-24 关闭：节点 A 继电器已迁移到
 `iot_actuator_relay`，启动先写安全 OFF，Zigbee 状态回报只取 accepted
 状态，并有 `node_relay_config` 主机测试覆盖。
 
+生产传感器覆盖率也已在同日收口：新增
+`firmware/tests/run_sensor_coverage.ps1`，七个模块全部达到
+行 ≥90%、分支 ≥85%，并接入 `run_driver_checks.ps1`。
+
 舵机物理、冷启动、断线/重插三项完成前，M5 预评分保持
-**88/100**，不做 90% 签字。
+**89/100**，不做 90% 签字。
 
 ---
 

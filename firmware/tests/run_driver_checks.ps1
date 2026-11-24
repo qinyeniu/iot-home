@@ -89,6 +89,10 @@ Invoke-Checked "legacy sensor coverage" {
     & (Join-Path $repoRoot "firmware\tests\run_legacy_sensor_coverage.ps1")
 }
 
+Invoke-Checked "production sensor coverage" {
+    & (Join-Path $repoRoot "firmware\tests\run_sensor_coverage.ps1")
+}
+
 if (-not $SkipFirmwareBuild) {
     if (-not $env:IDF_PATH) {
         if (-not (Test-Path -LiteralPath $IdfExport)) {

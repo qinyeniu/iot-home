@@ -100,5 +100,24 @@ target_compile_options(test_ssd1306_lifecycle PRIVATE
 
 add_test(NAME ssd1306_lifecycle COMMAND test_ssd1306_lifecycle)
 
+add_executable(test_node_relay_config
+    test_node_relay_config.c
+    ../../../common/iot_actuator_relay/iot_actuator_relay.c
+    ../../../common/iot_actuator_core/iot_actuator_core.c
+    fakes/fake_gpio.c
+    fakes/fake_esp_timer.c)
+
+target_include_directories(test_node_relay_config PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/fakes
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../common/iot_actuator_relay/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../common/iot_actuator_core/include)
+
+target_compile_options(test_node_relay_config PRIVATE
+    -Wall
+    -Wextra
+    -Werror)
+
+add_test(NAME node_relay_config COMMAND test_node_relay_config)
+
 # 旧回退驱动的 contract 测试不再使用 WILL_FAIL：
 # 错误 ID、未校准、CRC 错误和无效状态都必须让测试以 0 退出。

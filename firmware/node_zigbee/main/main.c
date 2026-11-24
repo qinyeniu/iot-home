@@ -28,6 +28,7 @@
 #include "iot_sensor_core.h"
 #include "iot_sensor_aht21.h"
 #include "iot_sensor_bh1750.h"
+#include "iot_actuator_relay.h"
 #include "driver/gpio.h"
 #define ENS160_USE_DRIVER       1
 #if ENS160_USE_DRIVER
@@ -1255,7 +1256,7 @@ static esp_err_t oled_deinit_guarded(ssd1306_handle_t oled)
 
 // Relay actuator co-located on this sensor node. The relay is 3.3V
 // low-level triggered: drive the control pin LOW to energize it.
-static volatile bool s_relay_on = false;
+static iot_relay_handle_t s_relay = NULL;
 
 typedef struct {
     bool in_flight;
@@ -1324,11 +1325,36 @@ static bool relay_report_take_confirm(uint8_t sequence,
     return matched;
 }
 
-static void relay_set(bool on)
+static esp_err_t relay_set(bool on)
 {
-    s_relay_on = on;
-    gpio_set_level(RELAY_GPIO, on ? 0 : 1);
-    ESP_LOGI(TAG, "RELAY %s", on ? "ON" : "OFF");
+    if (s_relay == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t err = iot_relay_set(s_relay, on);
+    iot_relay_state_t state;
+    if (iot_relay_get_state(s_relay, &state) == ESP_OK) {
+        ESP_LOGI(TAG,
+                 "RELAY commanded=%d accepted=%d confirmed=%d switch_count=%lu sequence=%lu",
+                 state.commanded_on, state.accepted_on, state.confirmed_on,
+                 (unsigned long)state.switch_count,
+                 (unsigned long)state.sequence);
+    } else {
+        ESP_LOGW(TAG, "RELAY state unavailable after command");
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "RELAY command failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+static bool relay_accepted_on(void)
+{
+    iot_relay_state_t state;
+
+    return s_relay != NULL &&
+           iot_relay_get_state(s_relay, &state) == ESP_OK &&
+           state.accepted_on && state.commanded_on;
 }
 
 // Send a one-shot standard ZCL attribute report so the gateway/cloud can show
@@ -1336,7 +1362,7 @@ static void relay_set(bool on)
 // middle of the incoming On/Off command processing.
 static void relay_state_report_timer_cb(uint8_t unused)
 {
-    uint8_t value = s_relay_on ? 1 : 0;
+    uint8_t value = relay_accepted_on() ? 1 : 0;
     uint8_t report_sequence;
     uint8_t attempt_number = 0;
     uint8_t asdu[3 + 2 + 1 + 1] = {0};
@@ -1424,7 +1450,7 @@ static esp_err_t zb_action_handler(esp_zb_core_action_callback_id_t callback_id,
         msg->attribute.id == ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID &&
         msg->attribute.data.size == 1 && msg->attribute.data.value != NULL) {
         bool on = (*(const uint8_t *)msg->attribute.data.value) != 0;
-        relay_set(on);
+        (void)relay_set(on);
         relay_report_reset();
         esp_zb_scheduler_alarm_cancel(relay_state_report_timer_cb, 0);
         esp_zb_scheduler_alarm(relay_state_report_timer_cb, 0, 100);
@@ -4390,18 +4416,14 @@ static void low_power_light_sleep(uint32_t max_sleep_ms)
 }
 void app_main(void)
 {
-    // Hold the low-level-triggered relay input high before anything else.
-    // The internal pull-up is a belt-and-suspenders default; an external pull-up
-    // remains preferable for loads where a startup pulse would be unsafe.
-    gpio_config_t relay_io = {
-        .pin_bit_mask = 1ULL << RELAY_GPIO,
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_ENABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
+    // Initialize through the common actuator driver. Its first output is the
+    // safe default OFF state for the low-level-triggered relay.
+    const iot_relay_config_t relay_config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
     };
-    ESP_ERROR_CHECK(gpio_config(&relay_io));
-    gpio_set_level(RELAY_GPIO, 1);
+    ESP_ERROR_CHECK(iot_relay_init(&relay_config, &s_relay));
+    ESP_LOGI(TAG, "RELAY init OK: OFF (active_low, confirmed=0)");
 
 
     ESP_LOGI(TAG, "=============================");

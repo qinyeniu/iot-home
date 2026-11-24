@@ -256,3 +256,13 @@ powershell -ExecutionPolicy Bypass -File .\firmware\tests\run_actuator_static_ch
 4. 冷启动 30 次、每个传感器 20 次断线/重插；
 5. 补 Zigbee 断链安全专项；
 6. 全部完成后更新评分、交接和签字状态。
+
+冷启动和传感器重插的自动记录工具及操作步骤见
+`docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`：
+
+```powershell
+python tools/m5_acceptance_serial.py selftest
+python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 30
+python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
+  --sensor aht21 --cycles 20
+```

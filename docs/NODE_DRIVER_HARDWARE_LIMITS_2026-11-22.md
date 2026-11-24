@@ -284,6 +284,9 @@ P0-01 已于 2026-11-24 关闭：节点 A 继电器已迁移到
 执行器动作矩阵与故障注入现状见
 `docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`。
 
+冷启动和传感器断线/重插的记录工具见
+`docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。
+
 舵机物理、冷启动、断线/重插三项完成前，M5 预评分保持
 **89/100**，不做 90% 签字。
 

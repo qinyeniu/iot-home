@@ -25,6 +25,8 @@
   3. 冷启动 30 次；
   4. 每个传感器 20 次断线/重插；
   5. Zigbee 断链安全专项。
+- 验收工具已准备：`tools/m5_acceptance_serial.py`，用法见
+  `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。
 - 评分与缺陷清单：`docs/DRIVER_API_FREEZE_2026-11-22.md`；
 - 引脚、供电与已知限制：`docs/NODE_DRIVER_HARDWARE_LIMITS_2026-11-22.md`。
 

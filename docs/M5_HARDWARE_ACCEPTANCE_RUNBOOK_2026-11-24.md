@@ -1,0 +1,127 @@
+# M5 硬件验收运行手册（2026-11-24）
+
+适用工具：`tools/m5_acceptance_serial.py`
+
+本工具只读串口并记录证据，不烧录、不擦 NVS/Zigbee、不修改 Wi-Fi。
+打开 ESP32 USB-Serial/JTAG 串口本身可能触发一次复位；不要在长测或
+其他串口监视器同时运行时使用。
+
+## 1. 前置检查
+
+1. 确认节点 A 已烧录当前固件，且 `CONFIG_NODE_A_DEBUG_MODE=y`；
+2. 按 MAC 和串口内容确认端口，不要只凭 COM 号猜测；
+3. 关闭其它串口监视器、logger、`idf.py monitor`；
+4. 需要舵机时先接外部 5V 并共地；本工具不控制舵机；
+5. 先运行无硬件自检：
+
+```powershell
+python tools/m5_acceptance_serial.py selftest
+```
+
+预期输出：`SELFTEST PASSED (15 checks)`。
+
+## 2. 冷启动 30 次
+
+```powershell
+python tools/m5_acceptance_serial.py cold-start --port COM5 --cycles 30
+```
+
+流程：
+
+1. 工具提示后，手动断电，等待 2 秒再上电；
+2. 工具等待 `ESP-ROM:esp32c6` 或 `app_init: Project name:` 启动标记；
+3. 继续等待 `META valid>=63 err_mask=0` 或六个传感器全部在线的
+   `HEALTH` 行；
+4. 单轮通过后自动进入下一轮。
+
+判定：
+
+- PASS：看到启动标记 + 传感器就绪，且窗口内无 panic、断言、看门狗、
+  Brownout；
+- FAIL：启动标记缺失、就绪超时或检测到故障标记；
+- 默认第一次 FAIL 即停止，便于保留现场；需要跑满 30 轮可加
+  `--keep-going`。
+
+预计时长：每轮约 60–180 秒，30 轮约 30–90 分钟。
+
+输出：
+
+- `backups/m5-cold-start-日期时间/serial.log`
+- `backups/m5-cold-start-日期时间/cold-start.json`
+- `backups/m5-cold-start-日期时间/cold-start.md`
+
+## 3. 单传感器断线/重插 20 次
+
+一次只测一个传感器：
+
+```powershell
+python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
+  --sensor aht21 --cycles 20
+```
+
+可选传感器：
+
+| 参数 | 器件 |
+|---|---|
+| `aht21` | AHT20/AHT21 |
+| `bh1750` | BH1750 |
+| `bmp280` | BMP280 |
+| `mpu` | MPU6500/MPU6050 |
+| `ens160` | ENS160 |
+| `radar` | LD2410C |
+
+流程：
+
+1. 工具先等待一次 `HEALTH` 基线，记录该传感器的 `read_ok`；
+2. 按提示拔下传感器，保持默认 190 秒；
+3. 按提示插回，工具开始计时；
+4. 等待该传感器的恢复日志，或 `HEALTH` 中 `online=1` 且
+   `read_ok` 超过基线。
+
+为什么默认断开 190 秒：
+
+- 节点 A 的 I2C 采样周期是 180 秒（`SENSOR_INTERVAL_MS=180000`）；
+- 断开时间必须覆盖至少一个采样周期，否则可能根本没触发故障，
+  测试会变成假通过。
+
+判定：
+
+- PASS：恢复日志/健康行在 `--recovery-timeout` 内出现，且无 panic；
+- FAIL：恢复超时或检测到 panic/复位/看门狗/Brownout；
+- 默认第一次 FAIL 即停止；需要跑满 20 轮可加 `--keep-going`。
+
+预计时长：
+
+- 每轮基线 + 190 秒断开 + 恢复约 4–5 分钟；
+- 20 轮约 80–100 分钟/传感器；
+- 六个传感器全部做完约 8–10 小时，建议分两天完成。
+
+输出：
+
+- `backups/m5-replug-<sensor>-日期时间/serial.log`
+- `backups/m5-replug-<sensor>-日期时间/replug-<sensor>.json`
+- `backups/m5-replug-<sensor>-日期时间/replug-<sensor>.md`
+
+## 4. 结果归档
+
+每个目录保留原始 `serial.log`、JSON 和 Markdown 表格，不要只截图。
+全部完成后：
+
+1. 把每个传感器的 PASS/FAIL 次数写进
+   `docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`
+   的相关章节；
+2. 更新 `docs/DRIVER_API_FREEZE_2026-11-22.md` 的评分和签字状态；
+3. 更新当天交接和 `docs/HANDOFF/README.md`；
+4. 不删除失败轮次的日志，失败证据同样需要保留。
+
+## 5. 常见问题
+
+- **串口打不开**：确认没有其它监视器占用；确认 COM 号对应节点 A；
+- **一直等不到启动标记**：检查是否真的断电重启，或串口是否接在
+  网关/节点 B；
+- **一直等不到 META valid=63**：检查传感器是否全部接好、ENS160 是否
+  还在预热；
+- **重插一直超时**：先用 `--verbose` 看原始日志；确认断开时间覆盖了
+  180 秒采样周期；确认该传感器恢复日志关键字没有变化；
+- **出现 Brownout**：先检查 USB 5V/外部供电和共地，不要把供电问题
+  当成驱动通过。

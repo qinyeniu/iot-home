@@ -102,7 +102,43 @@ python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
 - `backups/m5-replug-<sensor>-日期时间/replug-<sensor>.json`
 - `backups/m5-replug-<sensor>-日期时间/replug-<sensor>.md`
 
-## 4. 结果归档
+## 4. 证据汇总与判定
+
+全部硬件证据采集完成后，用汇总器做一次机器判定，避免人工数轮次：
+
+```powershell
+# 先保存门禁完整日志（主机测试、覆盖率、cppcheck、两套固件构建）
+.\firmware\tests\run_driver_checks.ps1 *>&1 |
+  Tee-Object -FilePath backups\m5-driver-checks.log
+
+python tools/m5_evidence_summary.py selftest
+python tools/m5_evidence_summary.py summarize `
+  --evidence-dir backups `
+  --driver-check-log backups\m5-driver-checks.log
+```
+
+判定规则（任一不满足即退出码 1）：
+
+- 门禁日志必须出现 `ALL DRIVER CHECKS PASSED`，且不能有 `FAILED:` 行；
+- 冷启动必须正好 30 轮、轮次 1..30 不重不漏、全部 PASS；
+- 六个传感器必须各 20 轮、全部 PASS；
+- 任何一轮记录 panic、断言、看门狗或 Brownout 都算失败；
+- 冷启动 PASS 轮次必须同时记录 `boot_seen` 和 `ready_seen`；
+- 重插 JSON 内的 `sensor` 字段必须与传感器一致。
+
+`backups` 中同一传感器存在多次重测时，默认取目录时间戳最新的一份，其余
+列入 `superseded`；需要严格核对时加 `--fail-on-superseded`，或用
+`--replug aht21=backups/.../replug-aht21.json` 显式指定。
+
+输出：
+
+- `backups/m5-evidence-summary-日期时间/summary.json`
+- `backups/m5-evidence-summary-日期时间/summary.md`
+
+只有输出 **证据完整，可以进入签字评审** 才能更新评分和签字状态；
+`未就绪` 时按阻断项继续补证据，不要手工改判定。
+
+## 5. 结果归档
 
 每个目录保留原始 `serial.log`、JSON 和 Markdown 表格，不要只截图。
 全部完成后：
@@ -114,7 +150,7 @@ python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
 3. 更新当天交接和 `docs/HANDOFF/README.md`；
 4. 不删除失败轮次的日志，失败证据同样需要保留。
 
-## 5. 常见问题
+## 6. 常见问题
 
 - **串口打不开**：确认没有其它监视器占用；确认 COM 号对应节点 A；
 - **一直等不到启动标记**：检查是否真的断电重启，或串口是否接在

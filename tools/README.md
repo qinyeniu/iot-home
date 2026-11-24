@@ -12,6 +12,8 @@
 | `analyze_serial_log.py` | 流式分析单份 ESP 串口日志，识别重启、panic、MAC no-buffer、Zigbee/MQTT/Wi‑Fi 等 |
 | `analyze_long_test.py` | 同时分析节点/网关双日志，识别 RF 下发持续失败、业务黑障、节点 rejoin failure 风暴和网关 `wifi:m f null` 风暴，输出 `PASS / DEGRADED / FAIL / INCOMPLETE` 报告 |
 | `analyze_overnight_logs.py` | 旧版整夜双日志分析脚本，保留作历史兼容 |
+| `m5_acceptance_serial.py` | M5 冷启动 30 次、单传感器断线/重插 20 次的串口证据记录；`selftest` 不需要硬件 |
+| `m5_evidence_summary.py` | 汇总门禁日志、冷启动和六个传感器重插证据；缺项、轮数不足、失败轮次或 panic 时返回非 0 |
 | `rf_power_config.py` | 通过 MQTT 执行 RF QUERY/SET/AUTO 联调 |
 | `simulator.py` | 模拟设备向 MQTT 发布数据 |
 | `deploy_server.py` / `interactive_deploy.ps1` | 服务器部署辅助；未经用户明确要求不执行 |

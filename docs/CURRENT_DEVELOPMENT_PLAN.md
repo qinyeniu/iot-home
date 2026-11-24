@@ -31,6 +31,10 @@
   5. Zigbee 断链安全专项。
 - 验收工具已准备：`tools/m5_acceptance_serial.py`，用法见
   `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。
+- 证据汇总器已补齐：`tools/m5_evidence_summary.py` 校验门禁日志、
+  30 次冷启动和六个传感器各 20 次重插；缺项、轮数不足、失败轮次或
+  panic 记录直接返回非 0，并输出 JSON/Markdown。`selftest` 44 项通过，
+  无硬件即可回归。
 - 评分与缺陷清单：`docs/DRIVER_API_FREEZE_2026-11-22.md`；
 - 引脚、供电与已知限制：`docs/NODE_DRIVER_HARDWARE_LIMITS_2026-11-22.md`。
 

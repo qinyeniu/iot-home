@@ -570,7 +570,7 @@ def run_bus_replug(args: argparse.Namespace) -> int:
     baseline: Optional[dict[str, int]] = None
 
     print(f"输出目录：{run_dir}")
-    print("总线：I2C SDA=IO2 / SCL=IO3；覆盖五个 I2C 传感器；"
+    print("总线：I2C SDA=IO2（只拔 SDA 即可）；覆盖五个 I2C 传感器；"
           "LD2410C 走 UART，不在此项。")
 
     try:
@@ -593,14 +593,14 @@ def run_bus_replug(args: argparse.Namespace) -> int:
         for cycle in range(1, args.cycles + 1):
             input(
                 f"\n[{cycle}/{args.cycles}] 请保持节点 USB 供电，只拔下 "
-                f"I2C 总线 SDA=IO2 / SCL=IO3（不要拔 VCC/GND），"
+                f"I2C 总线 SDA=IO2（SCL 可不动；不要拔 VCC/GND），"
                 f"然后按 Enter 开始断线窗口..."
             )
             tracker = BusRecoveryTracker(baseline)
             print(f"  断线保持 {args.disconnect_seconds:.0f}s ...", flush=True)
             drain_for(session, args.disconnect_seconds, tracker.feed)
 
-            input("请插回 IO2/IO3 两根总线线，然后按 Enter 开始恢复计时...")
+            input("请插回 IO2（SDA），然后按 Enter 开始恢复计时...")
             tracker.pending = set(BUS_I2C_SENSOR_KEYS)
             started = time.monotonic()
             state, line, panics = wait_for_line(

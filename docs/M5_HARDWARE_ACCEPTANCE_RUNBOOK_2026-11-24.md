@@ -132,10 +132,10 @@ python tools/m5_acceptance_serial.py sensor-replug --port COM5 `
 
 操作要求：
 
-1. 保持节点 USB 供电，**只拔 I2C 总线 `SDA=IO2`、`SCL=IO3`**；
-   不要拔 VCC/GND，否则会变成掉电重启而不是热断线；
+1. 保持节点 USB 供电，**只拔 I2C 总线 `SDA=IO2` 即可**，`SCL=IO3`
+   可以不动；不要拔 VCC/GND，否则会变成掉电重启而不是热断线；
 2. 拔下后按 Enter，保持默认 190 秒，让至少一个采样周期触发离线；
-3. 插回 IO2/IO3 后按 Enter，工具等待五个传感器全部恢复。
+3. 插回 IO2（SDA）后按 Enter，工具等待五个传感器全部恢复。
 
 判定：
 

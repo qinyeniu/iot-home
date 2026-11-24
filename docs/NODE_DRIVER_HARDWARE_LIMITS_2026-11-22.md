@@ -281,6 +281,9 @@ P0-01 已于 2026-11-24 关闭：节点 A 继电器已迁移到
 `firmware/tests/run_sensor_coverage.ps1`，七个模块全部达到
 行 ≥90%、分支 ≥85%，并接入 `run_driver_checks.ps1`。
 
+执行器动作矩阵与故障注入现状见
+`docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`。
+
 舵机物理、冷启动、断线/重插三项完成前，M5 预评分保持
 **89/100**，不做 90% 签字。
 

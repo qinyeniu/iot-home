@@ -1,11 +1,34 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-11-14 08:26（Asia/Shanghai）
-事实来源：`docs/HANDOFF_2026-11-14.md`、`docs/HANDOFF/_2026-11-14.md`
+更新时间：2026-11-24（Asia/Shanghai）
+事实来源：`docs/HANDOFF_2026-11-24.md`、`docs/HANDOFF/_2026-11-24.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
 
-## 0. 2026-11-14 当前计划（优先）
+## 2026-11-24 最新状态（优先于下文 2026-11-14 计划）
+
+当前主线仍是 **M5 底层驱动成熟度收口**，不进入规则联动、云端和前端。
+
+- M5 预评分 **89/100**，P0/P1 已清零；未达到 90 分，不能签字。
+- 24 h 长测已完成，结论 DEGRADED；采样 99.80%、APS 99.55%、
+  无重启/黑障，用户已接受作为 24 h 验收证据。
+- 节点 A 继电器已迁移到 `iot_actuator_relay`，新增
+  `node_relay_config` 主机测试；节点主机 8/8。
+- 生产传感器覆盖率统一门禁已补齐：`run_sensor_coverage.ps1` 覆盖
+  `iot_sensor_core` 和六个生产传感器模块，全部达到行 ≥90%、分支 ≥85%。
+- 执行器覆盖率与 cppcheck 全过；动作矩阵和故障注入现状见
+  `docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`。
+- 剩余硬件阻断：
+  1. 舵机外部 5V、共地后做 500/1500/2500 us 物理定位和复位中位；
+  2. 继电器/蜂鸣器/风扇/WS2812 的物理确认逐项留证，继电器 500 次
+     真实触点动作；
+  3. 冷启动 30 次；
+  4. 每个传感器 20 次断线/重插；
+  5. Zigbee 断链安全专项。
+- 评分与缺陷清单：`docs/DRIVER_API_FREEZE_2026-11-22.md`；
+- 引脚、供电与已知限制：`docs/NODE_DRIVER_HARDWARE_LIMITS_2026-11-22.md`。
+
+## 0. 2026-11-14 历史计划（参考）
 
 ### 0.1 当前里程碑
 

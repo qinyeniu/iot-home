@@ -29,7 +29,8 @@
      500 次真实触点动作；
   3. 冷启动 5 次已完成 5/5 PASS（2026-11-24，
      `backups/m5-cold-start-20261124-230323/`）；
-  4. 每个传感器 2 次断线/重插（原 20 次）；
+  4. I2C 总线级断线 2/2 已完成（2026-11-26）；LD2410C 走 UART，
+     仍需单独 2 次断线/重插；
   5. Zigbee 断链安全专项。
 - 验收工具已准备：`tools/m5_acceptance_serial.py`，用法见
   `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。

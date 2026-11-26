@@ -935,7 +935,10 @@ def build_parser() -> argparse.ArgumentParser:
     bus.add_argument("--cycles", type=int, default=2)
     bus.add_argument("--disconnect-seconds", type=float, default=190.0,
                      help="must exceed the 3-minute sensor sample interval")
-    bus.add_argument("--recovery-timeout", type=float, default=240.0)
+    # 固件要连续 3 次采样失败才重建 I2C，180 s × 3 = 540 s，
+    # 再加重建和重新初始化，恢复窗口必须覆盖最坏情况。
+    bus.add_argument("--recovery-timeout", type=float, default=700.0,
+                     help="covers 3 x 180 s failure streak + bus rebuild")
     bus.add_argument("--out-dir", default="backups")
     bus.add_argument("--keep-going", action="store_true")
     bus.add_argument("--verbose", action="store_true")

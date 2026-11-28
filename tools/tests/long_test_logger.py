@@ -54,16 +54,18 @@ def main() -> int:
                     continue
                 try:
                     print(f"[logger] opening {port}", file=sys.stderr, flush=True)
-                    # Deassert DTR/RTS before open: the USB-Serial/JTAG
-                    # peripheral treats line changes while opening as a reset.
+                    # Keep DTR/RTS asserted: deasserting both before open
+                    # makes the ESP32-C6 USB-Serial/JTAG endpoint stop
+                    # producing console output (observed 2026-11-28),
+                    # which yields zero-byte logs for the whole run.
                     link = serial.Serial()
                     link.port = port
                     link.baudrate = 115200
                     # timeout=0 + in_waiting: blocking reads can hang forever
                     # on Windows when a USB CDC endpoint stalls.
                     link.timeout = 0
-                    link.dtr = False
-                    link.rts = False
+                    link.dtr = True
+                    link.rts = True
                     link.open()
                     print(f"[logger] opened {port}", file=sys.stderr, flush=True)
                     # The USB CDC driver can hand over bytes that were

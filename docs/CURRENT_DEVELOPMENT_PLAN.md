@@ -38,13 +38,15 @@
 - 签字后的残余风险（不阻断进入规则联动）：
   1. 蜂鸣器/WS2812 的 E3 物理确认（继电器、风扇已于 2026-11-28
      由用户目视确认）；
-  2. 继电器 50 次真实触点动作（用户将 500 次降为 50 次）；
-  3. MPU6500 温度真机对比、8 h 复测（24 h 已被接受）；
-  4. MG90S 舵机按用户 2026-11-28 决定移出本轮范围。
-- 继电器 50 次工具已就绪（`m3_acceptance.py relay --cycles 50`，
-  selftest 12 项通过）；串口探测确认 COM5=节点 A、COM6=网关、
-  COM7=其他项目诊断固件，节点 B 当前不在线，50 次继电器/蜂鸣器/
-  WS2812 需节点 B 恢复 node_control 并入网后执行。
+  2. MPU6500 温度真机对比、8 h 复测（24 h 已被接受）；
+  3. MG90S 舵机按用户 2026-11-28 决定移出本轮范围。
+- 继电器 50 次真实触点已完成：2026-11-28 节点 B 恢复 `node_control`
+  后执行 `m3_acceptance.py relay --node zb-9f70 --cycles 50`，
+  100/100 ACK success、0 failed、41.8 s
+  （`backups/m3-relay-20261128-135038/`）。
+- 继电器 50 次工具（`m3_acceptance.py relay --cycles 50`，
+  selftest 12 项通过）已实跑通过；节点 B 已恢复 `node_control`
+  并以 `0x9f70` 入网。
 - 验收工具已准备：`tools/m5_acceptance_serial.py`，用法见
   `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。
 - 证据汇总器已补齐：`tools/m5_evidence_summary.py` 校验门禁日志、

@@ -691,15 +691,22 @@ def run_sensor_replug(args: argparse.Namespace) -> int:
     print(f"传感器：{SENSOR_LABELS[sensor]}")
 
     try:
-        print("等待 HEALTH 基线（最多 210s）...", flush=True)
+        print("等待非零 HEALTH 基线（最多 210s）...", flush=True)
+
+        def baseline_ready(current: str) -> bool:
+            sensors = parse_health(current)
+            return sensor in sensors and sensors[sensor].read_ok > 0
+
         state, line, panics = wait_for_line(
-            session, 210.0, lambda current: bool(parse_health(current)))
+            session, 210.0, baseline_ready)
         if state == "ok":
             sensors = parse_health(line)
-            baseline = sensors[sensor].read_ok if sensor in sensors else None
+            baseline = sensors[sensor].read_ok
             print(f"基线 read_ok={baseline}；{line}")
         else:
-            print("未取得 HEALTH 基线，将用恢复日志/read_ok>0 判定。")
+            print("未取得非零 HEALTH 基线，停止，"
+                  "避免把断线前的旧累计值当成恢复。", file=sys.stderr)
+            return 1
         if panics:
             print("基线窗口检测到 panic，停止。", file=sys.stderr)
             return 1

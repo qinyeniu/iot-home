@@ -327,6 +327,15 @@ class SerialSession:
             print(f"[serial] {line}", flush=True)
         return line
 
+    def flush_input(self) -> None:
+        """丢弃断线窗口积压的旧数据，避免把断线前的 HEALTH 当恢复。"""
+        self._buffer = ""
+        if self._serial is not None and self._serial.is_open:
+            try:
+                self._serial.reset_input_buffer()
+            except (AttributeError, OSError, serial.SerialException):
+                pass
+
 
 def wait_for_line(
     session: SerialSession,
@@ -601,6 +610,7 @@ def run_bus_replug(args: argparse.Namespace) -> int:
             drain_for(session, args.disconnect_seconds, tracker.feed)
 
             input("请插回 IO2（SDA），然后按 Enter 开始恢复计时...")
+            session.flush_input()
             tracker.pending = set(BUS_I2C_SENSOR_KEYS)
             started = time.monotonic()
             state, line, panics = wait_for_line(
@@ -698,14 +708,10 @@ def run_sensor_replug(args: argparse.Namespace) -> int:
             input(f"\n[{cycle}/{args.cycles}] 请拔下 {SENSOR_LABELS[sensor]}，"
                   f"然后按 Enter 开始断线窗口...")
             print(f"  断线保持 {args.disconnect_seconds:.0f}s ...", flush=True)
-            deadline = time.monotonic() + args.disconnect_seconds
-            while time.monotonic() < deadline:
-                remaining = deadline - time.monotonic()
-                print(f"  剩余 {remaining:.0f}s", end="\r", flush=True)
-                time.sleep(min(5.0, max(0.0, remaining)))
-            print(" " * 30, end="\r", flush=True)
+            drain_for(session, args.disconnect_seconds, lambda line: None)
 
             input(f"请重新插回 {SENSOR_LABELS[sensor]}，然后按 Enter 开始计时...")
+            session.flush_input()
             started = time.monotonic()
             failure_evidence: list[str] = []
 
@@ -851,6 +857,9 @@ def run_selftest() -> int:
     check(buffered.readline() == "line1", "buffered readline 1")
     check(buffered.readline() == "line2", "buffered readline 2")
     check(buffered.readline() == "line3", "buffered readline 3")
+    buffered._buffer = "stale\n"
+    buffered.flush_input()
+    check(buffered._buffer == "", "flush input clears buffer")
 
     bus_tracker = BusRecoveryTracker({
         name: 10 for name in BUS_I2C_SENSOR_KEYS

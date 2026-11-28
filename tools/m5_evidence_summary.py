@@ -4,6 +4,10 @@
 六个传感器各 2 次断线/重插。缺项、轮数不足、存在失败轮次或 panic 记录
 时返回非 0，避免把"部分通过"当成 M5 签字证据。
 
+对于共用同一根 I2C 总线的 aht21/bh1750/bmp280/ens160/mpu，允许用一份
+`m5-bus-replug-*` 总线级证据覆盖五个传感器（被拔的是总线，五个同时离线），
+但该证据不得覆盖独立 UART 的雷达。
+
 `selftest` 完全使用临时目录中的合成证据，不需要硬件、串口或网络。
 
 用法：
@@ -35,6 +39,7 @@ COLD_START_CYCLES = 5
 REPLUG_CYCLES = 2
 
 SENSOR_KEYS = ("aht21", "bh1750", "bmp280", "mpu", "ens160", "radar")
+BUS_SENSOR_KEYS = ("aht21", "bh1750", "bmp280", "ens160", "mpu")
 SENSOR_LABELS = {
     "aht21": "AHT20/AHT21",
     "bh1750": "BH1750",
@@ -45,6 +50,7 @@ SENSOR_LABELS = {
 }
 
 COLD_START_DIR_RE = re.compile(r"^m5-cold-start-(?P<stamp>\d{8}-\d{6})$")
+BUS_REPLUG_DIR_RE = re.compile(r"^m5-bus-replug-(?P<stamp>\d{8}-\d{6})$")
 REPLUG_DIR_RE = re.compile(
     r"^m5-replug-(?P<sensor>[a-z0-9_]+)-(?P<stamp>\d{8}-\d{6})$")
 
@@ -71,6 +77,7 @@ class RunEvidence:
     passed: int
     sensor: Optional[str] = None
     baseline_read_ok: Optional[int] = None
+    coverage: str = "sensor"
     superseded: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -82,6 +89,7 @@ class RunEvidence:
             "total": self.total,
             "passed": self.passed,
             "baseline_read_ok": self.baseline_read_ok,
+            "coverage": self.coverage,
             "superseded": self.superseded,
         }
 
@@ -236,6 +244,60 @@ def load_replug(path: Path, sensor: str, expected: int,
     )
 
 
+def load_bus_replug(path: Path, expected: int,
+                    findings: list[Finding]) -> Optional[RunEvidence]:
+    """校验 I2C 总线级断线/重插证据。
+
+    总线级证据必须满足：轮数足够、每轮 PASS、每轮 recovered 覆盖五个 I2C
+    传感器、且至少一轮真正观察到离线。雷达走独立 UART，不在覆盖范围内。
+    """
+    payload = _load_payload(path, findings)
+    if payload is None:
+        return None
+    label = "I2C 总线重插"
+    requested = _as_int(payload.get("cycles_requested"))
+    if requested != expected:
+        findings.append(Finding(
+            "ERROR", "bus_replug_cycles_requested",
+            f"{path} 记录 cycles_requested={requested!r}，期望 {expected}"))
+    total, passed = _check_cycles(payload.get("results"), expected, label,
+                                  findings)
+
+    results = payload.get("results")
+    offline_any = False
+    if isinstance(results, list):
+        for item in results:
+            if not isinstance(item, dict) or item.get("status") != "PASS":
+                continue
+            cycle = item.get("cycle")
+            recovered = item.get("recovered")
+            recovered_set = (set(recovered)
+                             if isinstance(recovered, list) else set())
+            missing = [key for key in BUS_SENSOR_KEYS
+                       if key not in recovered_set]
+            if missing:
+                findings.append(Finding(
+                    "ERROR", "bus_replug_recovered_missing",
+                    f"{label} 第{cycle}轮恢复记录缺少：{', '.join(missing)}"))
+            offline = item.get("offline_seen")
+            if isinstance(offline, list) and offline:
+                offline_any = True
+
+    if total and not offline_any:
+        findings.append(Finding(
+            "ERROR", "bus_replug_offline_missing",
+            f"{label} 从未观察到传感器离线，无法证明总线确实断开过"))
+
+    return RunEvidence(
+        kind="bus-replug",
+        path=str(path),
+        cycles_requested=requested,
+        total=total,
+        passed=passed,
+        coverage="bus-level",
+    )
+
+
 def load_driver_log(path: Optional[Path],
                     findings: list[Finding]) -> Optional[dict]:
     if path is None:
@@ -270,6 +332,7 @@ def summarize_from_paths(
     cold_start: Optional[Path],
     replug: dict[str, Path],
     driver_log: Optional[Path],
+    bus_replug: Optional[Path] = None,
     *,
     cold_cycles: int = COLD_START_CYCLES,
     replug_cycles: int = REPLUG_CYCLES,
@@ -288,13 +351,30 @@ def summarize_from_paths(
         if cold_record is not None:
             cold_record.superseded = list(superseded.get("cold_start", []))
 
+    bus_record: Optional[RunEvidence] = None
+    if bus_replug is not None:
+        bus_record = load_bus_replug(bus_replug, replug_cycles, findings)
+
     replug_records: dict[str, RunEvidence] = {}
     for sensor in SENSOR_KEYS:
         path = replug.get(sensor)
         if path is None:
-            findings.append(Finding(
-                "ERROR", "replug_missing",
-                f"缺少 {SENSOR_LABELS[sensor]}（{sensor}）重插证据"))
+            if sensor in BUS_SENSOR_KEYS and bus_record is not None:
+                replug_records[sensor] = RunEvidence(
+                    kind=bus_record.kind,
+                    path=bus_record.path,
+                    cycles_requested=bus_record.cycles_requested,
+                    total=bus_record.total,
+                    passed=bus_record.passed,
+                    sensor=sensor,
+                    baseline_read_ok=bus_record.baseline_read_ok,
+                    coverage="bus-level",
+                    superseded=list(superseded.get(sensor, [])),
+                )
+            else:
+                findings.append(Finding(
+                    "ERROR", "replug_missing",
+                    f"缺少 {SENSOR_LABELS[sensor]}（{sensor}）重插证据"))
             continue
         record = load_replug(path, sensor, replug_cycles, findings)
         if record is not None:
@@ -331,6 +411,7 @@ def summarize_from_paths(
             "driver_checks": DRIVER_PASS_TOKEN,
         },
         "cold_start": cold_record.to_dict() if cold_record else None,
+        "bus_replug": bus_record.to_dict() if bus_record else None,
         "replug": {key: record.to_dict()
                    for key, record in replug_records.items()},
         "driver_checks": driver_record,
@@ -348,16 +429,33 @@ def _candidate_key(path: Path, stamp: str) -> tuple[str, float]:
     return stamp, mtime
 
 
+def _is_full_cold_start(path: Path) -> bool:
+    """判断冷启动证据是否达到要求轮数且全部 PASS（用于优先选取）。"""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    results = payload.get("results")
+    if not isinstance(results, list) or len(results) < COLD_START_CYCLES:
+        return False
+    return all(isinstance(item, dict) and item.get("status") == "PASS"
+               for item in results)
+
+
 def scan_evidence(root: Path) -> tuple[
-        Optional[Path], dict[str, Path], dict[str, list[str]], list[str]]:
-    """按目录时间戳选取每类证据的最新一份，其余记为 superseded。"""
+        Optional[Path], dict[str, Path], Optional[Path],
+        dict[str, list[str]], list[str]]:
+    """按目录时间戳选取每类证据；冷启动优先选取满 5 轮全 PASS 的一份。"""
     cold_candidates: list[tuple[tuple[str, float], Path]] = []
     replug_candidates: dict[str, list[tuple[tuple[str, float], Path]]] = {
         key: [] for key in SENSOR_KEYS}
+    bus_candidates: list[tuple[tuple[str, float], Path]] = []
     unrecognized: list[str] = []
 
     if not root.is_dir():
-        return None, {}, {}, []
+        return None, {}, None, {}, []
 
     for child in sorted(root.glob("m5-cold-start-*")):
         if not child.is_dir():
@@ -391,13 +489,32 @@ def scan_evidence(root: Path) -> tuple[
         replug_candidates[sensor].append(
             (_candidate_key(payload, match.group("stamp")), payload))
 
+    for child in sorted(root.glob("m5-bus-replug-*")):
+        if not child.is_dir():
+            continue
+        match = BUS_REPLUG_DIR_RE.match(child.name)
+        if not match:
+            unrecognized.append(
+                f"{child}（目录名不符合 m5-bus-replug-<时间>）")
+            continue
+        payload = child / "bus-replug.json"
+        if not payload.is_file():
+            unrecognized.append(f"{child}（缺少 bus-replug.json）")
+            continue
+        bus_candidates.append(
+            (_candidate_key(payload, match.group("stamp")), payload))
+
     superseded: dict[str, list[str]] = {}
     cold_start: Optional[Path] = None
     if cold_candidates:
         cold_candidates.sort(key=lambda item: item[0])
-        cold_start = cold_candidates[-1][1]
+        qualified = [item for item in cold_candidates
+                     if _is_full_cold_start(item[1])]
+        chosen = (qualified or cold_candidates)[-1]
+        cold_start = chosen[1]
         superseded["cold_start"] = [str(item[1])
-                                    for item in cold_candidates[:-1]]
+                                    for item in cold_candidates
+                                    if item[1] != cold_start]
 
     replug: dict[str, Path] = {}
     for sensor, candidates in replug_candidates.items():
@@ -408,7 +525,14 @@ def scan_evidence(root: Path) -> tuple[
         if len(candidates) > 1:
             superseded[sensor] = [str(item[1]) for item in candidates[:-1]]
 
-    return cold_start, replug, superseded, unrecognized
+    bus_replug: Optional[Path] = None
+    if bus_candidates:
+        bus_candidates.sort(key=lambda item: item[0])
+        bus_replug = bus_candidates[-1][1]
+        superseded["bus_replug"] = [str(item[1])
+                                    for item in bus_candidates[:-1]]
+
+    return cold_start, replug, bus_replug, superseded, unrecognized
 
 
 def _parse_replug_args(entries: list[str],
@@ -471,19 +595,29 @@ def render_markdown(payload: dict) -> str:
             f"{cold['total']} | {cold['passed']} | {cold['path']} |")
 
     lines.extend(["", "## 传感器断线/重插", "",
-                  "| 传感器 | 要求 | 实际 | PASS | 证据 |",
-                  "|---|---:|---:|---:|---|"])
+                  "| 传感器 | 要求 | 实际 | PASS | 覆盖 | 证据 |",
+                  "|---|---:|---:|---:|---|---|"])
     for sensor in SENSOR_KEYS:
         label = SENSOR_LABELS[sensor]
         record = payload["replug"].get(sensor)
         if record is None:
             lines.append(
                 f"| {label} | {payload['requirements']['replug_cycles']} | "
-                f"- | - | 缺失 |")
+                f"- | - | - | 缺失 |")
         else:
+            coverage = ("总线级" if record.get("coverage") == "bus-level"
+                        else "单传感器")
             lines.append(
                 f"| {label} | {payload['requirements']['replug_cycles']} | "
-                f"{record['total']} | {record['passed']} | {record['path']} |")
+                f"{record['total']} | {record['passed']} | {coverage} | "
+                f"{record['path']} |")
+
+    bus = payload.get("bus_replug")
+    if bus is not None:
+        lines.extend(["", "## I2C 总线级证据", "",
+                      f"- 轮数：{bus['total']}/{bus['cycles_requested']}，"
+                      f"PASS {bus['passed']}",
+                      f"- 路径：{bus['path']}"])
 
     lines.extend(["", "## 阻断项", ""])
     if not payload["findings"]:
@@ -514,12 +648,14 @@ def write_reports(payload: dict, out_dir: Path) -> tuple[Path, Path]:
 def run_summarize(args: argparse.Namespace) -> int:
     findings: list[Finding] = []
     root = Path(args.evidence_dir)
-    explicit_selection = bool(args.cold_start or args.replug)
+    explicit_selection = bool(
+        args.cold_start or args.replug or args.bus_replug)
     if not root.is_dir() and not explicit_selection:
         findings.append(Finding(
             "ERROR", "evidence_dir_missing",
             f"证据目录不存在：{root}"))
-    scanned_cold, scanned_replug, superseded, unrecognized = scan_evidence(root)
+    (scanned_cold, scanned_replug, scanned_bus,
+     superseded, unrecognized) = scan_evidence(root)
     for item in unrecognized:
         findings.append(Finding(
             "WARN", "unrecognized_evidence", f"已忽略：{item}"))
@@ -534,12 +670,18 @@ def run_summarize(args: argparse.Namespace) -> int:
     else:
         replug = scanned_replug
 
+    if args.bus_replug:
+        bus_replug: Optional[Path] = Path(args.bus_replug)
+    else:
+        bus_replug = scanned_bus
+
     driver_log = Path(args.driver_check_log) if args.driver_check_log else None
 
     payload, code = summarize_from_paths(
         cold_start,
         replug,
         driver_log,
+        bus_replug,
         cold_cycles=args.cold_cycles,
         replug_cycles=args.replug_cycles,
         superseded={} if explicit_selection else superseded,
@@ -575,6 +717,7 @@ def _write_synthetic_set(
     duplicate_cold_cycle: bool = False,
     replug_fail_sensor: Optional[str] = None,
     skip_sensor: Optional[str] = None,
+    skip_sensors: tuple[str, ...] = (),
     replug_sensor_field: Optional[str] = None,
     driver_log: bool = True,
 ) -> dict:
@@ -606,7 +749,7 @@ def _write_synthetic_set(
 
     replug_paths: dict[str, Path] = {}
     for sensor in SENSOR_KEYS:
-        if sensor == skip_sensor:
+        if sensor == skip_sensor or sensor in skip_sensors:
             continue
         sensor_dir = root / f"m5-replug-{sensor}-20260101-000000"
         sensor_dir.mkdir()
@@ -649,6 +792,44 @@ def _write_synthetic_set(
     }
 
 
+def _write_synthetic_bus_replug(
+    root: Path,
+    *,
+    cycles: int = REPLUG_CYCLES,
+    offline_missing: bool = False,
+    recovered_missing: Optional[str] = None,
+) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    directory = root / "m5-bus-replug-20260101-000000"
+    directory.mkdir()
+    results: list[dict] = []
+    for cycle in range(1, cycles + 1):
+        recovered = [key for key in BUS_SENSOR_KEYS
+                     if key != recovered_missing]
+        results.append({
+            "cycle": cycle,
+            "status": "PASS",
+            "detail": "synthetic",
+            "duration_s": 1.0,
+            "boot_seen": False,
+            "ready_seen": True,
+            "panic": [],
+            "evidence": [],
+            "recovered": recovered,
+            "offline_seen": ([] if offline_missing
+                             else list(BUS_SENSOR_KEYS)),
+        })
+    path = directory / "bus-replug.json"
+    path.write_text(json.dumps({
+        "port": "COM_TEST",
+        "bus": "I2C synthetic",
+        "cycles_requested": cycles,
+        "baseline_read_ok": {key: 1 for key in BUS_SENSOR_KEYS},
+        "results": results,
+    }), encoding="utf-8")
+    return path
+
+
 def run_selftest() -> int:
     checks = 0
 
@@ -660,8 +841,9 @@ def run_selftest() -> int:
 
     def summarize(case: dict, **kwargs) -> tuple[dict, int]:
         superseded = kwargs.pop("superseded", None)
+        bus = kwargs.pop("bus_replug", None)
         return summarize_from_paths(
-            case["cold"], case["replug"], case["driver"],
+            case["cold"], case["replug"], case["driver"], bus,
             superseded=superseded, **kwargs)
 
     def codes(payload: dict) -> set[str]:
@@ -778,19 +960,81 @@ def run_selftest() -> int:
             path.parent.rename(
                 scan_root / f"m5-replug-{sensor}-20251231-000000")
         newer = _write_synthetic_set(scan_root)
-        scanned_cold, scanned_replug, scanned_superseded, unrecognized = \
-            scan_evidence(scan_root)
+        scan_bus = _write_synthetic_bus_replug(scan_root)
+        (scanned_cold, scanned_replug, scanned_bus,
+         scanned_superseded, unrecognized) = scan_evidence(scan_root)
         check(scanned_cold == newer["cold"], "scan picks newest cold start")
         check(all(scanned_replug[key] == newer["replug"][key]
                   for key in SENSOR_KEYS), "scan picks newest replug")
+        check(scanned_bus == scan_bus, "scan picks bus replug")
         check(len(scanned_superseded.get("aht21", [])) == 1,
               "scan records superseded")
         check(unrecognized == [], "scan no unrecognized")
 
+        prefer_root = base / "prefer"
+        full = _write_synthetic_set(prefer_root)
+        full["cold"].parent.rename(
+            prefer_root / "m5-cold-start-20251231-000000")
+        partial = _write_synthetic_set(base / "prefer-partial",
+                                       cold_cycles=1)
+        partial["cold"].parent.rename(
+            prefer_root / "m5-cold-start-20260101-000000")
+        pref_cold, _, _, pref_superseded, _ = scan_evidence(prefer_root)
+        check(pref_cold is not None and _is_full_cold_start(pref_cold),
+              "scan prefers full 5-cycle cold start over newer 1-cycle")
+        check(pref_superseded.get("cold_start") == [
+            str(prefer_root / "m5-cold-start-20260101-000000"
+                / "cold-start.json")],
+            "scan records partial cold start as superseded")
+
+        bus_case = _write_synthetic_set(
+            base / "bus", skip_sensors=BUS_SENSOR_KEYS)
+        bus_path = _write_synthetic_bus_replug(base / "bus")
+        payload, code = summarize(bus_case, bus_replug=bus_path)
+        check(code == 0, "bus-level evidence covers five I2C sensors")
+        check(len(payload["replug"]) == 6, "bus-level keeps six sensors")
+        check(all(payload["replug"][key]["coverage"] == "bus-level"
+                  for key in BUS_SENSOR_KEYS), "bus coverage flagged")
+        check(payload["replug"]["radar"]["coverage"] == "sensor",
+              "bus-level does not cover radar")
+        check(payload["bus_replug"]["passed"] == REPLUG_CYCLES,
+              "bus evidence recorded")
+        markdown = render_markdown(payload)
+        check("总线级" in markdown, "markdown bus coverage")
+
+        bus_no_radar = _write_synthetic_set(
+            base / "bus-no-radar",
+            skip_sensors=BUS_SENSOR_KEYS + ("radar",))
+        payload, code = summarize(
+            bus_no_radar, bus_replug=bus_path)
+        check(code == 1, "bus-level cannot replace radar")
+        check("replug_missing" in codes(payload), "radar still required")
+        check("radar" not in payload["replug"], "radar not bus-covered")
+
+        bus_offline = _write_synthetic_set(
+            base / "bus-offline", skip_sensors=BUS_SENSOR_KEYS)
+        no_offline = _write_synthetic_bus_replug(
+            base / "bus-offline", offline_missing=True)
+        payload, code = summarize(
+            bus_offline, bus_replug=no_offline)
+        check(code == 1, "bus evidence without offline should fail")
+        check("bus_replug_offline_missing" in codes(payload),
+              "bus offline code")
+
+        bus_gap = _write_synthetic_set(
+            base / "bus-gap", skip_sensors=BUS_SENSOR_KEYS)
+        gap_path = _write_synthetic_bus_replug(
+            base / "bus-gap", recovered_missing="ens160")
+        payload, code = summarize(bus_gap, bus_replug=gap_path)
+        check(code == 1, "bus evidence missing recovered sensor should fail")
+        check("bus_replug_recovered_missing" in codes(payload),
+              "bus recovered code")
+
         empty_root = base / "empty"
         empty_root.mkdir()
-        empty_cold, empty_replug, _, _ = scan_evidence(empty_root)
-        check(empty_cold is None and empty_replug == {}, "empty scan")
+        empty_cold, empty_replug, empty_bus, _, _ = scan_evidence(empty_root)
+        check(empty_cold is None and empty_replug == {} and empty_bus is None,
+              "empty scan")
 
         payload, code = summarize_from_paths(
             None, {}, None,
@@ -830,6 +1074,9 @@ def build_parser() -> argparse.ArgumentParser:
     summarize.add_argument("--replug", action="append", default=[],
                            metavar="SENSOR=PATH",
                            help="显式指定某传感器重插 JSON，可重复")
+    summarize.add_argument("--bus-replug",
+                           help="显式指定 I2C 总线级重插 JSON（覆盖 5 个 "
+                                "I2C 传感器，不覆盖雷达）")
     summarize.add_argument("--driver-check-log",
                            help="run_driver_checks.ps1 的完整输出日志")
     summarize.add_argument("--cold-cycles", type=int, default=COLD_START_CYCLES)

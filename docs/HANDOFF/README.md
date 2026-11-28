@@ -35,7 +35,7 @@ agent 上下文压缩后必然丢失部分记忆，对话记忆不可靠；**本
 量产/低功耗验收前需要另行评审“省电与 USB 共存”方案，不要直接沿用本开关。
 
 ## 入口索引（最新在上）
-- [_2026-11-28.md](_2026-11-28.md) — 修复 `sensor-replug` 断线窗口积压旧 HEALTH 导致的 0.20 s 误判：断线期间持续 drain、插回后 flush；自检 37 项。雷达 2 轮待重跑。
+- [_2026-11-28.md](_2026-11-28.md) — 修复 `sensor-replug` 断线窗口积压旧 HEALTH 导致的 0.20 s 误判：断线期间持续 drain、插回后 flush；雷达基线改用每 180 s 的 `META valid` 第 5 位，2/2 PASS（164.26 s / 89.23 s）。随后修复 `tools/m5_evidence_summary.py`：冷启动优先选 5 轮全 PASS，识别 `m5-bus-replug-*` 总线级证据覆盖 5 个 I2C 传感器但不覆盖雷达；`selftest` 60 项通过。实跑汇总 `backups/m5-evidence-summary-20261128-120938/` 阻断 0 项，剩余仅舵机物理（无外部 5V）。
 - [_2026-11-26.md](_2026-11-26.md) — I2C 总线级断线/重插 2/2 PASS（第 1 轮 6.62 s、第 2 轮 292.96 s，五个 I2C 全部恢复，断线期间五个 offline 全部捕获）；冷启动复核 1/1 PASS；只拔 SDA=IO2 即可；剩余 LD2410C UART 单独 2 次和舵机物理。
 - 2026-11-24 晚更新（验收工具）：新增 `tools/m5_acceptance_serial.py` 和运行手册 `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。`cold-start` 自动记录 30 次冷启动，`sensor-replug` 自动记录单传感器 20 次断线/重插，输出 `serial.log`、JSON 和 Markdown。无硬件自检 15 项通过，并用 24 h 长测真实 `META/HEALTH` 行验证解析；正常 `rst:0x...` 已排除误判。默认断开 190 秒覆盖 180 秒采样周期。预评分仍 **89/100**，等硬件回来直接跑。
 - 2026-11-24 晚更新（M5 报告）：新增 `docs/M5_ACTUATOR_ACTION_MATRIX_AND_FAULT_INJECTION_2026-11-24.md`，按 E1 主机测试/E2 真机命令/E3 物理确认/E4 安全专项分级；汇总继电器、蜂鸣器、风扇、舵机、WS2812 的命令链路、复位安全、网关重启安全和风扇 100 次证据；明确舵机物理、物理确认、继电器 500 次真实触点、冷启动/重插和 Zigbee 断链仍未完成。`CURRENT_DEVELOPMENT_PLAN.md` 顶部已更新 2026-11-24 状态，预评分仍 **89/100**，不签字。

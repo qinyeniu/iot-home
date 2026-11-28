@@ -1,7 +1,7 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-11-24（Asia/Shanghai）
-事实来源：`docs/HANDOFF_2026-11-24.md`、`docs/HANDOFF/_2026-11-24.md`
+更新时间：2026-11-28（Asia/Shanghai）
+事实来源：`docs/HANDOFF_2026-11-28.md`、`docs/HANDOFF/_2026-11-28.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
 
@@ -37,7 +37,10 @@
 - 证据汇总器已补齐：`tools/m5_evidence_summary.py` 校验门禁日志、
   5 次冷启动和六个传感器各 2 次重插；缺项、轮数不足、失败轮次或
   panic 记录直接返回非 0，并输出 JSON/Markdown。`selftest` 44 项通过，
-  无硬件即可回归。
+  无硬件即可回归。2026-11-28 修复：冷启动优先选 5 轮全 PASS；
+  识别 `m5-bus-replug-*` 总线级证据覆盖 aht21/bh1750/bmp280/ens160/
+  mpu（不覆盖雷达）；`selftest` 增至 **60 项**。实跑汇总
+  `backups/m5-evidence-summary-20261128-120938/` 阻断 0 项。
 - 继电器启动安全已加固（P0-04）：`iot_relay_init()` 在
   `gpio_config()` 使能输出前预置 OFF 电平，预置失败则不使能输出，
   消除低有效继电器上电瞬间吸合的窗口；新增 3 个主机测试，

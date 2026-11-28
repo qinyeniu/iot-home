@@ -161,6 +161,18 @@ def is_fresh_meta(line: str) -> bool:
     return isinstance(up_ms, int) and 0 <= up_ms <= 10000
 
 
+RADAR_VALID_BIT = 1 << 5
+
+
+def meta_channel_valid(line: str, bit: int) -> bool:
+    """META valid 位图里指定通道是否有效。"""
+    meta = parse_meta(line)
+    if not isinstance(meta, dict):
+        return False
+    valid = meta.get("valid")
+    return isinstance(valid, int) and (valid & bit) != 0
+
+
 def parse_health(line: str) -> dict[str, Health]:
     match = HEALTH_RE.search(line)
     if not match:
@@ -691,20 +703,25 @@ def run_sensor_replug(args: argparse.Namespace) -> int:
     print(f"传感器：{SENSOR_LABELS[sensor]}")
 
     try:
-        print("等待非零 HEALTH 基线（最多 210s）...", flush=True)
+        print("等待有效基线（雷达认 META valid，最多 240s）...",
+              flush=True)
 
         def baseline_ready(current: str) -> bool:
+            if sensor == "radar" and meta_channel_valid(
+                    current, RADAR_VALID_BIT):
+                return True
             sensors = parse_health(current)
             return sensor in sensors and sensors[sensor].read_ok > 0
 
         state, line, panics = wait_for_line(
-            session, 210.0, baseline_ready)
+            session, 240.0, baseline_ready)
         if state == "ok":
             sensors = parse_health(line)
-            baseline = sensors[sensor].read_ok
+            baseline = (sensors[sensor].read_ok
+                        if sensor in sensors else None)
             print(f"基线 read_ok={baseline}；{line}")
         else:
-            print("未取得非零 HEALTH 基线，停止，"
+            print("未取得有效基线，停止，"
                   "避免把断线前的旧累计值当成恢复。", file=sys.stderr)
             return 1
         if panics:
@@ -723,6 +740,10 @@ def run_sensor_replug(args: argparse.Namespace) -> int:
             failure_evidence: list[str] = []
 
             def recovery_predicate(current: str) -> bool:
+                if sensor == "radar" and meta_channel_valid(
+                        current, RADAR_VALID_BIT):
+                    failure_evidence.append(current)
+                    return True
                 if sensor_recovery_match(sensor, current):
                     failure_evidence.append(current)
                     return True
@@ -731,9 +752,7 @@ def run_sensor_replug(args: argparse.Namespace) -> int:
                     return False
                 health = sensors[sensor]
                 if baseline is None:
-                    if health.online == 1 and health.read_ok > 0:
-                        failure_evidence.append(current)
-                        return True
+                    return False
                 elif health.online == 1 and health.read_ok > baseline:
                     failure_evidence.append(current)
                     return True
@@ -867,6 +886,10 @@ def run_selftest() -> int:
     buffered._buffer = "stale\n"
     buffered.flush_input()
     check(buffered._buffer == "", "flush input clears buffer")
+    check(meta_channel_valid('META: {"valid": 63}', RADAR_VALID_BIT),
+          "meta radar valid")
+    check(not meta_channel_valid('META: {"valid": 31}', RADAR_VALID_BIT),
+          "meta radar invalid")
 
     bus_tracker = BusRecoveryTracker({
         name: 10 for name in BUS_I2C_SENSOR_KEYS

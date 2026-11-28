@@ -30,8 +30,8 @@
   单独留证，风扇也缺少明确的目视转速记录；
 - 舵机物理动作被外部 5V 供电条件阻塞；用户 2026-11-28 决定移出本轮
   范围，不再作为 M5 签字阻断项；
-- 继电器复位安全、网关重启安全已通过；Zigbee 断链安全尚未单独执行，
-  列为签字后残余风险。
+- 继电器复位安全、网关重启安全已通过；Zigbee 父节点丢失专项也已完成，
+  节点 A 持续运行、未复位，网关恢复后重新入网并恢复遥测。
 
 ## 2. 引脚与安全默认值
 
@@ -171,7 +171,7 @@
 | FI-10 | 节点 B 复位时继电器 ON | 复位后 OFF，无命令重放 | 2026-11-21 复位安全专项 | PASS(E4) |
 | FI-11 | 网关重启时继电器 ON | 节点不复位、不重放、状态保持 | 2026-11-21 网关重启专项 | PASS(E4) |
 | FI-12 | 合并矩阵中风扇启动 | 不应 Brownout | 2026-11-21 观察到复位原因 9 | OBSERVED |
-| FI-13 | Zigbee 断链/父节点丢失 | 无额外执行器动作，恢复后状态一致 | 节点 A 复位/重入网 3/3 PASS（`backups/m5-zigbee-rejoin-20261128-124948/`）；真正父节点丢失未做 | PARTIAL(E4) |
+| FI-13 | Zigbee 断链/父节点丢失 | 无额外执行器动作，恢复后状态一致 | 节点 A 复位/重入网 3/3 PASS（`backups/m5-zigbee-rejoin-20261128-124948/`）；RF 父节点丢失专项 PASS（`backups/m5-zigbee-parent-loss-20261128-130100/`）；无命令重放由 FI-11 覆盖 | PASS(E4) |
 | FI-14 | 节点 A 继电器 GPIO 写失败 | accepted=false，健康记录错误 | `node_relay_config` | PASS(E1) |
 
 说明：FI-12 的 Brownout 是 USB 5V 供电临界导致，不是软件把命令接受
@@ -190,7 +190,28 @@
   - 每轮启动 `META valid=31 err=NOT_READY`（雷达尚未就绪），
     约 6 s 后 `DATA` 正常上报，属启动期预期状态。
 - 边界：这是“节点复位后重新入网”，不等于“节点持续运行、父节点
-  突然消失”的 RF 断链；真正父节点丢失仍需拔网关/节点电源窗口。
+  突然消失”的 RF 断链；该缺口随后由 4.2 的父节点丢失专项补齐。
+
+### 4.2 Zigbee 父节点丢失专项 PASS（2026-11-28 13:01）
+
+- 方法：节点 A 保持 USB 供电，父节点网关断电约 171 s 后恢复；
+  双口记录器全程保持 `COM5` 打开，记录 `COM6` 消失、重新枚举和恢复。
+- 证据：`backups/m5-zigbee-parent-loss-20261128-130100/`
+  （`node.log`、`gateway-before.log`、`gateway-after.log`、
+  `summary.json`、`summary.md`）。
+- 节点 A：
+  - 6 次 `parent unavailable event`、5 次 `active parent-link probe`
+    和 115 行 ZBOSS `Rejoin failure`；
+  - `META up_ms` 为 706608 → 736868 → 767128 → 797388 → 980448 →
+    993348 ms，单调增长；最大间隔 183060 ms，对应父节点离线窗口；
+  - `ESP-ROM`/`rst:0x`/`boot: ESP-IDF`/panic/看门狗/Brownout 均为 0；
+  - 日志中的 `Zigbee: connected (device reboot)` 是 ZBOSS 重入网路径
+    输出，不能据此判定节点复位；同一时刻 `up_ms` 连续。
+- 网关：13:01:54 失去 `COM6`，13:04:45 重新枚举；重启后
+  `Device joined! addr=0x941c`，随后 `META_RX` 2 次、遥测 4 次。
+- 结论：**PASS(E4)**。节点 A 在父节点丢失期间未复位，恢复后重新入网
+  并继续上报；节点 B 当前不在线，执行器无重放状态由 FI-11 的网关
+  重启专项覆盖，不在本次重复注入。
 
 ## 5. 自动化与覆盖率
 
@@ -233,14 +254,14 @@ powershell -ExecutionPolicy Bypass -File .\firmware\tests\run_actuator_static_ch
 - [x] 继电器、风扇 E3 物理确认（2026-11-28 用户目视）；
 - [ ] 蜂鸣器、WS2812 E3 物理确认；
 - [ ] 继电器 50 次真实触点动作（用户 2026-11-28 将 500 次降为 50 次）；
-- [ ] Zigbee 断链安全专项（节点复位/重入网 3/3 已完成，真正 RF
-  父节点丢失仍待做）；
+- [x] Zigbee 断链安全专项（节点复位/重入网 3/3 + RF 父节点丢失
+  专项 PASS）；
 - [x] 本报告签字并更新预评分（2026-11-28 复评 93/100）。
 
 当前复评分 **93/100**，P0/P1 清零，达到 90 分门槛，可做 M5 签字。
 继电器和风扇 E3 已由用户目视确认；节点 A 复位/重入网 3/3 通过。
-蜂鸣器/WS2812 的 E3、继电器 50 次真实触点和真正 RF 父节点丢失
-仍列为签字后的残余风险，不阻断本轮进入规则联动开发。
+Zigbee 父节点丢失专项也已通过。蜂鸣器/WS2812 的 E3 和继电器
+50 次真实触点仍列为签字后的残余风险，不阻断本轮进入规则联动开发。
 
 ## 7. 证据位置
 
@@ -254,6 +275,7 @@ powershell -ExecutionPolicy Bypass -File .\firmware\tests\run_actuator_static_ch
 - `backups/m3-reset-safety.log`
 - `backups/m3-gateway-restart-safety.log`
 - `backups/m3-com7-recover.log`
+- `backups/m5-zigbee-parent-loss-20261128-130100/`
 
 交接记录：
 
@@ -276,9 +298,8 @@ powershell -ExecutionPolicy Bypass -File .\firmware\tests\run_actuator_static_ch
 1. 对蜂鸣器、WS2812 做一次逐项目视/听觉物理确认，并把结果补进本报告；
 2. 继电器做 50 次真实触点动作（用户 2026-11-28 降标），记录是否有
    粘连、误吸合或复位异常；
-3. 补 Zigbee 断链安全专项；
-4. 舵机在恢复外部 5V 后单独验收，不计入本轮 M5 签字；
-5. 上述项目完成后再更新评分、交接和残余风险状态。
+3. 舵机在恢复外部 5V 后单独验收，不计入本轮 M5 签字；
+4. 上述项目完成后再更新评分、交接和残余风险状态。
 
 冷启动和传感器重插的自动记录工具及操作步骤见
 `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`：

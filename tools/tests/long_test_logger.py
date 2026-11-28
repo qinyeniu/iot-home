@@ -61,21 +61,20 @@ def main() -> int:
                     link = serial.Serial()
                     link.port = port
                     link.baudrate = 115200
-                    # timeout=0 + in_waiting: blocking reads can hang forever
-                    # on Windows when a USB CDC endpoint stalls.
-                    link.timeout = 0
+                    # Short blocking read instead of timeout=0 + in_waiting:
+                    # in_waiting stays 0 forever on some Windows CDC ports
+                    # (observed on COM5 2026-11-29), which produced empty
+                    # logs. A 0.2 s timeout still bounds the loop.
+                    link.timeout = 0.2
                     link.dtr = True
                     link.rts = True
                     link.open()
                     print(f"[logger] opened {port}", file=sys.stderr, flush=True)
-                    # The USB CDC driver can hand over bytes that were
-                    # buffered before this open.  Right after a device reboot
-                    # those may end in a partial old line, which the analyzer
-                    # would read as a huge uptime rollback.  Flush only the
-                    # initial open; reconnects keep their boot banner.
-                    if port not in opened_once:
-                        link.reset_input_buffer()
-                        opened_once.add(port)
+                    # Do not purge the input buffer: on the ESP32-C6
+                    # USB-Serial/JTAG endpoint of node A this stops the
+                    # driver from delivering any further data (observed
+                    # 2026-11-29, COM5 stayed at a zero-byte log).
+                    opened_once.add(port)
                     links[port] = link
                     handle.write(f"\n# {port} opened {_stamp()}\n".encode())
                     handle.flush()
@@ -86,12 +85,10 @@ def main() -> int:
                     retry_at[port] = time.time() + 2.0
                     continue
             try:
-                waiting = link.in_waiting
-                if waiting:
-                    chunk = link.read(waiting)
-                    if chunk:
-                        handle.write(chunk)
-                        handle.flush()
+                chunk = link.read(4096)
+                if chunk:
+                    handle.write(chunk)
+                    handle.flush()
             except (serial.SerialException, OSError) as exc:
                 handle.write(f"\n# {port} lost {_stamp()}: {exc}\n".encode())
                 handle.flush()

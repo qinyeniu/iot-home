@@ -19,6 +19,8 @@ Usage:
     python tools/m3_acceptance.py permit
     python tools/m3_acceptance.py matrix --node zb-9f70 [--skip-fan]
     python tools/m3_acceptance.py fan --node zb-9f70 [--cycles 100]
+    python tools/m3_acceptance.py relay --node zb-9f70 [--cycles 50]
+    python tools/m3_acceptance.py selftest
 """
 
 import json
@@ -26,6 +28,7 @@ import os
 import random
 import sys
 import time
+from datetime import datetime
 
 import paho.mqtt.client as mqtt
 
@@ -104,6 +107,20 @@ def publish(client, topic, payload):
     return wire
 
 
+def relay_plan(cycles):
+    """Return an on/off pair per cycle, ending in the safe OFF state."""
+    if isinstance(cycles, bool) or not isinstance(cycles, int) or cycles <= 0:
+        raise ValueError("cycles must be a positive integer")
+    return [{"command": "relay", "value": value}
+            for _ in range(cycles) for value in (1, 0)]
+
+
+def summarize_acks(ack_lines):
+    success = sum(1 for line in ack_lines if '"status":"success"' in line)
+    failed = sum(1 for line in ack_lines if '"status":"failed"' in line)
+    return success, failed
+
+
 def run_permit(cfg):
     client = make_client(cfg)
     wire = publish(client, gateway_topic(cfg), {"command": "permit_join"})
@@ -152,14 +169,69 @@ def run_fan(cfg, node, cycles=100, delay=0.35):
     client.loop_stop()
     client.disconnect()
 
-    success = sum(1 for line in acks if '"status":"success"' in line)
-    failed = sum(1 for line in acks if '"status":"failed"' in line)
+    success, failed = summarize_acks(acks)
     elapsed = time.time() - started
     print(f"SUMMARY published={seq} acks={len(acks)} success={success} "
           f"failed={failed} cycles={cycles} elapsed_s={elapsed:.1f} "
           f"last_progress={last_seq}", flush=True)
     with open("backups/m3-fan-last.log", "w", encoding="utf-8") as out:
         out.write("\n".join(acks))
+
+
+def run_relay(cfg, node, cycles=50, delay=0.35):
+    """Cycle the relay `cycles` times; ACK count proves the command path."""
+    topic = node_topic(cfg, node)
+    plan = relay_plan(cycles)
+    acks.clear()
+    client = make_client(cfg)
+    started = time.time()
+    seq = 0
+    last_seq = 0
+
+    for index, payload in enumerate(plan, start=1):
+        seq += 1
+        body = dict(payload)
+        body["request_id"] = f"m3-relay-{seq}-{int(time.time() * 1000)}"
+        publish(client, topic, body)
+        time.sleep(delay)
+        if index % 20 == 0:
+            print(f"progress transitions={index}/{len(plan)} "
+                  f"acks={len(acks)}", flush=True)
+            last_seq = seq
+
+    time.sleep(6)
+    client.loop_stop()
+    client.disconnect()
+
+    success, failed = summarize_acks(acks)
+    elapsed = time.time() - started
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out_dir = os.path.join("backups", f"m3-relay-{stamp}")
+    os.makedirs(out_dir, exist_ok=True)
+    payload = {
+        "node": node,
+        "cycles_requested": cycles,
+        "transitions_expected": len(plan),
+        "published": seq,
+        "acks": len(acks),
+        "success": success,
+        "failed": failed,
+        "elapsed_s": elapsed,
+        "last_progress_transition": last_seq,
+        "generated_at": stamp,
+        "ack_lines": list(acks),
+    }
+    json_path = os.path.join(out_dir, "relay.json")
+    with open(json_path, "w", encoding="utf-8") as out:
+        json.dump(payload, out, ensure_ascii=False, indent=2)
+        out.write("\n")
+    with open("backups/m3-relay-last.log", "w", encoding="utf-8") as out:
+        out.write("\n".join(acks))
+    print(f"SUMMARY published={seq} acks={len(acks)} success={success} "
+          f"failed={failed} cycles={cycles} elapsed_s={elapsed:.1f} "
+          f"last_progress={last_seq}", flush=True)
+    print(f"EVIDENCE {json_path}", flush=True)
+    return 0 if (success >= len(plan) and failed == 0) else 1
 
 
 def run_matrix(cfg, node, skip_fan=False):
@@ -218,8 +290,7 @@ def run_matrix(cfg, node, skip_fan=False):
     client.loop_stop()
     client.disconnect()
 
-    success = sum(1 for line in acks if '"status":"success"' in line)
-    failed = sum(1 for line in acks if '"status":"failed"' in line)
+    success, failed = summarize_acks(acks)
     elapsed = time.time() - started
     print(f"SUMMARY published={seq} acks={len(acks)} success={success} "
           f"failed={failed} elapsed_s={elapsed:.1f}", flush=True)
@@ -227,10 +298,47 @@ def run_matrix(cfg, node, skip_fan=False):
         out.write("\n".join(acks))
 
 
+def run_selftest():
+    checks = 0
+
+    def check(condition, label):
+        nonlocal checks
+        if not condition:
+            raise SystemExit(f"SELFTEST FAILED: {label}")
+        checks += 1
+
+    plan = relay_plan(50)
+    check(len(plan) == 100, "50 cycles means 100 transitions")
+    check([item["value"] for item in plan[:4]] == [1, 0, 1, 0],
+          "relay plan starts with on/off pair")
+    check(plan[-1]["value"] == 0, "relay plan ends OFF")
+    check(all(item["command"] == "relay" for item in plan),
+          "relay plan only contains relay commands")
+
+    for bad in (0, -1, True, 1.5, "5"):
+        try:
+            relay_plan(bad)
+        except ValueError:
+            checks += 1
+        else:
+            raise SystemExit(f"SELFTEST FAILED: accepted bad cycles {bad!r}")
+
+    ok = ['{"status":"success"}', '{"status":"success"}']
+    mixed = ok + ['{"status":"failed"}']
+    check(summarize_acks(ok) == (2, 0), "all-success ack count")
+    check(summarize_acks(mixed) == (2, 1), "mixed ack count")
+    check(summarize_acks([]) == (0, 0), "empty ack count")
+
+    print(f"SELFTEST PASSED ({checks} checks)")
+    return 0
+
+
 def main():
     if len(sys.argv) < 2:
         print(__doc__)
         return 1
+    if sys.argv[1] == "selftest":
+        return run_selftest()
     cfg = load_config()
     if cfg is None:
         return 2
@@ -259,6 +367,21 @@ def main():
                 return 2
         run_fan(cfg, node, cycles=cycles)
         return 0
+    if sys.argv[1] == "relay":
+        node = DEFAULT_NODE
+        if "--node" in sys.argv:
+            node = sys.argv[sys.argv.index("--node") + 1]
+        cycles = 50
+        if "--cycles" in sys.argv:
+            try:
+                cycles = int(sys.argv[sys.argv.index("--cycles") + 1])
+            except (IndexError, ValueError):
+                print("--cycles needs a positive integer", flush=True)
+                return 2
+            if cycles <= 0:
+                print("--cycles needs a positive integer", flush=True)
+                return 2
+        return run_relay(cfg, node, cycles=cycles)
     print(__doc__)
     return 1
 

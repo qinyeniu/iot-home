@@ -39,6 +39,10 @@
   3. Zigbee 断链安全专项；
   4. MPU6500 温度真机对比、8 h 复测（24 h 已被接受）；
   5. MG90S 舵机按用户 2026-11-28 决定移出本轮范围。
+- 继电器 50 次工具已就绪（`m3_acceptance.py relay --cycles 50`，
+  selftest 12 项通过）；串口探测确认 COM5=节点 A、COM6=网关、
+  COM7=其他项目诊断固件，节点 B 当前不在线，50 次继电器/蜂鸣器/
+  WS2812 需节点 B 恢复 node_control 并入网后执行。
 - 验收工具已准备：`tools/m5_acceptance_serial.py`，用法见
   `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。
 - 证据汇总器已补齐：`tools/m5_evidence_summary.py` 校验门禁日志、

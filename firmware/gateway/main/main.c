@@ -298,11 +298,13 @@ static const char *product_mqtt_log_uri(char *buf, size_t buf_size)
 typedef struct {
     char topic_suffix[64];
     char payload[MQTT_PAYLOAD_MAX];
+    bool retain;
 } mqtt_outbox_msg_t;
 static QueueHandle_t s_mqtt_outbox;
 static StaticQueue_t s_mqtt_outbox_struct;
 static mqtt_outbox_msg_t s_mqtt_outbox_storage[MQTT_OUTBOX_LEN];
-static void mqtt_outbox_store(const char *topic_suffix, const char *data);
+static void mqtt_outbox_store(const char *topic_suffix, const char *data,
+                              bool retain);
 
 static char s_ip[16] = "0.0.0.0";
 static bool s_network_formed = false;
@@ -2347,12 +2349,17 @@ static bool mqtt_try_publish(const char *topic_suffix, const char *data,
     return iot_mqtt_client_publish(s_mqtt_client, topic, data, 1, retain);
 }
 
-static void mqtt_outbox_store(const char *topic_suffix, const char *data)
+static void mqtt_outbox_store(const char *topic_suffix, const char *data,
+                              bool retain)
 {
+    if (s_mqtt_outbox == NULL) {
+        return;
+    }
     mqtt_outbox_msg_t msg;
     memset(&msg, 0, sizeof(msg));
     strlcpy(msg.topic_suffix, topic_suffix, sizeof(msg.topic_suffix));
     strlcpy(msg.payload, data, sizeof(msg.payload));
+    msg.retain = retain;
 
     if (xQueueSend(s_mqtt_outbox, &msg, 0) != pdTRUE) {
         mqtt_outbox_msg_t dropped;
@@ -2366,23 +2373,13 @@ static void mqtt_outbox_store(const char *topic_suffix, const char *data)
 
 void mqtt_pub_retained(const char *topic_suffix, const char *data, bool retain)
 {
-    // Retained status is republished by zb_publish_known_statuses() after a
-    // reconnect, so it does not need to occupy the telemetry outbox.
-    if (retain) {
-        if (mqtt_is_connected()) {
-            mqtt_try_publish(topic_suffix, data, true);
-        }
-        return;
-    }
-
-    if (mqtt_is_connected() && uxQueueMessagesWaiting(s_mqtt_outbox) == 0) {
-        if (mqtt_try_publish(topic_suffix, data, false)) {
-            return;
-        }
-        ESP_LOGW(TAG, "MQTT publish rejected; buffering telemetry: %s",
-                 topic_suffix);
-    }
-    mqtt_outbox_store(topic_suffix, data);
+    /*
+     * 不要在 zb-fwd / Zigbee 回调里直接调用 MQTT API。esp-mqtt 的
+     * api_lock 使用 portMAX_DELAY，MQTT 任务重连或网络阻塞时持锁可达
+     * 数十秒，会把 zb-fwd 卡过 5 s 任务看门狗（2026-11-28 8 h 复测
+     * 三次复位的根因）。所有发布统一入队，由 mqtt_tx_task 负责发送。
+     */
+    mqtt_outbox_store(topic_suffix, data, retain);
 }
 
 void mqtt_pub(const char *topic_suffix, const char *data)
@@ -2392,9 +2389,9 @@ void mqtt_pub(const char *topic_suffix, const char *data)
     mqtt_pub_retained(topic_suffix, enriched, false);
 }
 
-// Drain buffered telemetry oldest-first after reconnect. Called from the
-// Zigbee forward task loop. Stops early if the MQTT client rejects a frame;
-// the same message is retried on the next cycle.
+// Drain buffered telemetry oldest-first after reconnect. Called only from
+// mqtt_tx_task(); stops early if the MQTT client rejects a frame and the
+// same message is retried on the next cycle.
 static void mqtt_outbox_flush(void)
 {
     if (!mqtt_is_connected()) {
@@ -2407,7 +2404,7 @@ static void mqtt_outbox_flush(void)
         if (xQueuePeek(s_mqtt_outbox, &msg, 0) != pdTRUE) {
             break;
         }
-        if (!mqtt_try_publish(msg.topic_suffix, msg.payload, false)) {
+        if (!mqtt_try_publish(msg.topic_suffix, msg.payload, msg.retain)) {
             break;
         }
         xQueueReceive(s_mqtt_outbox, &msg, 0);
@@ -3292,6 +3289,24 @@ static void zb_handle_app_event(const zb_app_event_t *event)
     }
 }
 
+/*
+ * Sole owner of MQTT publishing. Kept below zb-fwd priority so a stalled
+ * MQTT stack (api_lock held with portMAX_DELAY) can never delay Zigbee
+ * event handling or trip the 5 s task watchdog for zb-fwd.
+ */
+static void mqtt_tx_task(void *arg)
+{
+    (void)arg;
+    while (1) {
+        if (s_zb_status_resync && mqtt_is_connected()) {
+            s_zb_status_resync = false;
+            zb_publish_known_statuses();
+        }
+        mqtt_outbox_flush();
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 static void zb_forward_task(void *arg)
 {
     esp_task_wdt_add(NULL);
@@ -3317,10 +3332,6 @@ static void zb_forward_task(void *arg)
             }
         }
 
-        if (s_zb_status_resync && mqtt_is_connected()) {
-            s_zb_status_resync = false;
-            zb_publish_known_statuses();
-        }
         zb_forward_pending();
         rf_power_controller_periodic();
 
@@ -3332,8 +3343,6 @@ static void zb_forward_task(void *arg)
             s_last_gpio8_log_s = now_s;
             ESP_LOGI(TAG, "WS2812 GPIO8 level=%d (0=OFF)", gpio_get_level(GPIO_NUM_8));
         }
-        mqtt_outbox_flush();
-
         static uint32_t reported_non_value_attrs = 0;
         static uint32_t reported_size_drops = 0;
         uint32_t non_value_attrs = s_zb_non_value_attr_drops;
@@ -3597,12 +3606,15 @@ void app_main(void)
         /* SYS 观测到最深路径只剩 ~920 B，提到 6144 B 留出余量。 */
         xTaskCreate(zb_forward_task, "zb-fwd", 6144, NULL, 5,
                     &s_zb_forward_task_handle);
+    BaseType_t mqtt_tx_ok =
+        xTaskCreate(mqtt_tx_task, "mqtt-tx", 5120, NULL, 3, NULL);
     if (oled_task_ok != pdPASS || status_task_ok != pdPASS ||
-        forward_task_ok != pdPASS) {
+        forward_task_ok != pdPASS || mqtt_tx_ok != pdPASS) {
         ESP_LOGE(TAG,
-                 "Failed to create required task: oled=%d status=%d fwd=%d",
+                 "Failed to create required task: oled=%d status=%d fwd=%d "
+                 "mqtt_tx=%d",
                  (int)oled_task_ok, (int)status_task_ok,
-                 (int)forward_task_ok);
+                 (int)forward_task_ok, (int)mqtt_tx_ok);
         vTaskDelay(pdMS_TO_TICKS(1000));
         esp_restart();
     }

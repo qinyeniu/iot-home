@@ -35,6 +35,11 @@ agent 上下文压缩后必然丢失部分记忆，对话记忆不可靠；**本
 量产/低功耗验收前需要另行评审“省电与 USB 共存”方案，不要直接沿用本开关。
 
 ## 入口索引（最新在上）
+- [_2026-11-29.md](_2026-11-29.md) — 8 h 复测 FAIL 根因确认并修复：
+  `zb-fwd` 直接调用 `esp_mqtt_client_publish()`，esp-mqtt `api_lock`
+  为 `portMAX_DELAY`，网络重连时卡死超 5 s 触发 `task_wdt`。
+  已改为所有发布入 outbox + 新增低优先级 `mqtt-tx` 任务独占 MQTT
+  API；网关构建通过（`0x167970`），**待烧录并重跑 8 h**。
 - [_2026-11-28.md](_2026-11-28.md) — 修复 `sensor-replug` 断线窗口积压旧 HEALTH 导致的 0.20 s 误判：断线期间持续 drain、插回后 flush；雷达基线改用每 180 s 的 `META valid` 第 5 位，2/2 PASS（164.26 s / 89.23 s）。随后修复 `tools/m5_evidence_summary.py`：冷启动优先选 5 轮全 PASS，识别 `m5-bus-replug-*` 总线级证据覆盖 5 个 I2C 传感器但不覆盖雷达；`selftest` 60 项通过，实跑汇总 `backups/m5-evidence-summary-20261128-120938/` 阻断 0 项。**M5 复评 93/100**：用户决定舵机移出范围，纠正文档项误扣并按冷启动/重插证据加分，P0/P1 清零、达到 90 分门槛，可进入签字评审；继电器/风扇 E3 已由用户目视确认，继电器真实触点由 500 次降为 50 次。新增 `m3_acceptance.py relay --cycles 50` 与 selftest（12 项）；串口探测确认 COM5=节点 A、COM6=网关、COM7=其他项目诊断固件，节点 B 当前不在线，50 次继电器/蜂鸣器/WS2812 待节点 B 恢复后执行。节点 A 复位/重入网 3/3 PASS（`backups/m5-zigbee-rejoin-20261128-124948/`）。**Zigbee RF 父节点丢失专项 PASS(E4)**：节点 A 保持供电，网关断电约 171 s，节点 6 次 parent unavailable、5 次主动探测、115 行 rejoin failure，`META up_ms` 连续、最大间隔 183060 ms，无 ESP 复位/panic；网关恢复后重新入网并恢复遥测（`backups/m5-zigbee-parent-loss-20261128-130100/`），FI-13 更新为 `PASS(E4)`。
 - [_2026-11-26.md](_2026-11-26.md) — I2C 总线级断线/重插 2/2 PASS（第 1 轮 6.62 s、第 2 轮 292.96 s，五个 I2C 全部恢复，断线期间五个 offline 全部捕获）；冷启动复核 1/1 PASS；只拔 SDA=IO2 即可；剩余 LD2410C UART 单独 2 次和舵机物理。
 - 2026-11-24 晚更新（验收工具）：新增 `tools/m5_acceptance_serial.py` 和运行手册 `docs/M5_HARDWARE_ACCEPTANCE_RUNBOOK_2026-11-24.md`。`cold-start` 自动记录 30 次冷启动，`sensor-replug` 自动记录单传感器 20 次断线/重插，输出 `serial.log`、JSON 和 Markdown。无硬件自检 15 项通过，并用 24 h 长测真实 `META/HEALTH` 行验证解析；正常 `rst:0x...` 已排除误判。默认断开 190 秒覆盖 180 秒采样周期。预评分仍 **89/100**，等硬件回来直接跑。

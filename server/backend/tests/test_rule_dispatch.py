@@ -83,6 +83,16 @@ class BuildRuleSetPayloadTests(unittest.TestCase):
         self.assertEqual(condition["metric"], "temperature")
         self.assertEqual(condition["operator"], "gt")
 
+    def test_historical_invalid_conditions_are_passed_through(self):
+        rule = _rule()
+        rule["conditions"] = {"all": []}
+
+        payload = json.loads(build_rule_set_payload("upsert", rule))
+
+        self.assertEqual(
+            payload["data"]["rule"]["conditions"], {"all": []}
+        )
+
 
 class PublishRuleSetTests(unittest.IsolatedAsyncioTestCase):
     async def test_oversized_rule_is_not_published(self):
@@ -94,3 +104,46 @@ class PublishRuleSetTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(published)
         client.publish.assert_not_awaited()
+
+    async def test_invalid_gateway_id_is_not_published(self):
+        client = mock.AsyncMock()
+
+        published = await publish_rule_set(
+            "invalid", "upsert", _rule(), client=client
+        )
+
+        self.assertFalse(published)
+        client.publish.assert_not_awaited()
+
+    async def test_missing_client_is_not_published(self):
+        with mock.patch(
+            "app.services.mqtt.mqtt_service.client", None
+        ):
+            published = await publish_rule_set(
+                "gw-001", "upsert", _rule()
+            )
+
+        self.assertFalse(published)
+
+    async def test_publish_exception_returns_false(self):
+        client = mock.AsyncMock()
+        client.publish.side_effect = RuntimeError("mqtt down")
+
+        published = await publish_rule_set(
+            "gw-001", "upsert", _rule(), client=client
+        )
+
+        self.assertFalse(published)
+
+    async def test_publish_uses_qos1_and_retain(self):
+        client = mock.AsyncMock()
+
+        published = await publish_rule_set(
+            "gw-001", "upsert", _rule(), client=client
+        )
+
+        self.assertTrue(published)
+        client.publish.assert_awaited_once()
+        _, kwargs = client.publish.call_args
+        self.assertEqual(kwargs["qos"], 1)
+        self.assertTrue(kwargs["retain"])

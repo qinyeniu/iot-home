@@ -17,6 +17,9 @@
   `command_ack` 行 95.4%/分支 90.6%，其余两个规则模块 100%/100%。
 - 下一步不再扩确认范围：风扇/WS2812/蜂鸣器无物理回读，
   只能记 `dispatched/partial/failed`。
+- 分账号 ACL 脚本已补齐全部运行时主题
+  （`cmd_ack/alert/discovery/rule/ack/rule_event/rule/set`），
+  新增 4 项 shell 合同测试；实际切换待维护窗口。
 
 ## 2026-11-29 最新状态（优先于下文 2026-11-14 计划）
 

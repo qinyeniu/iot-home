@@ -162,23 +162,37 @@ write_split_accounts() {
     add_password "$PASSWORD_FILE" "$MQTT_GATEWAY_USER" "$MQTT_GATEWAY_PASSWORD" append
 
     # Topic shape:
-    #   {prefix}/{gateway}/nodes/{node}/telemetry|status|rf_policy
+    #   {prefix}/{gateway}/nodes/{node}/telemetry|status|rf_policy|cmd_ack
     #   {prefix}/{gateway}/nodes/{node}/cmd
+    #   {prefix}/{gateway}/alert|discovery|rule_event
+    #   {prefix}/{gateway}/rule/ack|rule/set
     cat > "$ACL_FILE" <<EOF
-# Backend: read all device reports, write device commands only.
+# Backend: read all device/gateway reports, write commands and rules.
 user $MQTT_BACKEND_USER
 topic read $MQTT_TOPIC_PREFIX/+/nodes/+/telemetry
 topic read $MQTT_TOPIC_PREFIX/+/nodes/+/status
 topic read $MQTT_TOPIC_PREFIX/+/nodes/+/rf_policy
+topic read $MQTT_TOPIC_PREFIX/+/nodes/+/cmd_ack
+topic read $MQTT_TOPIC_PREFIX/+/alert
+topic read $MQTT_TOPIC_PREFIX/+/discovery
+topic read $MQTT_TOPIC_PREFIX/+/rule/ack
+topic read $MQTT_TOPIC_PREFIX/+/rule_event
 topic write $MQTT_TOPIC_PREFIX/+/nodes/+/cmd
+topic write $MQTT_TOPIC_PREFIX/+/rule/set
 
-# Gateway firmware: publish reports for its own gateway id and subscribe only
-# to commands addressed to nodes under that gateway.
+# Gateway firmware: publish reports/events for its own gateway id and
+# subscribe only to commands/rules addressed to that gateway.
 user $MQTT_GATEWAY_USER
 topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/nodes/+/telemetry
 topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/nodes/+/status
 topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/nodes/+/rf_policy
+topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/nodes/+/cmd_ack
+topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/alert
+topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/discovery
+topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/rule/ack
+topic write $MQTT_TOPIC_PREFIX/$GATEWAY_ID/rule_event
 topic read $MQTT_TOPIC_PREFIX/$GATEWAY_ID/nodes/+/cmd
+topic read $MQTT_TOPIC_PREFIX/$GATEWAY_ID/rule/set
 EOF
 
     if [ "$ENABLE_LEGACY" = "true" ]; then

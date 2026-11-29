@@ -137,6 +137,7 @@ class RuleExecution(Base):
     rule_version = Column(Integer, nullable=True, comment="触发时规则版本")
     trigger_device = Column(String(64), nullable=True, comment="触发条件所在节点")
     trigger_snapshot = Column(JSON, nullable=True, comment="触发时指标快照")
+    trigger_condition = Column(JSON, nullable=True, comment="首个匹配条件")
     actions = Column(JSON, nullable=True, comment="计划动作列表")
     results = Column(JSON, nullable=True, comment="每个动作的执行结果")
     status = Column(String(16), nullable=False, default="dispatched", comment="dispatched/partial/failed/confirmed")

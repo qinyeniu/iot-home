@@ -955,6 +955,7 @@ class MQTTService:
         actions = data.get("actions")
         results = data.get("results")
         snapshot = data.get("trigger_snapshot")
+        condition = data.get("trigger_condition")
         if actions is not None and not isinstance(actions, list):
             logger.warning("rule_event actions 非数组: %s", execution_id)
             return
@@ -964,6 +965,11 @@ class MQTTService:
         if snapshot is not None and not isinstance(snapshot, dict):
             logger.warning("rule_event snapshot 非对象: %s", execution_id)
             return
+        if condition is not None and not isinstance(condition, dict):
+            logger.warning(
+                "rule_event trigger_condition 非对象: %s", execution_id
+            )
+            condition = None
 
         version = data.get("rule_version")
         if not isinstance(version, int) or isinstance(version, bool):
@@ -993,6 +999,7 @@ class MQTTService:
                     rule_version=version,
                     trigger_device=data.get("trigger_device"),
                     trigger_snapshot=snapshot,
+                    trigger_condition=condition,
                     actions=actions,
                     results=results,
                     status=status,

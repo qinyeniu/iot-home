@@ -27,6 +27,7 @@ iot-home/{gateway_id}/rule_event
 | `rule_version` | int | 否 | 触发时规则版本 |
 | `trigger_device` | string | 否 | 触发条件所在节点，`zb-XXXX` |
 | `trigger_snapshot` | object | 否 | 触发时指标快照 |
+| `trigger_condition` | object | 否 | 首个匹配条件，见下例 |
 | `actions` | array | 否 | 计划动作（原始规则片段） |
 | `results` | array | 否 | 每个动作的结果 |
 | `status` | string | 是 | `dispatched` / `partial` / `failed` / `confirmed` |
@@ -40,6 +41,16 @@ iot-home/{gateway_id}/rule_event
 {"type": "alert", "accepted": true}
 {"type": "delay", "accepted": false, "error": "unsupported"}
 ```
+
+### trigger_condition 示例
+
+```json
+{"type": "metric", "device": "zb-941c", "metric": "temperature",
+ "operator": ">", "value": 30}
+```
+
+`all` 条件全部匹配时取数组第一项，`any` 条件取第一个命中项。
+它把“整节点快照”缩小到具体触发指标，便于排查误触发。
 
 ## 状态语义
 
@@ -88,3 +99,5 @@ iot-home/{gateway_id}/rule_event
   可重复执行；
 - 规则动作命令关联：`server/mysql/migrations/2026-11-29_rule_command_link.sql`
   为 `commands` 增加 `execution_id` 列与索引，可重复执行。
+- 触发条件：`server/mysql/migrations/2026-11-29_rule_trigger_condition.sql`
+  为 `rule_executions` 增加 `trigger_condition` 列，可重复执行。

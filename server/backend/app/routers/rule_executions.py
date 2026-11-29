@@ -21,6 +21,7 @@ class RuleExecutionResponse(BaseModel):
     rule_version: Optional[int] = None
     trigger_device: Optional[str] = None
     trigger_snapshot: Optional[dict[str, Any]] = None
+    trigger_condition: Optional[dict[str, Any]] = None
     actions: Optional[List[Any]] = None
     results: Optional[List[Any]] = None
     status: str

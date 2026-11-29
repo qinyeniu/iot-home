@@ -28,6 +28,13 @@ def _event(**overrides):
         "rule_version": 2,
         "trigger_device": "zb-941c",
         "trigger_snapshot": {"temperature": 31.2, "on_off": 0},
+        "trigger_condition": {
+            "type": "metric",
+            "device": "zb-941c",
+            "metric": "temperature",
+            "operator": ">",
+            "value": 30,
+        },
         "actions": [
             {"type": "command", "device": "zb-9f70", "command": "on"}
         ],
@@ -100,6 +107,9 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row.rule_version, 2)
             self.assertEqual(row.trigger_device, "zb-941c")
             self.assertEqual(row.trigger_snapshot["temperature"], 31.2)
+            self.assertEqual(
+                row.trigger_condition["metric"], "temperature"
+            )
             self.assertEqual(row.results[0]["accepted"], True)
             self.assertEqual(row.status, "dispatched")
             self.assertEqual(row.gw_uptime_ms, 123456)
@@ -259,6 +269,7 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
                         gateway_id="gw-001",
                         rule_id="gw-001-rule-0001",
                         status="dispatched",
+                        trigger_condition={"metric": "lux"},
                         received_at=datetime.now(),
                     ),
                     RuleExecution(
@@ -308,6 +319,9 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
         resp = await self.client.get("/api/rule-executions/exec-1")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["rule_id"], "gw-001-rule-0001")
+        self.assertEqual(
+            resp.json()["trigger_condition"], {"metric": "lux"}
+        )
 
         resp = await self.client.get("/api/rule-executions/missing")
         self.assertEqual(resp.status_code, 404)

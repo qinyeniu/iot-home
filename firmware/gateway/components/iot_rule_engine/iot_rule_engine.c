@@ -306,17 +306,24 @@ static bool rule_eval_condition(const cJSON *cond)
     return false;
 }
 
-static bool rule_eval_conditions(const cJSON *conditions)
+static bool rule_eval_conditions(const cJSON *conditions,
+                                 const cJSON **first_match)
 {
     const cJSON *all = cJSON_GetObjectItem(conditions, "all");
     const cJSON *any = cJSON_GetObjectItem(conditions, "any");
 
+    if (first_match != NULL) {
+        *first_match = NULL;
+    }
     if (cJSON_IsArray(all)) {
         int count = cJSON_GetArraySize(all);
         for (int i = 0; i < count; ++i) {
             const cJSON *cond = cJSON_GetArrayItem(all, i);
             if (!rule_eval_condition(cond)) {
                 return false;
+            }
+            if (first_match != NULL && *first_match == NULL) {
+                *first_match = cond;
             }
         }
         return true;
@@ -326,6 +333,9 @@ static bool rule_eval_conditions(const cJSON *conditions)
         for (int i = 0; i < count; ++i) {
             const cJSON *cond = cJSON_GetArrayItem(any, i);
             if (rule_eval_condition(cond)) {
+                if (first_match != NULL) {
+                    *first_match = cond;
+                }
                 return true;
             }
         }
@@ -374,6 +384,7 @@ static void rule_publish_alert(const char *rule_id, const char *device,
 static void rule_execute_actions(const iot_rule_entry_t *rule,
                                  uint16_t trigger_addr,
                                  const cJSON *actions,
+                                 const cJSON *trigger_condition,
                                  uint32_t now_ms)
 {
     const char *rule_id = rule->rule_id;
@@ -492,6 +503,13 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
                 cJSON_AddNumberToObject(snapshot, "valid_mask",
                                         snap.valid_mask);
                 cJSON_AddItemToObject(root, "trigger_snapshot", snapshot);
+            }
+        }
+        if (trigger_condition != NULL) {
+            cJSON *condition_copy = cJSON_Duplicate(trigger_condition, 1);
+            if (condition_copy != NULL) {
+                cJSON_AddItemToObject(root, "trigger_condition",
+                                      condition_copy);
             }
         }
 
@@ -733,8 +751,9 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
             continue;
         }
         cJSON *conditions = cJSON_GetObjectItem(rule_obj, "conditions");
+        const cJSON *trigger_condition = NULL;
         bool matched = cJSON_IsObject(conditions) &&
-                       rule_eval_conditions(conditions);
+                       rule_eval_conditions(conditions, &trigger_condition);
         if (matched) {
             if (now_ms - rule->last_fired_ms < IOT_RULE_COOLDOWN_MS) {
                 cJSON_Delete(rule_obj);
@@ -743,7 +762,8 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
             rule->last_fired_ms = now_ms;
             cJSON *actions = cJSON_GetObjectItem(rule_obj, "actions");
             if (cJSON_IsArray(actions)) {
-                rule_execute_actions(rule, addr, actions, now_ms);
+                rule_execute_actions(rule, addr, actions,
+                                     trigger_condition, now_ms);
             }
         }
         cJSON_Delete(rule_obj);

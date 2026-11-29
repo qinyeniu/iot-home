@@ -18,7 +18,10 @@ from app.models.database import Base, Command, Device, RuleExecution
 from app.models.session import get_session
 from app.routers.rule_executions import router as rule_executions_router
 from app.services.mqtt import MQTTService
-from app.services.rule_execution_ack import confirm_rule_executions
+from app.services.rule_execution_ack import (
+    confirm_rule_executions,
+    record_rule_action_commands,
+)
 
 
 def _event(**overrides):
@@ -289,6 +292,129 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertEqual(row.status, "confirmed")
             self.assertIsNotNone(row.confirmed_at)
+
+
+class RecordRuleActionCommandTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.engine = create_async_engine(
+            "sqlite+aiosqlite:///:memory:",
+            poolclass=StaticPool,
+        )
+        async with self.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        self.factory = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    async def asyncTearDown(self):
+        await self.engine.dispose()
+
+    async def add_device(self, device_id: str = "gw-001-zb-9f70") -> None:
+        async with self.factory() as session:
+            session.add(
+                Device(
+                    id=device_id,
+                    name=device_id,
+                    type="sensor",
+                    parent_id="gw-001",
+                )
+            )
+            await session.commit()
+
+    async def record(self, actions, results):
+        async with self.factory() as session:
+            rows = await record_rule_action_commands(
+                session,
+                "gw-001",
+                "gw-001-rule-0001",
+                "exec-edge",
+                actions,
+                results,
+                datetime.now(),
+            )
+            await session.commit()
+            return rows
+
+    async def test_non_list_actions_or_results_return_empty(self):
+        self.assertEqual(await self.record("bad", []), [])
+        self.assertEqual(await self.record([], "bad"), [])
+
+    async def test_index_beyond_results_is_skipped(self):
+        action = {
+            "type": "command",
+            "device": "zb-9f70",
+            "command": "on",
+        }
+        self.assertEqual(await self.record([action], []), [])
+
+    async def test_non_object_action_is_skipped(self):
+        self.assertEqual(await self.record([1], [{"accepted": True}]), [])
+
+    async def test_non_object_result_is_skipped(self):
+        action = {
+            "type": "command",
+            "device": "zb-9f70",
+            "command": "on",
+        }
+        self.assertEqual(await self.record([action], [1]), [])
+
+    async def test_non_command_action_is_skipped(self):
+        action = {"type": "alert", "level": "warn"}
+        self.assertEqual(await self.record([action], [{"accepted": True}]), [])
+
+    async def test_non_bool_accepted_is_skipped(self):
+        action = {
+            "type": "command",
+            "device": "zb-9f70",
+            "command": "on",
+        }
+        self.assertEqual(await self.record([action], [{"accepted": "yes"}]), [])
+
+    async def test_missing_device_or_command_is_skipped(self):
+        result = [{"accepted": True}]
+        self.assertEqual(
+            await self.record(
+                [{"type": "command", "command": "on"}], result
+            ),
+            [],
+        )
+        self.assertEqual(
+            await self.record(
+                [{"type": "command", "device": "zb-9f70"}], result
+            ),
+            [],
+        )
+
+    async def test_too_long_device_id_is_skipped(self):
+        action = {
+            "type": "command",
+            "device": "z" * 60,
+            "command": "on",
+        }
+        self.assertEqual(await self.record([action], [{"accepted": True}]), [])
+
+    async def test_prefixed_device_id_is_not_doubled(self):
+        await self.add_device()
+        action = {
+            "type": "command",
+            "device": "gw-001-zb-9f70",
+            "command": "on",
+        }
+        rows = await self.record([action], [{"accepted": True}])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].device_id, "gw-001-zb-9f70")
+
+    async def test_non_switch_command_is_acknowledged(self):
+        await self.add_device()
+        action = {
+            "type": "command",
+            "device": "zb-9f70",
+            "command": "buzzer_on",
+            "payload": "bad",
+        }
+        rows = await self.record([action], [{"accepted": True}])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].status, "acknowledged")
+        self.assertIsNotNone(rows[0].acknowledged_at)
+        self.assertIsNone(rows[0].payload)
 
 
 class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
@@ -597,6 +723,33 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(confirmed)
             row = await session.get(RuleExecution, execution_id)
             self.assertEqual(row.status, "confirmed")
+
+    async def test_invalid_observed_state_is_ignored(self):
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 2, datetime.now()
+            )
+            self.assertIsNone(confirmed)
+
+    async def test_non_list_actions_are_ignored(self):
+        async with self.factory() as session:
+            session.add(
+                RuleExecution(
+                    execution_id="exec-bad-actions",
+                    gateway_id="gw-001",
+                    rule_id="gw-001-rule-0001",
+                    status="dispatched",
+                    actions="bad",
+                    received_at=datetime.now(),
+                )
+            )
+            await session.commit()
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            self.assertIsNone(confirmed)
 
 
 if __name__ == "__main__":

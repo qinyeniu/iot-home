@@ -153,7 +153,7 @@ docker exec iot-mysql sh -c \
 ```bash
 docker update --memory 320m --memory-swap 640m iot-mysql
 docker exec iot-mysql sh -c \
-  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SET GLOBAL max_connections=50"'
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SET GLOBAL max_connections=30"'
 docker compose -f docker-compose-minimal.yml restart backend
 sleep 20
 curl -fsS 'http://127.0.0.1:8000/api/devices?limit=1' >/dev/null && echo DEVICES_OK
@@ -161,12 +161,41 @@ curl -fsS 'http://127.0.0.1:8000/api/devices?limit=1' >/dev/null && echo DEVICES
 
 永久配置（本仓库已改，需同步到服务器后重建）：
 
-- compose MySQL：`--max_connections=50`、`memory: 320M`；
+- compose MySQL：`--max_connections=30`、`memory: 320M`；
 - Grafana MySQL datasource：`maxOpenConns: 5`、`maxIdleConns: 2`；
 - backend：连接池 `5+5`、`pool_timeout=10`、
   `pool_pre_ping=True`、`pool_recycle=1800`；
 - `/api/health`：2 秒超时的 `SELECT 1` 探测，返回
   `database: ok/down` 和 `status: healthy/degraded`。
+
+### 资源预算复核（2026-11-29）
+
+故障当天 `free -m`：总内存 1608 MB、已用 828 MB、可用 572 MB
+（含可回收 cache）。生产使用 `docker-compose-minimal.yml`，
+各容器内存上限合计 606 MB：
+
+| 容器 | 内存上限 | 说明 |
+|---|---:|---|
+| `iot-mosquitto` | 30M | 当前连接量很小 |
+| `iot-mysql` | 320M | `innodb_buffer_pool_size=48M` |
+| `iot-backend` | 160M | 单 uvicorn worker，连接池上限 10 |
+| `iot-grafana` | 96M | 仅一个 MySQL 数据源，`maxOpenConns=5` |
+
+峰值数据库连接估算：backend 10 + Grafana 5 + 健康检查 1 +
+人工运维 1 = 17。`max_connections=30` 留 13 个余量，
+既覆盖峰值，也避免在小机器上放开过多按连接分配的内存。
+
+MySQL 单连接常驻缓冲约 1–1.5 MB（`thread_stack` 约 280 KB，
+read/sort/join/read_rnd 各 256 KB）。30 连接约 30–45 MB，
+叠加基础进程与 48 MB buffer pool，峰值预计 180–220 MB，
+低于 320M 上限。
+
+容器上限合计 606 MB，加宿主/Docker/SSH 约 300–350 MB，
+最坏约 950 MB，仍可保留 600 MB 以上，满足维护计划
+“至少保留 250–350 MB”的红线。因此保留 MySQL 320M，
+只把 `max_connections` 从 50 下调到 30；Grafana 维持 96M，
+不按可选的 `docker-compose-resource-guard.yml` 抬到 160M。
+若后续看板加载出现 OOM，再单独评估升到 128M。
 
 ## 停止服务
 

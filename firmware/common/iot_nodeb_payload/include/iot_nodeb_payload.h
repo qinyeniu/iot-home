@@ -1,0 +1,47 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "cJSON.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define IOT_NODEB_PAYLOAD_MAX_LEN 3U
+
+#define IOT_NODEB_CMD_RELAY  0x20U
+#define IOT_NODEB_CMD_BUZZER 0x21U
+#define IOT_NODEB_CMD_FAN    0x22U
+#define IOT_NODEB_CMD_SERVO  0x23U
+#define IOT_NODEB_CMD_WS2812 0x24U
+
+typedef enum {
+    IOT_NODEB_PAYLOAD_OK = 0,
+    IOT_NODEB_PAYLOAD_UNSUPPORTED_COMMAND,
+    IOT_NODEB_PAYLOAD_INVALID_ARG,
+    IOT_NODEB_PAYLOAD_INVALID_VALUE,
+} iot_nodeb_payload_result_t;
+
+/* Map a JSON command name to the node B RF command code. */
+bool iot_nodeb_command_code(const char *command, uint8_t *code);
+
+/*
+ * Encode a node B actuator payload into the 1-3 byte RF layout.
+ *
+ * payload may be NULL (treated as an empty object). On success out_len is
+ * 1-3; on failure out_len is set to 0 and out is left untouched.
+ */
+iot_nodeb_payload_result_t
+iot_nodeb_payload_encode(const char *command, const cJSON *payload,
+                         uint8_t out[IOT_NODEB_PAYLOAD_MAX_LEN],
+                         size_t *out_len);
+
+const char *
+iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result);
+
+#ifdef __cplusplus
+}
+#endif

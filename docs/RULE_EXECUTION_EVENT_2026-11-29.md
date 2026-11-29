@@ -68,6 +68,8 @@ iot-home/{gateway_id}/rule_event
 | `ws2812` | `rgb` 或 `r/g/b` | `0–0xFFFFFF` 或各 `0–255` | 3 字节 R,G,B |
 
 - 缺字段、越界、非整数一律拒绝，动作结果 `accepted=false`；
+- 网关编码已抽到 `iot_nodeb_payload`，与节点 B 解析器使用同一
+  命令码；relay/buzzer 仅接受 0/1，`state` 仅接受 `on/off`；
 - 云端创建/更新规则时用同一套范围校验，非法 payload 直接 422，
   避免“保存成功但网关必然拒绝”；
 - `accepted=true` 只表示命令已交给 Zigbee 发送路径，**不代表物理动作

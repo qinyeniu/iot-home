@@ -81,6 +81,10 @@ Invoke-Checked "iot_actuator_ws2812 host tests" {
     & (Join-Path $repoRoot "firmware\common\iot_actuator_ws2812\test\run_host_test.ps1")
 }
 
+Invoke-Checked "iot_nodeb_payload host tests" {
+    & (Join-Path $repoRoot "firmware\common\iot_nodeb_payload\test\run_host_test.ps1")
+}
+
 Invoke-Checked "node_control host tests" {
     & (Join-Path $repoRoot "firmware\node_control\tests\host\run_host_tests.ps1")
 }

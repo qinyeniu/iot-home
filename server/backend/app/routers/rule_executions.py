@@ -1,0 +1,72 @@
+"""规则执行审计 REST API（只读）。"""
+
+from datetime import datetime
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.database import RuleExecution
+from app.models.session import get_session
+
+router = APIRouter(prefix="/api/rule-executions", tags=["规则执行"])
+
+
+class RuleExecutionResponse(BaseModel):
+    execution_id: str
+    gateway_id: str
+    rule_id: str
+    rule_version: Optional[int] = None
+    trigger_device: Optional[str] = None
+    trigger_snapshot: Optional[dict[str, Any]] = None
+    actions: Optional[List[Any]] = None
+    results: Optional[List[Any]] = None
+    status: str
+    error: Optional[str] = None
+    gw_uptime_ms: Optional[int] = None
+    event_ts: Optional[datetime] = None
+    received_at: datetime
+    confirmed_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+@router.get("", response_model=List[RuleExecutionResponse])
+async def list_rule_executions(
+    gateway_id: Optional[str] = Query(None, description="按网关过滤"),
+    rule_id: Optional[str] = Query(None, description="按规则过滤"),
+    status: Optional[str] = Query(None, description="按状态过滤"),
+    limit: int = Query(50, ge=1, le=500, description="返回条数限制"),
+    session: AsyncSession = Depends(get_session),
+):
+    query = select(RuleExecution)
+    if gateway_id:
+        query = query.where(RuleExecution.gateway_id == gateway_id)
+    if rule_id:
+        query = query.where(RuleExecution.rule_id == rule_id)
+    if status:
+        query = query.where(RuleExecution.status == status)
+    query = query.order_by(
+        RuleExecution.received_at.desc(), RuleExecution.id.desc()
+    ).limit(limit)
+
+    result = await session.execute(query)
+    return result.scalars().all()
+
+
+@router.get("/{execution_id}", response_model=RuleExecutionResponse)
+async def get_rule_execution(
+    execution_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    result = await session.execute(
+        select(RuleExecution).where(
+            RuleExecution.execution_id == execution_id
+        )
+    )
+    execution = result.scalar_one_or_none()
+    if execution is None:
+        raise HTTPException(status_code=404, detail="规则执行记录不存在")
+    return execution

@@ -18,6 +18,7 @@ from typing import Any, Optional
 
 import aiomqtt
 import paho.mqtt.client as paho_mqtt
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -33,9 +34,14 @@ from app.models.database import (
     Metric,
     ProcessedMessage,
     Rule,
+    RuleExecution,
 )
 
 logger = logging.getLogger(__name__)
+
+RULE_EXECUTION_STATUSES = frozenset(
+    {"dispatched", "partial", "failed", "confirmed"}
+)
 
 
 def flatten_radar_metrics(data: dict[str, Any]) -> None:
@@ -138,6 +144,7 @@ class MQTTService:
                     await client.subscribe(settings.mqtt_topic_alert, qos=1)
                     await client.subscribe(settings.mqtt_topic_discovery, qos=1)
                     await client.subscribe(settings.mqtt_topic_rule_ack, qos=1)
+                    await client.subscribe(settings.mqtt_topic_rule_event, qos=1)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_telemetry)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_status)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_rf_policy)
@@ -145,6 +152,7 @@ class MQTTService:
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_alert)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_discovery)
                     logger.info("已订阅(QoS1): %s", settings.mqtt_topic_rule_ack)
+                    logger.info("已订阅(QoS1): %s", settings.mqtt_topic_rule_event)
 
                     # 网络循环只负责快速排空；数据库写入由独立 worker
                     # 串行完成，保持同一设备的消息顺序。
@@ -358,7 +366,9 @@ class MQTTService:
             if target is None or target[0] != gateway_id:
                 logger.warning("忽略无法识别的设备主题: %s", topic)
                 raise BadMessageError("unresolvable device topic")
-        elif len(parts) == 3 and parts[2] in ("alert", "discovery"):
+        elif len(parts) == 3 and parts[2] in (
+            "alert", "discovery", "rule_event"
+        ):
             msg_type = parts[2]
         elif len(parts) == 4 and parts[2] == "rule" and parts[3] == "ack":
             msg_type = "rule_ack"
@@ -392,6 +402,10 @@ class MQTTService:
             )
         elif msg_type == "rule_ack":
             await self._handle_rule_ack(
+                gateway_id, payload, message.retain
+            )
+        elif msg_type == "rule_event":
+            await self._handle_rule_event(
                 gateway_id, payload, message.retain
             )
         else:
@@ -898,6 +912,93 @@ class MQTTService:
                 rule.enabled = True
             await session.commit()
             logger.info("规则回执已更新: %s status=%s", rule_id, status)
+
+    async def _handle_rule_event(
+        self,
+        gateway_id: str,
+        payload: dict[str, Any],
+        retained: bool = False,
+    ) -> None:
+        """处理网关本地规则执行事件，幂等写入 RuleExecution。"""
+        msg_type, data, message_id, ts = parse_envelope(
+            payload, fallback_type="rule_event"
+        )
+        _ = (msg_type, message_id, retained)
+
+        execution_id = data.get("execution_id")
+        rule_id = data.get("rule_id")
+        status = data.get("status", "dispatched")
+        if (
+            not isinstance(execution_id, str)
+            or not execution_id
+            or len(execution_id) > 80
+        ):
+            logger.warning("rule_event 缺少 execution_id: %s", gateway_id)
+            return
+        if not isinstance(rule_id, str) or not rule_id:
+            logger.warning("rule_event 缺少 rule_id: %s", gateway_id)
+            return
+        if status not in RULE_EXECUTION_STATUSES:
+            logger.warning(
+                "rule_event 非法 status: %s (%s)", status, execution_id
+            )
+            return
+
+        actions = data.get("actions")
+        results = data.get("results")
+        snapshot = data.get("trigger_snapshot")
+        if actions is not None and not isinstance(actions, list):
+            logger.warning("rule_event actions 非数组: %s", execution_id)
+            return
+        if results is not None and not isinstance(results, list):
+            logger.warning("rule_event results 非数组: %s", execution_id)
+            return
+        if snapshot is not None and not isinstance(snapshot, dict):
+            logger.warning("rule_event snapshot 非对象: %s", execution_id)
+            return
+
+        version = data.get("rule_version")
+        if not isinstance(version, int) or isinstance(version, bool):
+            version = None
+        uptime = data.get("gw_uptime_ms")
+        if not isinstance(uptime, int) or isinstance(uptime, bool):
+            uptime = None
+
+        received_at = datetime.now()
+        async with async_session_factory() as session:
+            existing = await session.scalar(
+                select(RuleExecution.id).where(
+                    RuleExecution.execution_id == execution_id
+                )
+            )
+            if existing is not None:
+                logger.info(
+                    "忽略重复 rule_event: %s", execution_id
+                )
+                return
+
+            session.add(
+                RuleExecution(
+                    execution_id=execution_id,
+                    gateway_id=gateway_id,
+                    rule_id=rule_id,
+                    rule_version=version,
+                    trigger_device=data.get("trigger_device"),
+                    trigger_snapshot=snapshot,
+                    actions=actions,
+                    results=results,
+                    status=status,
+                    error=data.get("error"),
+                    gw_uptime_ms=uptime,
+                    event_ts=ts,
+                    received_at=received_at,
+                )
+            )
+            await session.commit()
+            logger.info(
+                "规则执行已记录: %s rule=%s status=%s",
+                execution_id, rule_id, status,
+            )
 
     async def publish_command(
         self,

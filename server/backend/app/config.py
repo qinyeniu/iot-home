@@ -120,6 +120,11 @@ class Settings(BaseSettings):
         return f"{self.MQTT_TOPIC_PREFIX}/+/rule/ack"
 
     @property
+    def mqtt_topic_rule_event(self) -> str:
+        """规则执行事件主题"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/rule_event"
+
+    @property
     def mqtt_topic_rule_set(self) -> str:
         """规则下发主题（云 -> 网关）"""
         return f"{self.MQTT_TOPIC_PREFIX}/+/rule/set"

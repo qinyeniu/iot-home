@@ -18,6 +18,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -370,18 +371,39 @@ static void rule_publish_alert(const char *rule_id, const char *device,
     ESP_LOGI(TAG, "alert: %s level=%s", alert_id, level);
 }
 
-static void rule_execute_actions(const char *rule_id, const cJSON *actions)
+static void rule_execute_actions(const iot_rule_entry_t *rule,
+                                 uint16_t trigger_addr,
+                                 const cJSON *actions,
+                                 uint32_t now_ms)
 {
+    const char *rule_id = rule->rule_id;
     int count = cJSON_GetArraySize(actions);
+    int accepted_count = 0;
+
+    cJSON *results = cJSON_CreateArray();
 
     for (int i = 0; i < count; ++i) {
         const cJSON *action = cJSON_GetArrayItem(actions, i);
         const cJSON *type_item = cJSON_GetObjectItem(action, "type");
         const char *type = cJSON_IsString(type_item) ? type_item->valuestring
                                                      : "command";
+        cJSON *result = cJSON_CreateObject();
+        bool accepted = false;
+        if (result == NULL) {
+            continue;
+        }
+
         if (strcmp(type, "command") == 0) {
             const cJSON *device = cJSON_GetObjectItem(action, "device");
             const cJSON *command = cJSON_GetObjectItem(action, "command");
+            if (cJSON_IsString(device)) {
+                cJSON_AddStringToObject(result, "device",
+                                        device->valuestring);
+            }
+            if (cJSON_IsString(command)) {
+                cJSON_AddStringToObject(result, "command",
+                                        command->valuestring);
+            }
             if (cJSON_IsString(device) && cJSON_IsString(command) &&
                 s_cb.command_exec != NULL) {
                 uint16_t addr = 0;
@@ -389,7 +411,8 @@ static void rule_execute_actions(const char *rule_id, const cJSON *actions)
                     ESP_LOGI(TAG, "rule %s action command: %s -> %s",
                              rule_id, device->valuestring,
                              command->valuestring);
-                    s_cb.command_exec(addr, command->valuestring);
+                    accepted = s_cb.command_exec(
+                        addr, command->valuestring);
                 }
             }
         } else if (strcmp(type, "alert") == 0) {
@@ -400,9 +423,97 @@ static void rule_execute_actions(const char *rule_id, const cJSON *actions)
             if (cJSON_IsString(level_item)) { level = level_item->valuestring; }
             if (cJSON_IsString(msg_item)) { message = msg_item->valuestring; }
             rule_publish_alert(rule_id, NULL, level, message);
+            accepted = s_cb.mqtt_publish != NULL;
         } else if (strcmp(type, "delay") == 0) {
             ESP_LOGW(TAG, "rule %s action delay not supported yet", rule_id);
+            cJSON_AddStringToObject(result, "error", "unsupported");
+        } else {
+            cJSON_AddStringToObject(result, "error", "unsupported");
         }
+
+        cJSON_AddStringToObject(result, "type", type);
+        cJSON_AddBoolToObject(result, "accepted", accepted);
+        if (accepted) {
+            accepted_count++;
+        }
+        if (results != NULL) {
+            cJSON_AddItemToArray(results, result);
+        } else {
+            cJSON_Delete(result);
+        }
+    }
+
+    if (results == NULL) {
+        return;
+    }
+
+    const char *status = "failed";
+    if (count > 0 && accepted_count == count) {
+        status = "dispatched";
+    } else if (accepted_count > 0) {
+        status = "partial";
+    }
+
+    char execution_id[48];
+    snprintf(execution_id, sizeof(execution_id), "rexec-%08lx-%04x",
+             (unsigned long)esp_random(),
+             (unsigned)(now_ms & 0xFFFF));
+    char trigger_device[16];
+    snprintf(trigger_device, sizeof(trigger_device), "zb-%04x",
+             (unsigned)trigger_addr);
+
+    cJSON *root = cJSON_CreateObject();
+    if (root != NULL) {
+        cJSON_AddStringToObject(root, "execution_id", execution_id);
+        cJSON_AddStringToObject(root, "rule_id", rule_id);
+        cJSON_AddNumberToObject(root, "rule_version", rule->version);
+        cJSON_AddStringToObject(root, "trigger_device", trigger_device);
+        cJSON_AddNumberToObject(root, "gw_uptime_ms", now_ms);
+
+        iot_rule_metric_snapshot_t snap;
+        if (s_cb.metric_get != NULL &&
+            s_cb.metric_get(trigger_addr, &snap)) {
+            cJSON *snapshot = cJSON_CreateObject();
+            if (snapshot != NULL) {
+                cJSON_AddNumberToObject(snapshot, "temperature",
+                                        snap.temperature);
+                cJSON_AddNumberToObject(snapshot, "humidity",
+                                        snap.humidity);
+                cJSON_AddNumberToObject(snapshot, "lux", snap.lux);
+                cJSON_AddNumberToObject(snapshot, "pressure",
+                                        snap.pressure);
+                cJSON_AddNumberToObject(snapshot, "eco2", snap.eco2_ppm);
+                cJSON_AddNumberToObject(snapshot, "tvoc", snap.tvoc_ppb);
+                cJSON_AddNumberToObject(snapshot, "occupancy",
+                                        snap.occupancy);
+                cJSON_AddNumberToObject(snapshot, "radar_presence",
+                                        snap.radar_state);
+                cJSON_AddNumberToObject(snapshot, "on_off", snap.onoff);
+                cJSON_AddNumberToObject(snapshot, "valid_mask",
+                                        snap.valid_mask);
+                cJSON_AddItemToObject(root, "trigger_snapshot", snapshot);
+            }
+        }
+
+        cJSON *actions_copy = cJSON_Duplicate(actions, 1);
+        if (actions_copy != NULL) {
+            cJSON_AddItemToObject(root, "actions", actions_copy);
+        }
+        cJSON_AddItemToObject(root, "results", results);
+        cJSON_AddStringToObject(root, "status", status);
+
+        if (s_cb.mqtt_publish != NULL) {
+            char *payload = cJSON_PrintUnformatted(root);
+            if (payload != NULL) {
+                s_cb.mqtt_publish("rule_event", payload, false);
+                cJSON_free(payload);
+            }
+        }
+        ESP_LOGI(TAG, "rule %s event %s status=%s accepted=%d/%d",
+                 rule_id, execution_id, status, accepted_count, count);
+        cJSON_Delete(root);
+    } else {
+        cJSON_Delete(results);
     }
 }
 
@@ -632,7 +743,7 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
             rule->last_fired_ms = now_ms;
             cJSON *actions = cJSON_GetObjectItem(rule_obj, "actions");
             if (cJSON_IsArray(actions)) {
-                rule_execute_actions(rule->rule_id, actions);
+                rule_execute_actions(rule, addr, actions, now_ms);
             }
         }
         cJSON_Delete(rule_obj);

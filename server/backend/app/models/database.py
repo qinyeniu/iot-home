@@ -123,6 +123,35 @@ class Rule(Base):
     )
 
 
+class RuleExecution(Base):
+    """规则执行审计：网关本地触发一次规则即上报一条。"""
+
+    __tablename__ = "rule_executions"
+
+    id = Column(BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True)
+    execution_id = Column(String(80), nullable=False, unique=True, comment="执行事件ID")
+    gateway_id = Column(String(64), nullable=False, comment="来源网关ID")
+    rule_id = Column(String(80), nullable=False, comment="规则ID")
+    rule_version = Column(Integer, nullable=True, comment="触发时规则版本")
+    trigger_device = Column(String(64), nullable=True, comment="触发条件所在节点")
+    trigger_snapshot = Column(JSON, nullable=True, comment="触发时指标快照")
+    actions = Column(JSON, nullable=True, comment="计划动作列表")
+    results = Column(JSON, nullable=True, comment="每个动作的执行结果")
+    status = Column(String(16), nullable=False, default="dispatched", comment="dispatched/partial/failed/confirmed")
+    error = Column(String(255), nullable=True, comment="失败原因")
+    gw_uptime_ms = Column(BigInteger, nullable=True, comment="网关本地运行时间（ms）")
+    event_ts = Column(DateTime(3), nullable=True, comment="网关事件时间（可选）")
+    received_at = Column(DateTime(3), nullable=False, comment="云端接收时间")
+    confirmed_at = Column(DateTime(3), nullable=True, comment="物理状态确认时间")
+    created_at = Column(DateTime, default=func.now(), comment="记录创建时间")
+
+    __table_args__ = (
+        Index("idx_rexec_gateway_time", "gateway_id", "received_at"),
+        Index("idx_rexec_rule_time", "rule_id", "received_at"),
+        {"comment": "规则执行审计表"},
+    )
+
+
 class Alert(Base):
     """告警事件表（网关上报，云端汇聚）。"""
 

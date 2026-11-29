@@ -31,6 +31,7 @@ KNOWN_TYPES = frozenset({
     "rule_get",
     "rule_list",
     "rule_ack",
+    "rule_event",
     "alert",
     "config_set",
     "config_ack",

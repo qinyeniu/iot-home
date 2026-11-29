@@ -11,6 +11,8 @@
  * - Actions are executed locally (ZCL commands) and do not depend on MQTT.
  * - rule/ack reports activation/conflict/error back to the cloud.
  * - alert events are published on the gateway alert topic.
+ * - rule_event reports one local execution (trigger snapshot, action
+ *   results, dispatch status) on iot-home/{gw}/rule_event.
  */
 
 #pragma once

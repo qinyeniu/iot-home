@@ -1,0 +1,66 @@
+# 规则执行事件 rule_event（2026-11-29）
+
+## 目的
+
+网关本地规则引擎每触发一次规则，就上报一条执行事件，云端持久化为
+`RuleExecution`。它串起：规则版本、触发快照、动作列表、每个动作的
+接受结果、网关本地时间与云端接收时间。
+
+`rule_ack` 仍只表示“规则配置已生效”，不承担执行结果。
+
+## 主题
+
+```text
+iot-home/{gateway_id}/rule_event
+```
+
+- 方向：网关 → 云端；
+- QoS1，非 retained；
+- 载荷为顶层 JSON（无信封），云端用 `fallback_type="rule_event"` 解析。
+
+## 字段
+
+| 字段 | 类型 | 必需 | 说明 |
+|---|---|---|---|
+| `execution_id` | string(80) | 是 | 唯一执行ID，`rexec-{random32}-{uptime低16位}` |
+| `rule_id` | string(80) | 是 | 规则ID |
+| `rule_version` | int | 否 | 触发时规则版本 |
+| `trigger_device` | string | 否 | 触发条件所在节点，`zb-XXXX` |
+| `trigger_snapshot` | object | 否 | 触发时指标快照 |
+| `actions` | array | 否 | 计划动作（原始规则片段） |
+| `results` | array | 否 | 每个动作的结果 |
+| `status` | string | 是 | `dispatched` / `partial` / `failed` / `confirmed` |
+| `error` | string(255) | 否 | 失败原因 |
+| `gw_uptime_ms` | int | 否 | 网关本地运行时间（ms） |
+
+### results 元素
+
+```json
+{"type": "command", "device": "zb-9f70", "command": "on", "accepted": true}
+{"type": "alert", "accepted": true}
+{"type": "delay", "accepted": false, "error": "unsupported"}
+```
+
+## 状态语义
+
+- `dispatched`：所有动作均被本地接受（命令已进入 Zigbee 发送路径），
+  **不代表物理执行完成**；
+- `partial`：部分动作被接受；
+- `failed`：没有任何动作被接受；
+- `confirmed`：云端收到目标设备物理状态并完成匹配后才能写入；
+  网关不会直接上报该状态。
+
+## 云端处理
+
+- 按 `execution_id` 幂等：重复事件直接忽略；
+- 缺少 `execution_id` / `rule_id`、`status` 非法、数组字段类型错误时
+  丢弃并告警；
+- 存储表 `rule_executions`，查询接口：
+  - `GET /api/rule-executions?gateway_id=&rule_id=&status=&limit=`
+  - `GET /api/rule-executions/{execution_id}`
+
+## 迁移
+
+- 新库：启动时 `Base.metadata.create_all` 自动建表；
+- 已有库：`server/mysql/migrations/2026-11-29_rule_execution.sql`
+  可重复执行。

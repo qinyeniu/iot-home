@@ -76,6 +76,13 @@ class BuildRuleSetPayloadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_rule_set_payload("upsert", rule)
 
+    def test_normalizes_condition_aliases(self):
+        payload = json.loads(build_rule_set_payload("upsert", _rule()))
+        condition = payload["data"]["rule"]["conditions"]["all"][0]
+
+        self.assertEqual(condition["metric"], "temperature")
+        self.assertEqual(condition["operator"], "gt")
+
 
 class PublishRuleSetTests(unittest.IsolatedAsyncioTestCase):
     async def test_oversized_rule_is_not_published(self):

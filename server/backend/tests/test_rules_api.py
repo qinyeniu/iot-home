@@ -256,6 +256,112 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         resp = await self.client.get("/api/rules/gw-001-rule-0001")
         self.assertEqual(resp.json()["version"], 1)
 
+    async def test_create_rule_normalizes_condition_aliases(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                conditions={
+                    "all": [
+                        {
+                            "type": "metric",
+                            "device": "zb-82cb",
+                            "metric": "temp",
+                            "operator": ">",
+                            "value": 30,
+                        }
+                    ]
+                }
+            ),
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+        condition = resp.json()["conditions"]["all"][0]
+        self.assertEqual(condition["metric"], "temperature")
+        self.assertEqual(condition["operator"], "gt")
+
+    async def test_create_rule_rejects_empty_conditions(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(conditions={"all": []}),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_both_condition_groups(self):
+        condition = {
+            "type": "metric",
+            "device": "zb-82cb",
+            "metric": "radar_presence",
+            "operator": "eq",
+            "value": 0,
+        }
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                conditions={"all": [condition], "any": [condition]}
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_unknown_metric(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                conditions={
+                    "all": [
+                        {
+                            "type": "metric",
+                            "device": "zb-82cb",
+                            "metric": "bogus",
+                            "operator": "eq",
+                            "value": 1,
+                        }
+                    ]
+                }
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_invalid_operator(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                conditions={
+                    "all": [
+                        {
+                            "type": "metric",
+                            "device": "zb-82cb",
+                            "metric": "temperature",
+                            "operator": "~",
+                            "value": 1,
+                        }
+                    ]
+                }
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_update_rule_normalizes_conditions(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={
+                "conditions": {
+                    "all": [
+                        {
+                            "type": "metric",
+                            "device": "zb-82cb",
+                            "metric": "hum",
+                            "operator": "<=",
+                            "value": 60,
+                        }
+                    ]
+                }
+            },
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        condition = resp.json()["conditions"]["all"][0]
+        self.assertEqual(condition["metric"], "humidity")
+        self.assertEqual(condition["operator"], "le")
+
 
 if __name__ == "__main__":
     unittest.main()

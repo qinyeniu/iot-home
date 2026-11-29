@@ -26,6 +26,10 @@ from app.services.rule_dispatch import (
     publish_rule_set,
     validate_rule_fits_firmware,
 )
+from app.services.rule_schema import (
+    RuleSchemaError,
+    normalize_conditions,
+)
 
 router = APIRouter(prefix="/api/rules", tags=["规则管理"])
 
@@ -159,6 +163,14 @@ def _ensure_firmware_rule_fits(rule: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _normalize_rule_conditions(conditions: Any) -> dict[str, Any]:
+    """把条件别名归一为固件可执行格式，非法结构返回 422。"""
+    try:
+        return normalize_conditions(conditions)
+    except RuleSchemaError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
     """拒绝固件无法执行或缺少必要字段的动作。"""
     if not isinstance(actions, list) or not actions:
@@ -239,7 +251,11 @@ async def create_rule(
     existing_ids = {row[0] for row in result.all()}
     rule_id = _next_rule_id(request.gateway_id, existing_ids)
 
-    _validate_rule_actions([a.model_dump() for a in request.actions])
+    conditions = _normalize_rule_conditions(
+        request.conditions.model_dump()
+    )
+    actions = [a.model_dump() for a in request.actions]
+    _validate_rule_actions(actions)
     _ensure_firmware_rule_fits(
         {
             "rule_id": rule_id,
@@ -248,8 +264,8 @@ async def create_rule(
             "priority": request.priority,
             "scope": request.scope,
             "target": request.target or request.gateway_id,
-            "conditions": request.conditions.model_dump(),
-            "actions": [a.model_dump() for a in request.actions],
+            "conditions": conditions,
+            "actions": actions,
         }
     )
 
@@ -262,8 +278,8 @@ async def create_rule(
         priority=request.priority,
         scope=request.scope,
         target=request.target or request.gateway_id,
-        conditions=request.conditions.model_dump(),
-        actions=[a.model_dump() for a in request.actions],
+        conditions=conditions,
+        actions=actions,
     )
     session.add(rule)
     await session.commit()
@@ -318,6 +334,9 @@ async def update_rule(
         candidate["conditions"] = request.conditions.model_dump()
     if request.actions is not None:
         candidate["actions"] = [a.model_dump() for a in request.actions]
+    candidate["conditions"] = _normalize_rule_conditions(
+        candidate["conditions"]
+    )
     _validate_rule_actions(candidate["actions"])
     _ensure_firmware_rule_fits(candidate)
 
@@ -329,8 +348,7 @@ async def update_rule(
         rule.scope = request.scope
     if request.target is not None:
         rule.target = request.target
-    if request.conditions is not None:
-        rule.conditions = request.conditions.model_dump()
+    rule.conditions = candidate["conditions"]
     if request.actions is not None:
         rule.actions = [a.model_dump() for a in request.actions]
     if request.enabled is not None:

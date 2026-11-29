@@ -16,6 +16,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from app.config import settings
+from app.services.rule_schema import RuleSchemaError, normalize_conditions
 from app.services.topics import gateway_rule_set_topic
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,15 @@ FIRMWARE_RULE_FIELDS = (
 
 def _firmware_rule(rule: dict[str, Any]) -> dict[str, Any]:
     """从完整规则对象提取固件所需字段，确保 JSON 长度在固件缓冲区上限内。"""
-    return {k: rule[k] for k in FIRMWARE_RULE_FIELDS if k in rule}
+    firmware_rule = {k: rule[k] for k in FIRMWARE_RULE_FIELDS if k in rule}
+    try:
+        firmware_rule["conditions"] = normalize_conditions(
+            firmware_rule.get("conditions")
+        )
+    except RuleSchemaError:
+        # 历史规则可能带旧字段；保留原样交给网关按自身能力处理。
+        pass
+    return firmware_rule
 
 
 def _firmware_rule_json(rule: dict[str, Any]) -> bytes:

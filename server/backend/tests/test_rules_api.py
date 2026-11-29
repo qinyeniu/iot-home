@@ -246,6 +246,58 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(resp.status_code, 201, resp.text)
 
+    async def test_create_rule_accepts_nodeb_relay_action(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "relay",
+                        "payload": {"value": 1},
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+
+    async def test_create_rule_rejects_invalid_nodeb_payload(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "fan",
+                        "payload": {"mode": 3},
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("mode", resp.json()["detail"])
+
+    async def test_update_rule_rejects_invalid_nodeb_payload(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={
+                "actions": [
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "servo",
+                        "payload": {"pulse_us": 3000},
+                    }
+                ]
+            },
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        resp = await self.client.get("/api/rules/gw-001-rule-0001")
+        self.assertEqual(resp.json()["version"], 1)
+
     async def test_update_rule_rejects_invalid_action(self):
         await self.client.post("/api/rules", json=self._rule_payload())
         resp = await self.client.put(

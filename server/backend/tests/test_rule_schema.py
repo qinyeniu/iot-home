@@ -5,6 +5,7 @@ import unittest
 from app.services.rule_schema import (
     MAX_CONDITIONS_PER_GROUP,
     RuleSchemaError,
+    normalize_action_payload,
     normalize_condition,
     normalize_conditions,
 )
@@ -137,6 +138,133 @@ class NormalizeConditionsTests(unittest.TestCase):
         result = normalize_conditions({"any": [_metric(metric="hum")]})
         self.assertEqual(set(result), {"any"})
         self.assertEqual(result["any"][0]["metric"], "humidity")
+
+
+class NormalizeActionPayloadTests(unittest.TestCase):
+    def test_missing_payload_is_treated_as_empty_object(self):
+        self.assertEqual(normalize_action_payload("on", None), {})
+        with self.assertRaises(RuleSchemaError):
+            normalize_action_payload("buzzer", None)
+
+    def test_non_object_payload_is_rejected(self):
+        for command in ("on", "relay"):
+            with self.subTest(command=command):
+                with self.assertRaises(RuleSchemaError):
+                    normalize_action_payload(command, [1])
+
+    def test_non_actuator_command_ignores_payload_fields(self):
+        self.assertEqual(normalize_action_payload("on", {}), {})
+        self.assertEqual(
+            normalize_action_payload("toggle", {"anything": 1}),
+            {"anything": 1},
+        )
+
+    def test_relay_accepts_numeric_value(self):
+        self.assertEqual(
+            normalize_action_payload("relay", {"value": 1}), {"value": 1}
+        )
+        self.assertEqual(
+            normalize_action_payload("relay", {"value": 0}), {"value": 0}
+        )
+
+    def test_relay_accepts_state_string(self):
+        self.assertEqual(
+            normalize_action_payload("relay", {"state": "on"}),
+            {"state": "on"},
+        )
+        self.assertEqual(
+            normalize_action_payload("relay", {"state": "off"}),
+            {"state": "off"},
+        )
+
+    def test_relay_rejects_out_of_range_value(self):
+        for value in (2, -1, True, 1.5, "1"):
+            with self.subTest(value=value):
+                with self.assertRaises(RuleSchemaError):
+                    normalize_action_payload("relay", {"value": value})
+
+    def test_relay_rejects_unknown_state(self):
+        with self.assertRaises(RuleSchemaError):
+            normalize_action_payload("relay", {"state": "maybe"})
+
+    def test_relay_falls_back_to_valid_state(self):
+        self.assertEqual(
+            normalize_action_payload(
+                "relay", {"value": 2, "state": "on"}
+            ),
+            {"value": 2, "state": "on"},
+        )
+
+    def test_buzzer_requires_zero_or_one(self):
+        self.assertEqual(
+            normalize_action_payload("buzzer", {"value": 1}), {"value": 1}
+        )
+        for payload in ({}, {"value": 2}, {"value": "on"}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(RuleSchemaError):
+                    normalize_action_payload("buzzer", payload)
+
+    def test_fan_mode_range(self):
+        for mode in (0, 1, 2):
+            with self.subTest(mode=mode):
+                self.assertEqual(
+                    normalize_action_payload("fan", {"mode": mode}),
+                    {"mode": mode},
+                )
+        for payload in ({}, {"mode": 3}, {"mode": -1}, {"mode": 1.5}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(RuleSchemaError):
+                    normalize_action_payload("fan", payload)
+
+    def test_servo_pulse_range_and_integer(self):
+        for pulse in (500, 1500, 2500):
+            with self.subTest(pulse=pulse):
+                self.assertEqual(
+                    normalize_action_payload(
+                        "servo", {"pulse_us": pulse}
+                    ),
+                    {"pulse_us": pulse},
+                )
+        for payload in (
+            {},
+            {"pulse_us": 499},
+            {"pulse_us": 2501},
+            {"pulse_us": 1500.5},
+            {"pulse_us": True},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(RuleSchemaError):
+                    normalize_action_payload("servo", payload)
+
+    def test_ws2812_accepts_rgb_integer(self):
+        self.assertEqual(
+            normalize_action_payload("ws2812", {"rgb": 0x123456}),
+            {"rgb": 0x123456},
+        )
+        self.assertEqual(
+            normalize_action_payload("ws2812", {"rgb": 0}), {"rgb": 0}
+        )
+
+    def test_ws2812_accepts_three_channels(self):
+        payload = {"r": 255, "g": 128, "b": 0}
+        self.assertEqual(
+            normalize_action_payload("ws2812", payload), payload
+        )
+
+    def test_ws2812_rejects_invalid_values(self):
+        for payload in (
+            {},
+            {"rgb": 0x1000000},
+            {"rgb": -1},
+            {"rgb": 1.5},
+            {"r": 255, "g": 255},
+            {"r": 256, "g": 0, "b": 0},
+            {"r": 0, "g": -1, "b": 0},
+            {"r": True, "g": 0, "b": 0},
+        ):
+            with self.subTest(payload=payload):
+                with self.assertRaises(RuleSchemaError):
+                    normalize_action_payload("ws2812", payload)
 
 
 if __name__ == "__main__":

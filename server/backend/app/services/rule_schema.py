@@ -43,6 +43,10 @@ OPERATOR_ALIASES = {
 
 SUPPORTED_CONDITION_TYPES = frozenset({"metric", "device_status"})
 
+ACTUATOR_COMMANDS = frozenset(
+    {"relay", "buzzer", "fan", "servo", "ws2812"}
+)
+
 
 class RuleSchemaError(ValueError):
     """规则结构不符合固件执行能力。"""
@@ -126,3 +130,63 @@ def normalize_conditions(conditions: Any) -> dict[str, Any]:
             for index, condition in enumerate(group, start=1)
         ]
     }
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _int_field(
+    payload: dict[str, Any],
+    key: str,
+    low: int,
+    high: int,
+    label: str,
+) -> None:
+    value = payload.get(key)
+    if not _is_int(value) or not low <= value <= high:
+        raise RuleSchemaError(
+            f"{label} 的 {key} 必须是 {low}-{high} 的整数"
+        )
+
+
+def normalize_action_payload(
+    command: str, payload: Any, index: int = 1
+) -> dict[str, Any]:
+    """校验节点 B 执行器动作的 payload；非执行器命令原样返回。
+
+    校验范围与网关 ``gateway_encode_nodeb_payload()`` 保持一致，
+    但比固件更严格：固件把任意非零 relay/buzzer 值视为 1，
+    云端只接受明确的 0/1，避免配置含义含糊。
+    """
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        raise RuleSchemaError(f"动作 {index} 的 payload 必须是对象")
+    if command not in ACTUATOR_COMMANDS:
+        return payload
+
+    label = f"动作 {index}（{command}）"
+    if command == "relay":
+        value = payload.get("value")
+        if _is_int(value) and value in (0, 1):
+            return payload
+        state = payload.get("state")
+        if state in ("on", "off"):
+            return payload
+        raise RuleSchemaError(
+            f"{label} 需要 value=0/1 或 state=on/off"
+        )
+    if command == "buzzer":
+        _int_field(payload, "value", 0, 1, label)
+    elif command == "fan":
+        _int_field(payload, "mode", 0, 2, label)
+    elif command == "servo":
+        _int_field(payload, "pulse_us", 500, 2500, label)
+    else:  # ws2812
+        if "rgb" in payload:
+            _int_field(payload, "rgb", 0, 0xFFFFFF, label)
+        else:
+            for channel in ("r", "g", "b"):
+                _int_field(payload, channel, 0, 255, label)
+    return payload

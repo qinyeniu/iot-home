@@ -28,6 +28,7 @@ from app.services.rule_dispatch import (
 )
 from app.services.rule_schema import (
     RuleSchemaError,
+    normalize_action_payload,
     normalize_conditions,
 )
 
@@ -207,6 +208,12 @@ def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
                 status_code=422,
                 detail=f"动作 {index} 需要 1-64 字符的 command",
             )
+        try:
+            normalize_action_payload(
+                command, action.get("payload"), index
+            )
+        except RuleSchemaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _response(rule: Rule, published: bool = False, op: Optional[str] = None) -> RuleResponse:

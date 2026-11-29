@@ -126,7 +126,9 @@ iot-home/{gateway_id}/rule_event
     不影响规则执行事件入库。
 - `execution_id` 可反查同一规则执行产生的命令，人工命令该字段为空。
 - 存储表 `rule_executions`，查询接口：
-  - `GET /api/rule-executions?gateway_id=&rule_id=&status=&limit=`
+  - `GET /api/rule-executions?gateway_id=&rule_id=&status=&offset=&limit=`
+    （`status` 仅允许 `dispatched/partial/failed/confirmed`，
+    `limit` 1–500，`offset` ≥0）
   - `GET /api/rule-executions/{execution_id}`
   - `GET /api/rule-executions/{execution_id}/commands`
     （按 `execution_id` 返回关联的 `commands` 审计行）

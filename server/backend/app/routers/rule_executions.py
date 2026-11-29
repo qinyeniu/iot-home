@@ -13,6 +13,10 @@ from app.models.session import get_session
 
 router = APIRouter(prefix="/api/rule-executions", tags=["规则执行"])
 
+EXECUTION_STATUSES = frozenset(
+    {"dispatched", "partial", "failed", "confirmed"}
+)
+
 
 class RuleExecutionResponse(BaseModel):
     execution_id: str
@@ -56,9 +60,15 @@ async def list_rule_executions(
     gateway_id: Optional[str] = Query(None, description="按网关过滤"),
     rule_id: Optional[str] = Query(None, description="按规则过滤"),
     status: Optional[str] = Query(None, description="按状态过滤"),
+    offset: int = Query(0, ge=0, description="跳过条数"),
     limit: int = Query(50, ge=1, le=500, description="返回条数限制"),
     session: AsyncSession = Depends(get_session),
 ):
+    if status is not None and status not in EXECUTION_STATUSES:
+        raise HTTPException(
+            status_code=422,
+            detail="status 必须是 dispatched/partial/failed/confirmed",
+        )
     query = select(RuleExecution)
     if gateway_id:
         query = query.where(RuleExecution.gateway_id == gateway_id)
@@ -68,7 +78,7 @@ async def list_rule_executions(
         query = query.where(RuleExecution.status == status)
     query = query.order_by(
         RuleExecution.received_at.desc(), RuleExecution.id.desc()
-    ).limit(limit)
+    ).offset(offset).limit(limit)
 
     result = await session.execute(query)
     return result.scalars().all()

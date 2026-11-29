@@ -498,6 +498,26 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(resp.json()), 1)
         self.assertEqual(resp.json()[0]["execution_id"], "exec-2")
 
+    async def test_list_offset_and_invalid_status(self):
+        full = (await self.client.get("/api/rule-executions")).json()
+        page = await self.client.get(
+            "/api/rule-executions?limit=1&offset=1"
+        )
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(len(page.json()), 1)
+        self.assertEqual(
+            page.json()[0]["execution_id"], full[1]["execution_id"]
+        )
+
+        resp = await self.client.get("/api/rule-executions?offset=-1")
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+        resp = await self.client.get(
+            "/api/rule-executions?status=unknown"
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("status", resp.json()["detail"])
+
     async def test_get_by_execution_id_and_404(self):
         resp = await self.client.get("/api/rule-executions/exec-1")
         self.assertEqual(resp.status_code, 200)

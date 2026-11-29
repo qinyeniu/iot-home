@@ -753,11 +753,26 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
 
     uint32_t now_ms = pdTICKS_TO_MS(xTaskGetTickCount());
 
+    /* Evaluate higher-priority rules first; equal priority keeps slot order. */
+    uint8_t order[IOT_RULE_MAX_RULES];
+    uint8_t order_count = 0;
     for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
-        iot_rule_entry_t *rule = &s_rules[i];
-        if (!rule->used || !rule->enabled) {
-            continue;
+        if (s_rules[i].used && s_rules[i].enabled) {
+            order[order_count++] = i;
         }
+    }
+    for (uint8_t i = 0; i < order_count; ++i) {
+        for (uint8_t j = (uint8_t)(i + 1); j < order_count; ++j) {
+            if (s_rules[order[j]].priority > s_rules[order[i]].priority) {
+                uint8_t tmp = order[i];
+                order[i] = order[j];
+                order[j] = tmp;
+            }
+        }
+    }
+
+    for (uint8_t slot = 0; slot < order_count; ++slot) {
+        iot_rule_entry_t *rule = &s_rules[order[slot]];
         cJSON *rule_obj = cJSON_Parse(rule->json);
         if (rule_obj == NULL) {
             continue;

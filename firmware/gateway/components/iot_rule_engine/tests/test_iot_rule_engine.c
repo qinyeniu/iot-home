@@ -38,6 +38,8 @@ static uint16_t s_cmd_addr;
 static char s_cmd_name[32];
 static char s_cmd_payload[256];
 static bool s_cmd_payload_null = true;
+static char s_cmd_order[8][16];
+static int s_cmd_order_count;
 
 static iot_rule_metric_snapshot_t s_snapshot;
 static uint16_t s_snapshot_addr;
@@ -59,6 +61,11 @@ static bool capture_command(uint16_t addr, const char *command,
                             const char *payload_json)
 {
     s_cmd_count++;
+    if (s_cmd_order_count < 8) {
+        snprintf(s_cmd_order[s_cmd_order_count], sizeof(s_cmd_order[0]),
+                 "%s", command);
+        s_cmd_order_count++;
+    }
     s_cmd_addr = addr;
     snprintf(s_cmd_name, sizeof(s_cmd_name), "%s", command);
     s_cmd_payload_null = payload_json == NULL;
@@ -86,6 +93,8 @@ static void reset_capture(void)
     s_cmd_name[0] = '\0';
     s_cmd_payload[0] = '\0';
     s_cmd_payload_null = true;
+    memset(s_cmd_order, 0, sizeof(s_cmd_order));
+    s_cmd_order_count = 0;
     memset(&s_snapshot, 0, sizeof(s_snapshot));
     s_snapshot_addr = 0;
     s_snapshot_valid = false;
@@ -120,10 +129,28 @@ static void send_rule(const char *op, const char *rule_id, int version,
     char buffer[1024];
     snprintf(buffer, sizeof(buffer),
              "{\"data\":{\"op\":\"%s\",\"rule\":{\"rule_id\":\"%s\","
-             "\"version\":%d,\"enabled\":%s,\"scope\":\"gateway\","
-             "\"target\":\"gw-001\",\"conditions\":%s,\"actions\":%s}}}",
+             "\"version\":%d,\"enabled\":%s,\"priority\":0,"
+             "\"scope\":\"gateway\",\"target\":\"gw-001\","
+             "\"conditions\":%s,\"actions\":%s}}}",
              op, rule_id, version, enabled ? "true" : "false",
              conditions, actions);
+    iot_rule_engine_handle_rule_set(buffer);
+}
+
+static void send_rule_priority(const char *rule_id, int priority,
+                               const char *command)
+{
+    char actions[160];
+    char buffer[1024];
+    snprintf(actions, sizeof(actions),
+             "[{\"type\":\"command\",\"device\":\"zb-9f70\","
+             "\"command\":\"%s\"}]", command);
+    snprintf(buffer, sizeof(buffer),
+             "{\"data\":{\"op\":\"upsert\",\"rule\":{\"rule_id\":\"%s\","
+             "\"version\":1,\"enabled\":true,\"priority\":%d,"
+             "\"scope\":\"gateway\",\"target\":\"gw-001\","
+             "\"conditions\":%s,\"actions\":%s}}}",
+             rule_id, priority, COND_TEMP_GT30, actions);
     iot_rule_engine_handle_rule_set(buffer);
 }
 
@@ -495,6 +522,21 @@ static void test_device_status_condition(void)
     CHECK(s_cmd_count == 1);
 }
 
+static void test_priority_orders_actions(void)
+{
+    engine_boot();
+    send_rule_priority("rule-low", 10, "off");
+    send_rule_priority("rule-high", 100, "on");
+
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 2);
+    CHECK(s_cmd_order_count == 2);
+    CHECK(strcmp(s_cmd_order[0], "on") == 0);
+    CHECK(strcmp(s_cmd_order[1], "off") == 0);
+}
+
 int main(void)
 {
     test_init_requires_callbacks();
@@ -514,6 +556,7 @@ int main(void)
     test_empty_all_never_matches();
     test_onoff_requires_valid_flag();
     test_device_status_condition();
+    test_priority_orders_actions();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

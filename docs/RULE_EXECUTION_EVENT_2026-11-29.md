@@ -30,7 +30,7 @@ iot-home/{gateway_id}/rule_event
 | `trigger_condition` | object | 否 | 首个匹配条件，见下例 |
 | `actions` | array | 否 | 计划动作（原始规则片段） |
 | `results` | array | 否 | 每个动作的结果 |
-| `status` | string | 是 | `dispatched` / `partial` / `failed` / `confirmed` |
+| `status` | string | 是 | 网关仅可上报 `dispatched` / `partial` / `failed` |
 | `error` | string(255) | 否 | 失败原因 |
 | `gw_uptime_ms` | int | 否 | 网关本地运行时间（ms） |
 
@@ -59,7 +59,7 @@ iot-home/{gateway_id}/rule_event
 - `partial`：部分动作被接受；
 - `failed`：没有任何动作被接受；
 - `confirmed`：云端收到目标设备物理状态并完成匹配后才能写入；
-  网关不会直接上报该状态。
+  网关直接上报 `confirmed` 会被丢弃并告警，不能自证物理完成。
 
 ### 自动确认规则
 
@@ -84,6 +84,9 @@ iot-home/{gateway_id}/rule_event
 - 按 `execution_id` 幂等：重复事件直接忽略；
 - 缺少 `execution_id` / `rule_id`、`status` 非法、数组字段类型错误时
   丢弃并告警；
+- 输入边界：`rule_id` ≤ 80、`trigger_device` ≤ 64、`actions`/`results`
+  最多 32 项且每项必须是对象、`error` 截断到 255 字符；超出直接丢弃
+  事件或截断，避免数据库写入失败和超大载荷；
 - 规则动作在网关本地走 ZCL，不经过云端命令 API。云端收到事件后，
   为每个 `accepted` 明确的 `command` 动作补一条 `commands` 审计行：
   - `source=rule`、`rule_id`、`execution_id` 写入命令行；

@@ -44,9 +44,12 @@ from app.models.database import (
 
 logger = logging.getLogger(__name__)
 
+# 网关只能上报本地执行结果；confirmed 必须由云端物理状态匹配写入，
+# 不能接受网关自报，避免把“已下发”伪装成“已确认”。
 RULE_EXECUTION_STATUSES = frozenset(
-    {"dispatched", "partial", "failed", "confirmed"}
+    {"dispatched", "partial", "failed"}
 )
+RULE_EVENT_MAX_ACTIONS = 32
 
 
 def flatten_radar_metrics(data: dict[str, Any]) -> None:
@@ -943,7 +946,7 @@ class MQTTService:
         ):
             logger.warning("rule_event 缺少 execution_id: %s", gateway_id)
             return
-        if not isinstance(rule_id, str) or not rule_id:
+        if not isinstance(rule_id, str) or not 1 <= len(rule_id) <= 80:
             logger.warning("rule_event 缺少 rule_id: %s", gateway_id)
             return
         if status not in RULE_EXECUTION_STATUSES:
@@ -956,11 +959,19 @@ class MQTTService:
         results = data.get("results")
         snapshot = data.get("trigger_snapshot")
         condition = data.get("trigger_condition")
-        if actions is not None and not isinstance(actions, list):
-            logger.warning("rule_event actions 非数组: %s", execution_id)
+        if actions is not None and (
+            not isinstance(actions, list)
+            or len(actions) > RULE_EVENT_MAX_ACTIONS
+            or any(not isinstance(item, dict) for item in actions)
+        ):
+            logger.warning("rule_event actions 非法: %s", execution_id)
             return
-        if results is not None and not isinstance(results, list):
-            logger.warning("rule_event results 非数组: %s", execution_id)
+        if results is not None and (
+            not isinstance(results, list)
+            or len(results) > RULE_EVENT_MAX_ACTIONS
+            or any(not isinstance(item, dict) for item in results)
+        ):
+            logger.warning("rule_event results 非法: %s", execution_id)
             return
         if snapshot is not None and not isinstance(snapshot, dict):
             logger.warning("rule_event snapshot 非对象: %s", execution_id)
@@ -970,6 +981,23 @@ class MQTTService:
                 "rule_event trigger_condition 非对象: %s", execution_id
             )
             condition = None
+
+        trigger_device = data.get("trigger_device")
+        if trigger_device is not None and (
+            not isinstance(trigger_device, str)
+            or not trigger_device
+            or len(trigger_device) > 64
+        ):
+            logger.warning(
+                "rule_event trigger_device 非法: %s", execution_id
+            )
+            return
+
+        error = data.get("error")
+        if not isinstance(error, str):
+            error = None
+        else:
+            error = error[:255]
 
         version = data.get("rule_version")
         if not isinstance(version, int) or isinstance(version, bool):
@@ -997,13 +1025,13 @@ class MQTTService:
                     gateway_id=gateway_id,
                     rule_id=rule_id,
                     rule_version=version,
-                    trigger_device=data.get("trigger_device"),
+                    trigger_device=trigger_device,
                     trigger_snapshot=snapshot,
                     trigger_condition=condition,
                     actions=actions,
                     results=results,
                     status=status,
-                    error=data.get("error"),
+                    error=error,
                     gw_uptime_ms=uptime,
                     event_ts=ts,
                     received_at=received_at,

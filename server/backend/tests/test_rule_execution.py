@@ -217,6 +217,46 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await self.count(), 0)
 
+    async def test_gateway_cannot_report_confirmed(self):
+        await self.service._handle_rule_event(
+            "gw-001", _event(status="confirmed"), False
+        )
+        self.assertEqual(await self.count(), 0)
+
+    async def test_oversized_rule_id_is_rejected(self):
+        await self.service._handle_rule_event(
+            "gw-001", _event(rule_id="r" * 81), False
+        )
+        self.assertEqual(await self.count(), 0)
+
+    async def test_oversized_trigger_device_is_rejected(self):
+        await self.service._handle_rule_event(
+            "gw-001", _event(trigger_device="zb-" + "f" * 70), False
+        )
+        self.assertEqual(await self.count(), 0)
+
+    async def test_too_many_actions_are_rejected(self):
+        actions = [{"type": "alert"}] * 33
+        await self.service._handle_rule_event(
+            "gw-001", _event(actions=actions, results=[]), False
+        )
+        self.assertEqual(await self.count(), 0)
+
+    async def test_non_object_action_is_rejected(self):
+        await self.service._handle_rule_event(
+            "gw-001", _event(actions=[1], results=[]), False
+        )
+        self.assertEqual(await self.count(), 0)
+
+    async def test_error_is_truncated(self):
+        await self.service._handle_rule_event(
+            "gw-001", _event(status="failed", error="e" * 300), False
+        )
+
+        async with self.factory() as session:
+            row = await session.scalar(select(RuleExecution))
+            self.assertEqual(len(row.error), 255)
+
     async def test_on_off_telemetry_confirms_matching_execution(self):
         async with self.factory() as session:
             session.add(

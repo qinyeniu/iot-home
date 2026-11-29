@@ -1,5 +1,7 @@
+import asyncio
 import unittest
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import (
@@ -9,7 +11,13 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import StaticPool
 
-from app.models.database import Base, Command, Device, Metric
+from app.models.database import (
+    Base,
+    Command,
+    Device,
+    Metric,
+    RuleExecution,
+)
 from app.services import command_timeout
 from app.services.command_ack import (
     _previous_on_off,
@@ -97,6 +105,7 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         sent_at,
         status: str = "sent",
         payload=None,
+        execution_id=None,
     ) -> Command:
         record = Command(
             device_id=DEVICE_ID,
@@ -104,6 +113,7 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
             payload={} if payload is None else payload,
             status=status,
             sent_at=sent_at,
+            execution_id=execution_id,
         )
         self.session.add(record)
         await self.session.commit()
@@ -131,6 +141,28 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
     async def get_command_status(self, command_id: int) -> str:
         result = await self.session.execute(
             select(Command.status).where(Command.id == command_id)
+        )
+        return result.scalar_one()
+
+    async def add_execution(
+        self, execution_id: str, status: str = "dispatched"
+    ) -> None:
+        self.session.add(
+            RuleExecution(
+                execution_id=execution_id,
+                gateway_id="gw-001",
+                rule_id="gw-001-rule-0001",
+                status=status,
+                received_at=self.now - timedelta(seconds=30),
+            )
+        )
+        await self.session.commit()
+
+    async def get_execution(self, execution_id: str) -> RuleExecution:
+        result = await self.session.execute(
+            select(RuleExecution).where(
+                RuleExecution.execution_id == execution_id
+            )
         )
         return result.scalar_one()
 
@@ -359,6 +391,98 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
             await self.get_command_status(command_id), "failed"
         )
 
+    async def test_timeout_fails_linked_rule_execution(self):
+        execution_id = "exec-timeout"
+        await self.add_execution(execution_id)
+        await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=31),
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+
+        changed = await command_timeout.mark_overdue_commands_timeout(
+            self.session, now=self.now
+        )
+
+        self.assertEqual(changed, 1)
+        await self.session.commit()
+        execution = await self.get_execution(execution_id)
+        self.assertEqual(execution.status, "failed")
+        self.assertEqual(
+            execution.error, "physical_confirmation_timeout"
+        )
+
+    async def test_timeout_keeps_execution_with_another_open_command(self):
+        execution_id = "exec-open"
+        await self.add_execution(execution_id)
+        await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=31),
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+        await self.add_command(
+            "buzzer",
+            self.now - timedelta(seconds=5),
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+
+        await command_timeout.mark_overdue_commands_timeout(
+            self.session, now=self.now
+        )
+        await self.session.commit()
+
+        execution = await self.get_execution(execution_id)
+        self.assertEqual(execution.status, "dispatched")
+        self.assertIsNone(execution.error)
+
+    async def test_timeout_keeps_execution_with_acknowledged_command(self):
+        execution_id = "exec-mixed"
+        await self.add_execution(execution_id)
+        await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=31),
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+        await self.add_command(
+            "buzzer",
+            self.now - timedelta(seconds=31),
+            payload={"value": 1},
+            status="acknowledged",
+            execution_id=execution_id,
+        )
+
+        await command_timeout.mark_overdue_commands_timeout(
+            self.session, now=self.now
+        )
+        await self.session.commit()
+
+        execution = await self.get_execution(execution_id)
+        self.assertEqual(execution.status, "dispatched")
+        self.assertIsNone(execution.error)
+
+    async def test_timeout_does_not_downgrade_confirmed_execution(self):
+        execution_id = "exec-already-confirmed"
+        await self.add_execution(execution_id, status="confirmed")
+        await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=31),
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+
+        await command_timeout.mark_overdue_commands_timeout(
+            self.session, now=self.now
+        )
+        await self.session.commit()
+
+        execution = await self.get_execution(execution_id)
+        self.assertEqual(execution.status, "confirmed")
+        self.assertIsNone(execution.error)
+
     async def test_timeout_owned_session_commits(self):
         old_command = await self.add_command(
             "on", self.now - timedelta(seconds=31)
@@ -377,6 +501,52 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             await self.get_command_status(old_id), "failed"
         )
+
+    async def test_timeout_falls_back_to_session_module_factory(self):
+        old_command = await self.add_command(
+            "on", self.now - timedelta(seconds=31)
+        )
+        old_id = old_command.id
+        factory = async_sessionmaker(
+            self.engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+        )
+        old_factory = command_timeout.async_session_factory
+        command_timeout.async_session_factory = None
+        try:
+            with patch("app.models.session.async_session_factory", factory):
+                changed = await command_timeout.mark_overdue_commands_timeout(
+                    now=self.now
+                )
+        finally:
+            command_timeout.async_session_factory = old_factory
+
+        self.assertEqual(changed, 1)
+        self.assertEqual(
+            await self.get_command_status(old_id), "failed"
+        )
+
+    async def test_monitor_logs_error_then_change_and_stops(self):
+        calls = []
+
+        async def fake_timeout():
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("db down")
+            return 1
+
+        async def fake_sleep(_seconds):
+            if len(calls) >= 2:
+                raise asyncio.CancelledError
+
+        with patch.object(
+            command_timeout, "mark_overdue_commands_timeout", fake_timeout
+        ), patch.object(command_timeout.asyncio, "sleep", fake_sleep):
+            with self.assertRaises(asyncio.CancelledError):
+                await command_timeout.command_timeout_monitor()
+
+        self.assertEqual(len(calls), 2)
 
 
 if __name__ == "__main__":

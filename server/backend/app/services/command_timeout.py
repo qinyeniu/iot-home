@@ -5,10 +5,10 @@ import logging
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.config import settings
-from app.models.database import Command
+from app.models.database import Command, RuleExecution
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +17,34 @@ logger = logging.getLogger(__name__)
 
 # 运行时再导入，避免单元测试仅替换工厂也必须安装 MySQL 驱动。
 async_session_factory = None
+
+
+async def _reconcile_rule_executions(
+    session: "AsyncSession", execution_ids: set[str]
+) -> None:
+    """命令全部超时后，把仍悬空的规则执行收敛为 failed。"""
+    for execution_id in execution_ids:
+        execution = await session.scalar(
+            select(RuleExecution).where(
+                RuleExecution.execution_id == execution_id
+            )
+        )
+        if execution is None or execution.status not in (
+            "dispatched",
+            "partial",
+        ):
+            continue
+        result = await session.execute(
+            select(Command.status).where(
+                Command.execution_id == execution_id
+            )
+        )
+        statuses = {status for status in result.scalars() if status}
+        if not statuses or statuses & {"pending", "sent"}:
+            continue
+        if statuses == {"failed"}:
+            execution.status = "failed"
+            execution.error = "physical_confirmation_timeout"
 
 
 async def mark_overdue_commands_timeout(
@@ -37,7 +65,20 @@ async def mark_overdue_commands_timeout(
     )
 
     async def execute_with(active_session: "AsyncSession") -> int:
+        overdue = await active_session.execute(
+            select(Command.execution_id)
+            .where(Command.status == "sent")
+            .where(Command.sent_at.is_not(None))
+            .where(Command.sent_at <= cutoff)
+            .where(Command.execution_id.is_not(None))
+        )
+        execution_ids = {
+            execution_id
+            for execution_id in overdue.scalars()
+            if execution_id
+        }
         result = await active_session.execute(statement)
+        await _reconcile_rule_executions(active_session, execution_ids)
         return result.rowcount or 0
 
     if session is not None:

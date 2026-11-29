@@ -60,6 +60,67 @@ docker compose -f docker-compose-minimal.yml up -d
 
 完整说明见 `docs/MQTT_SECURITY_HARDENING.md`。
 
+## 规则联动迁移（2026-11-29）
+
+本次上线包含 4 个**可重复执行**的增量迁移，顺序不能颠倒：
+
+1. `2026-11-29_command_audit.sql`：命令审计字段；
+2. `2026-11-29_rule_execution.sql`：规则执行审计表；
+3. `2026-11-29_rule_command_link.sql`：命令关联 `execution_id`；
+4. `2026-11-29_rule_trigger_condition.sql`：触发条件列。
+
+在服务器执行（不要 `cat .env`，下面只引用变量）：
+
+```bash
+cd /root/iot-home/server
+set -a; . ./.env; set +a
+
+# 0) 先备份当前数据库
+mkdir -p /root/iot-home/backups
+docker exec iot-mysql sh -c \
+  'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE"' \
+  > "/root/iot-home/backups/mysql-$(date +%Y%m%d-%H%M%S).sql"
+
+# 1) 按顺序执行迁移（任一失败立即停止）
+for f in \
+  2026-11-29_command_audit.sql \
+  2026-11-29_rule_execution.sql \
+  2026-11-29_rule_command_link.sql \
+  2026-11-29_rule_trigger_condition.sql
+do
+  echo ">>> $f"
+  docker exec -i -e MYSQL_PWD="$MYSQL_PASSWORD" iot-mysql \
+    mysql -u"$MYSQL_USER" "$MYSQL_DATABASE" \
+    < "mysql/migrations/$f" || exit 1
+done
+
+# 2) 同步代码后重建后端（本仓库当前分支尚未 push）
+docker compose -f docker-compose-minimal.yml up -d --build backend
+docker compose -f docker-compose-minimal.yml logs --tail=100 backend
+```
+
+验证接口（旧代码在迁移前对 `/api/rule-executions` 返回 404）：
+
+```bash
+curl -fsS http://127.0.0.1:8000/api/health
+curl -fsS "http://127.0.0.1:8000/api/rule-executions?limit=1"
+```
+
+两条都返回 200 后，再做一次无副作用真实联动：
+
+1. 创建规则：`zb-941c` 温度 `> 0` → `zb-9f70` 蜂鸣器
+   `{"value":0}`（关闭蜂鸣器，不产生噪声）；
+2. 等至少一个节点 A 遥测周期（约 30 s）；
+3. 查询 `GET /api/rule-executions?rule_id=<规则ID>`，确认
+   `status=dispatched`、`trigger_condition` 指向温度条件；
+4. 查询 `GET /api/rule-executions/{execution_id}/commands`，
+   确认存在关联 `command` 审计行；
+5. 删除测试规则，确认后续不再新增执行记录。
+
+蜂鸣器没有物理状态回读，只能验证到 `dispatched`；不要把它标记为
+`confirmed`。只有 relay 等有物理状态回报的执行器才允许进入
+`confirmed`。
+
 ## 停止服务
 
 cd /root/iot-home/server

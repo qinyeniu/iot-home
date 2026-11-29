@@ -26,6 +26,7 @@ from app.config import settings
 from app.services.topics import device_command_topic, split_device_id
 from app.services.command_ack import SWITCH_COMMANDS, acknowledge_switch_command
 from app.services.rf_policy import rf_policy_states, SUPPORTED_POWERS
+from app.services.rule_execution_ack import confirm_rule_executions
 from app.services.envelope import parse_envelope, validate_message_id
 from app.models.session import async_session_factory
 from app.models.database import (
@@ -513,6 +514,9 @@ class MQTTService:
             ):
                 await acknowledge_switch_command(
                     session, device_id, on_off, received_at
+                )
+                await confirm_rule_executions(
+                    session, gateway_id, node_id, on_off, received_at
                 )
 
             if message_id is not None:

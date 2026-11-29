@@ -1,7 +1,7 @@
 """规则执行事件：幂等入库与字段校验。"""
 
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 from fastapi import FastAPI
@@ -18,6 +18,7 @@ from app.models.database import Base, RuleExecution
 from app.models.session import get_session
 from app.routers.rule_executions import router as rule_executions_router
 from app.services.mqtt import MQTTService
+from app.services.rule_execution_ack import confirm_rule_executions
 
 
 def _event(**overrides):
@@ -115,6 +116,39 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await self.count(), 0)
 
+    async def test_on_off_telemetry_confirms_matching_execution(self):
+        async with self.factory() as session:
+            session.add(
+                RuleExecution(
+                    execution_id="exec-confirm",
+                    gateway_id="gw-001",
+                    rule_id="gw-001-rule-0001",
+                    status="dispatched",
+                    actions=[
+                        {
+                            "type": "command",
+                            "device": "zb-9f70",
+                            "command": "on",
+                        }
+                    ],
+                    received_at=datetime.now() - timedelta(seconds=3),
+                )
+            )
+            await session.commit()
+
+        await self.service._handle_telemetry(
+            "gw-001", "zb-9f70", {"data": {"on_off": 1}}, False
+        )
+
+        async with self.factory() as session:
+            row = await session.scalar(
+                select(RuleExecution).where(
+                    RuleExecution.execution_id == "exec-confirm"
+                )
+            )
+            self.assertEqual(row.status, "confirmed")
+            self.assertIsNotNone(row.confirmed_at)
+
 
 class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -186,6 +220,101 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
 
         resp = await self.client.get("/api/rule-executions/missing")
         self.assertEqual(resp.status_code, 404)
+
+
+class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.engine = create_async_engine(
+            "sqlite+aiosqlite:///:memory:",
+            poolclass=StaticPool,
+        )
+        async with self.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        self.factory = async_sessionmaker(self.engine, expire_on_commit=False)
+
+    async def asyncTearDown(self):
+        await self.engine.dispose()
+
+    async def add_execution(
+        self,
+        device: str = "zb-9f70",
+        command: str = "on",
+        age_seconds: int = 5,
+        status: str = "dispatched",
+    ) -> int:
+        async with self.factory() as session:
+            row = RuleExecution(
+                execution_id=f"exec-{device}-{command}-{age_seconds}-{status}",
+                gateway_id="gw-001",
+                rule_id="gw-001-rule-0001",
+                status=status,
+                actions=[
+                    {
+                        "type": "command",
+                        "device": device,
+                        "command": command,
+                    }
+                ],
+                received_at=datetime.now() - timedelta(seconds=age_seconds),
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return row.id
+
+    async def test_matching_state_confirms_execution(self):
+        execution_id = await self.add_execution()
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNotNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "confirmed")
+            self.assertIsNotNone(row.confirmed_at)
+
+    async def test_mismatched_state_does_not_confirm(self):
+        execution_id = await self.add_execution(command="off")
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
+            self.assertIsNone(row.confirmed_at)
+
+    async def test_old_execution_is_not_confirmed(self):
+        execution_id = await self.add_execution(age_seconds=600)
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
+
+    async def test_other_device_state_does_not_confirm(self):
+        execution_id = await self.add_execution(device="zb-941c")
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
 
 
 if __name__ == "__main__":

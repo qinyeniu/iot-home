@@ -60,8 +60,8 @@ def _firmware_rule_json(rule: dict[str, Any]) -> bytes:
     ).encode("utf-8")
 
 
-def build_rule_set_payload(op: str, rule: dict[str, Any]) -> bytes:
-    """构建统一信封的 rule_set 消息（rule 仅含固件必需字段）。"""
+def validate_rule_fits_firmware(rule: dict[str, Any]) -> int:
+    """校验规则裁剪后的 JSON 不超过固件缓冲区，返回字节数。"""
     firmware_rule = _firmware_rule_json(rule)
     if len(firmware_rule) > FIRMWARE_RULE_MAX_JSON_LEN:
         raise ValueError(
@@ -72,6 +72,12 @@ def build_rule_set_payload(op: str, rule: dict[str, Any]) -> bytes:
                 rule.get("rule_id", "?"),
             )
         )
+    return len(firmware_rule)
+
+
+def build_rule_set_payload(op: str, rule: dict[str, Any]) -> bytes:
+    """构建统一信封的 rule_set 消息（rule 仅含固件必需字段）。"""
+    validate_rule_fits_firmware(rule)
 
     envelope = {
         "proto": "1.0",

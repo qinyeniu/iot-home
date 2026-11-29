@@ -319,6 +319,23 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
                         status="failed",
                         received_at=datetime.now(),
                     ),
+                    Command(
+                        device_id="gw-001-zb-9f70",
+                        command="on",
+                        status="sent",
+                        source="rule",
+                        rule_id="gw-001-rule-0001",
+                        execution_id="exec-1",
+                        sent_at=datetime.now(),
+                    ),
+                    Command(
+                        device_id="gw-002-zb-941c",
+                        command="off",
+                        status="failed",
+                        source="rule",
+                        rule_id="gw-002-rule-0001",
+                        execution_id="exec-2",
+                    ),
                 ]
             )
             await session.commit()
@@ -364,6 +381,21 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
         )
 
         resp = await self.client.get("/api/rule-executions/missing")
+        self.assertEqual(resp.status_code, 404)
+
+    async def test_list_commands_for_execution(self):
+        resp = await self.client.get(
+            "/api/rule-executions/exec-1/commands"
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(len(data), 1)
+        self.assertEqual(data[0]["execution_id"], "exec-1")
+        self.assertEqual(data[0]["command"], "on")
+
+        resp = await self.client.get(
+            "/api/rule-executions/missing/commands"
+        )
         self.assertEqual(resp.status_code, 404)
 
 

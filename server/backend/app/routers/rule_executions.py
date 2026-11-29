@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.database import RuleExecution
+from app.models.database import Command, RuleExecution
 from app.models.session import get_session
 
 router = APIRouter(prefix="/api/rule-executions", tags=["规则执行"])
@@ -29,6 +29,23 @@ class RuleExecutionResponse(BaseModel):
     gw_uptime_ms: Optional[int] = None
     event_ts: Optional[datetime] = None
     received_at: datetime
+    confirmed_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RuleCommandResponse(BaseModel):
+    id: int
+    device_id: str
+    command: str
+    status: str
+    source: str
+    rule_id: Optional[str] = None
+    execution_id: Optional[str] = None
+    error: Optional[str] = None
+    sent_at: Optional[datetime] = None
+    accepted_at: Optional[datetime] = None
+    acknowledged_at: Optional[datetime] = None
     confirmed_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
@@ -71,3 +88,28 @@ async def get_rule_execution(
     if execution is None:
         raise HTTPException(status_code=404, detail="规则执行记录不存在")
     return execution
+
+
+@router.get(
+    "/{execution_id}/commands",
+    response_model=List[RuleCommandResponse],
+)
+async def list_execution_commands(
+    execution_id: str,
+    session: AsyncSession = Depends(get_session),
+):
+    """列出同一次规则执行产生的命令审计行。"""
+    exists = await session.scalar(
+        select(RuleExecution.id).where(
+            RuleExecution.execution_id == execution_id
+        )
+    )
+    if exists is None:
+        raise HTTPException(status_code=404, detail="规则执行记录不存在")
+
+    result = await session.execute(
+        select(Command)
+        .where(Command.execution_id == execution_id)
+        .order_by(Command.id)
+    )
+    return result.scalars().all()

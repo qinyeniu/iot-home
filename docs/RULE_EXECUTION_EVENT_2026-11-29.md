@@ -101,6 +101,8 @@ iot-home/{gateway_id}/rule_event
 - 存储表 `rule_executions`，查询接口：
   - `GET /api/rule-executions?gateway_id=&rule_id=&status=&limit=`
   - `GET /api/rule-executions/{execution_id}`
+  - `GET /api/rule-executions/{execution_id}/commands`
+    （按 `execution_id` 返回关联的 `commands` 审计行）
 
 ## 迁移
 

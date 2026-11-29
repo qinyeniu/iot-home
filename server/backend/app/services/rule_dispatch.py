@@ -31,8 +31,48 @@ def _new_message_id() -> str:
     return f"cloud-{datetime.now().strftime('%Y%m%d')}-{uuid.uuid4().hex[:12]}"
 
 
+# 固件 iot_rule_engine 的 JSON 缓冲区上限（IOT_RULE_MAX_JSON_LEN=512）。
+# 下发时只保留固件解析必需字段，去掉 created_at/updated_at/name 等冗余字段，
+# 避免 rule 对象序列化后超过 512 字节导致固件解析失败。
+FIRMWARE_RULE_MAX_JSON_LEN = 512
+
+FIRMWARE_RULE_FIELDS = (
+    "rule_id",
+    "version",
+    "enabled",
+    "priority",
+    "scope",
+    "target",
+    "conditions",
+    "actions",
+)
+
+
+def _firmware_rule(rule: dict[str, Any]) -> dict[str, Any]:
+    """从完整规则对象提取固件所需字段，确保 JSON 长度在固件缓冲区上限内。"""
+    return {k: rule[k] for k in FIRMWARE_RULE_FIELDS if k in rule}
+
+
+def _firmware_rule_json(rule: dict[str, Any]) -> bytes:
+    """按固件 ``cJSON_PrintUnformatted`` 的口径序列化裁剪后的规则。"""
+    return json.dumps(
+        _firmware_rule(rule), ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+
+
 def build_rule_set_payload(op: str, rule: dict[str, Any]) -> bytes:
-    """构建统一信封的 rule_set 消息。"""
+    """构建统一信封的 rule_set 消息（rule 仅含固件必需字段）。"""
+    firmware_rule = _firmware_rule_json(rule)
+    if len(firmware_rule) > FIRMWARE_RULE_MAX_JSON_LEN:
+        raise ValueError(
+            "rule JSON %d B exceeds firmware limit %d B (rule_id=%s)"
+            % (
+                len(firmware_rule),
+                FIRMWARE_RULE_MAX_JSON_LEN,
+                rule.get("rule_id", "?"),
+            )
+        )
+
     envelope = {
         "proto": "1.0",
         "message_id": _new_message_id(),
@@ -40,7 +80,7 @@ def build_rule_set_payload(op: str, rule: dict[str, Any]) -> bytes:
         "ts": datetime.now().isoformat(),
         "data": {
             "op": op,
-            "rule": rule,
+            "rule": _firmware_rule(rule),
         },
     }
     return json.dumps(envelope, ensure_ascii=False, default=str).encode("utf-8")
@@ -70,7 +110,12 @@ async def publish_rule_set(
         logger.error("MQTT 客户端未连接，规则未下发: %s", gateway_id)
         return False
 
-    payload = build_rule_set_payload(op, rule)
+    try:
+        payload = build_rule_set_payload(op, rule)
+    except ValueError as exc:
+        logger.error("规则未下发: %s op=%s: %s", gateway_id, op, exc)
+        return False
+
     try:
         await client.publish(topic, payload, qos=1, retain=True)
         logger.info("规则已下发: %s op=%s rule=%s -> %s",
@@ -80,3 +125,4 @@ async def publish_rule_set(
         logger.exception("规则下发失败: %s op=%s rule=%s",
                          gateway_id, op, rule.get("rule_id", "?"))
         return False
+

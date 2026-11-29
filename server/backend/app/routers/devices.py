@@ -63,10 +63,16 @@ class CommandResponse(BaseModel):
     device_id: str
     command: str
     payload: Optional[dict]
+    request_id: Optional[str] = None
+    source: str = "api"
+    rule_id: Optional[str] = None
+    error: Optional[str] = None
     status: str
     created_at: datetime
     sent_at: Optional[datetime]
     acknowledged_at: Optional[datetime]
+    accepted_at: Optional[datetime] = None
+    confirmed_at: Optional[datetime] = None
 
 
 class RFPolicyRequest(BaseModel):
@@ -320,6 +326,8 @@ async def _request_rf_policy(
             command=command_name,
             payload=payload,
             status="pending",
+            request_id=request_id,
+            source="manual",
         )
         session.add(command)
         await session.flush()
@@ -342,6 +350,9 @@ async def _request_rf_policy(
                     command=command_name,
                     payload=payload,
                     status="failed",
+                    request_id=request_id,
+                    source="manual",
+                    error="mqtt_publish_failed",
                 )
                 session.add(failed)
                 await session.commit()
@@ -366,6 +377,7 @@ async def _request_rf_policy(
             assert command is not None
             command.status = "acknowledged"
             command.acknowledged_at = datetime.now()
+            command.confirmed_at = command.acknowledged_at
             await session.commit()
 
         return confirmed
@@ -387,6 +399,7 @@ async def send_command(
         raise HTTPException(status_code=404, detail="设备不存在")
     
     is_switch_command = request.command in SWITCH_COMMANDS
+    request_id = new_request_id()
     if is_switch_command:
         # 必须先锁设备行，再插入命令，避免并发请求形成 InnoDB 死锁。
         await session.execute(
@@ -400,7 +413,9 @@ async def send_command(
         device_id=device_id,
         command=request.command,
         payload=request.payload,
-        status="pending"
+        status="pending",
+        request_id=request_id,
+        source="manual",
     )
     session.add(command)
     await session.flush()
@@ -412,7 +427,7 @@ async def send_command(
 
     # 通过 MQTT 发送命令
     success = await mqtt_service.publish_command(
-        device_id, request.command, request.payload
+        device_id, request.command, request.payload, request_id=request_id
     )
 
     if success:
@@ -428,7 +443,10 @@ async def send_command(
             device_id=device_id,
             command=request.command,
             payload=request.payload,
-            status="failed"
+            status="failed",
+            request_id=request_id,
+            source="manual",
+            error="mqtt_publish_failed",
         )
         session.add(failed_command)
         await session.commit()
@@ -440,10 +458,16 @@ async def send_command(
         device_id=command.device_id,
         command=command.command,
         payload=command.payload,
+        request_id=command.request_id,
+        source=command.source,
+        rule_id=command.rule_id,
+        error=command.error,
         status=command.status,
         created_at=command.created_at,
         sent_at=command.sent_at,
         acknowledged_at=command.acknowledged_at,
+        accepted_at=command.accepted_at,
+        confirmed_at=command.confirmed_at,
     )
 
 

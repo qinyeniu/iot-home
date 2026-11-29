@@ -46,13 +46,20 @@ CREATE TABLE IF NOT EXISTS commands (
   device_id VARCHAR(64) NOT NULL COMMENT '目标设备ID',
   command VARCHAR(64) NOT NULL COMMENT '命令名称',
   payload JSON DEFAULT NULL COMMENT '命令参数（JSON格式）',
+  request_id VARCHAR(80) DEFAULT NULL COMMENT '端到端请求ID',
+  source VARCHAR(16) NOT NULL DEFAULT 'api' COMMENT '命令来源：manual/rule',
+  rule_id VARCHAR(80) DEFAULT NULL COMMENT '触发规则ID',
+  error VARCHAR(255) DEFAULT NULL COMMENT '失败原因',
   status ENUM('pending', 'sent', 'acknowledged', 'failed', 'superseded', 'timeout') DEFAULT 'pending' COMMENT '命令状态',
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   sent_at DATETIME DEFAULT NULL COMMENT '发送时间',
+  accepted_at DATETIME DEFAULT NULL COMMENT '网关接受命令时间（cmd_ack）',
   acknowledged_at DATETIME DEFAULT NULL COMMENT '确认时间',
+  confirmed_at DATETIME DEFAULT NULL COMMENT '物理状态确认时间',
   INDEX idx_device_status (device_id, status),
   INDEX idx_created_at (created_at),
   INDEX idx_command_outbox (device_id, status, sent_at, id),
+  INDEX idx_command_request (request_id),
   FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='设备命令表';
 

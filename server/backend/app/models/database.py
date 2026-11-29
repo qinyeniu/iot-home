@@ -63,15 +63,22 @@ class Command(Base):
     device_id = Column(String(64), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False, comment="目标设备ID")
     command = Column(String(64), nullable=False, comment="命令名称")
     payload = Column(JSON, nullable=True, comment="命令参数")
+    request_id = Column(String(80), nullable=True, comment="端到端请求ID")
+    source = Column(String(16), nullable=False, default="api", comment="命令来源：manual/rule")
+    rule_id = Column(String(80), nullable=True, comment="触发规则ID")
+    error = Column(String(255), nullable=True, comment="失败原因")
     status = Column(Enum("pending", "sent", "acknowledged", "failed", "superseded", "timeout"), default="pending", comment="命令状态")
     created_at = Column(DateTime, default=func.now(), comment="创建时间")
     sent_at = Column(DateTime, nullable=True, comment="发送时间")
+    accepted_at = Column(DateTime, nullable=True, comment="网关接受命令时间（cmd_ack）")
     acknowledged_at = Column(DateTime, nullable=True, comment="确认时间")
+    confirmed_at = Column(DateTime, nullable=True, comment="物理状态确认时间")
     
     __table_args__ = (
         Index("idx_device_status", "device_id", "status"),
         Index("idx_created_at", "created_at"),
         Index("idx_command_outbox", "device_id", "status", "sent_at", "id"),
+        Index("idx_command_request", "request_id"),
         {"comment": "设备命令表"}
     )
 

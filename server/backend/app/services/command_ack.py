@@ -127,6 +127,7 @@ async def acknowledge_switch_command(
         .values(
             status="acknowledged",
             acknowledged_at=observed_at,
+            confirmed_at=observed_at,
         )
     )
     if update_result.rowcount != 1:
@@ -134,4 +135,5 @@ async def acknowledge_switch_command(
 
     command.status = "acknowledged"
     command.acknowledged_at = observed_at
+    command.confirmed_at = observed_at
     return command

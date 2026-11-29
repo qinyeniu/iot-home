@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.services.topics import device_command_topic, split_device_id
-from app.services.command_ack import acknowledge_switch_command
+from app.services.command_ack import SWITCH_COMMANDS, acknowledge_switch_command
 from app.services.rf_policy import rf_policy_states, SUPPORTED_POWERS
 from app.services.envelope import parse_envelope, validate_message_id
 from app.models.session import async_session_factory
@@ -700,44 +700,46 @@ class MQTTService:
             logger.warning("cmd_ack 缺少 status: %s/%s", gateway_id, node_id)
             return
 
-        from sqlalchemy import select, update
+        from sqlalchemy import select
         from app.models.database import Command
 
         device_id = f"{gateway_id}-{node_id}"
-        # 云端命令表暂未持久化 request_id 列，回执以 device_id + sent 窗口
-        # 关联最近一条未完成命令；开关命令走状态确认，其余命令按 status 覆盖。
+        accepted_at = datetime.now()
         async with async_session_factory() as session:
-            command = await acknowledge_switch_command(
-                session,
-                device_id,
-                1 if status in ("success", "acknowledged") else 0,
-                datetime.now(),
-            )
-            if command is None:
-                result = await session.execute(
-                    update(Command)
-                    .where(
-                        Command.device_id == device_id,
-                        Command.status == "sent",
-                    )
-                    .values(
-                        status={
-                            "success": "acknowledged",
-                            "failed": "failed",
-                            "timeout": "timeout",
-                            "unsupported": "failed",
-                            "node_offline": "failed",
-                        }.get(status, "sent"),
-                        acknowledged_at=datetime.now(),
-                    )
+            result = await session.execute(
+                select(Command)
+                .where(
+                    Command.request_id == request_id,
+                    Command.device_id == device_id,
+                    Command.status.in_(("pending", "sent")),
                 )
-                if result.rowcount:
-                    logger.info("命令回执已更新: %s -> %s", request_id, status)
-                else:
-                    logger.info("cmd_ack 无匹配命令: request_id=%s status=%s",
-                                request_id, status)
+                .order_by(Command.id.desc())
+                .limit(1)
+            )
+            command = result.scalar_one_or_none()
+            if command is None:
+                logger.info(
+                    "cmd_ack 无匹配命令: request_id=%s status=%s device=%s",
+                    request_id, status, device_id,
+                )
+                return
+
+            # cmd_ack 只证明“网关已接受”。开关命令必须等 on_off 物理状态
+            # 回报才能置 acknowledged；其余命令没有物理反馈，接受即记录。
+            command.accepted_at = accepted_at
+            if status in ("success", "acknowledged"):
+                if command.command not in SWITCH_COMMANDS:
+                    command.status = "acknowledged"
+                    command.acknowledged_at = accepted_at
             else:
-                logger.info("命令回执已更新: %s -> %s", request_id, status)
+                detail = data.get("detail")
+                command.error = str(detail or status)[:255]
+                command.status = "timeout" if status == "timeout" else "failed"
+            await session.commit()
+            logger.info(
+                "命令回执已记录: %s -> %s (%s, status=%s)",
+                request_id, status, command.command, command.status,
+            )
 
     async def _handle_alert(
         self,

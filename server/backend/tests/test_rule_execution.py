@@ -386,20 +386,23 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
         command: str = "on",
         age_seconds: int = 5,
         status: str = "dispatched",
+        actions: list[dict] | None = None,
     ) -> int:
+        if actions is None:
+            actions = [
+                {
+                    "type": "command",
+                    "device": device,
+                    "command": command,
+                }
+            ]
         async with self.factory() as session:
             row = RuleExecution(
                 execution_id=f"exec-{device}-{command}-{age_seconds}-{status}",
                 gateway_id="gw-001",
                 rule_id="gw-001-rule-0001",
                 status=status,
-                actions=[
-                    {
-                        "type": "command",
-                        "device": device,
-                        "command": command,
-                    }
-                ],
+                actions=actions,
                 received_at=datetime.now() - timedelta(seconds=age_seconds),
             )
             session.add(row)
@@ -513,6 +516,55 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(confirmed)
             row = await session.get(RuleExecution, execution_id)
             self.assertEqual(row.status, "dispatched")
+
+    async def test_multi_command_execution_is_not_partially_confirmed(self):
+        execution_id = await self.add_execution(
+            actions=[
+                {
+                    "type": "command",
+                    "device": "zb-9f70",
+                    "command": "on",
+                },
+                {
+                    "type": "command",
+                    "device": "zb-941c",
+                    "command": "on",
+                },
+            ]
+        )
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
+            self.assertIsNone(row.confirmed_at)
+
+    async def test_single_command_with_alert_can_be_confirmed(self):
+        execution_id = await self.add_execution(
+            actions=[
+                {
+                    "type": "command",
+                    "device": "zb-9f70",
+                    "command": "on",
+                },
+                {"type": "alert", "level": "warn"},
+            ]
+        )
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNotNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "confirmed")
 
 
 if __name__ == "__main__":

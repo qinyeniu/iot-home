@@ -67,7 +67,9 @@ iot-home/{gateway_id}/rule_event
 `status=dispatched/partial` 的规则执行，要求：
 
 - `gateway_id` 相同；
-- 至少一个 `command` 动作的 `device` 等于上报节点；
+- 该执行必须恰好包含 **一个** `command` 动作；多命令动作无法由
+  单节点的一次状态证明整条执行完成，保持 `dispatched/partial`；
+- 该 `command` 动作的 `device` 等于上报节点；
 - 动作为 `on` 且状态为 1，或 `off` 且状态为 0。
 
 只确认**最新一条**匹配执行，`toggle` 因无法仅凭最终状态推断期望值，

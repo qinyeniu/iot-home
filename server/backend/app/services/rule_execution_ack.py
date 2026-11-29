@@ -148,33 +148,38 @@ async def confirm_rule_executions(
         actions = execution.actions
         if not isinstance(actions, list):
             continue
-        for action in actions:
-            if not isinstance(action, dict):
-                continue
-            if action.get("type") != "command":
-                continue
-            if action.get("device") != node_id:
-                continue
-            if CONFIRMABLE_COMMANDS.get(action.get("command")) != observed_state:
-                continue
+        command_actions = [
+            action
+            for action in actions
+            if isinstance(action, dict)
+            and action.get("type", "command") == "command"
+        ]
+        # 多个命令动作无法由单个节点的一次状态证明整条执行完成。
+        if len(command_actions) != 1:
+            continue
+        action = command_actions[0]
+        if action.get("device") != node_id:
+            continue
+        if CONFIRMABLE_COMMANDS.get(action.get("command")) != observed_state:
+            continue
 
-            await session.execute(
-                update(Command)
-                .where(
-                    Command.execution_id == execution.execution_id,
-                    Command.device_id == f"{gateway_id}-{node_id}",
-                    Command.command == action.get("command"),
-                    Command.status.in_(("sent", "acknowledged")),
-                )
-                .values(
-                    status="acknowledged",
-                    acknowledged_at=observed_at,
-                    confirmed_at=observed_at,
-                )
+        await session.execute(
+            update(Command)
+            .where(
+                Command.execution_id == execution.execution_id,
+                Command.device_id == f"{gateway_id}-{node_id}",
+                Command.command == action.get("command"),
+                Command.status.in_(("sent", "acknowledged")),
             )
-            execution.status = "confirmed"
-            execution.confirmed_at = observed_at
-            await session.flush()
-            return execution
+            .values(
+                status="acknowledged",
+                acknowledged_at=observed_at,
+                confirmed_at=observed_at,
+            )
+        )
+        execution.status = "confirmed"
+        execution.confirmed_at = observed_at
+        await session.flush()
+        return execution
 
     return None

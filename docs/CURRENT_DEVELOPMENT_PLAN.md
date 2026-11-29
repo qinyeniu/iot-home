@@ -5,6 +5,19 @@
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
 
+## 2026-11-30 增补（优先于下文）
+
+- 规则继电器物理确认闭环已完成：`relay` 纳入云端开关命令，
+  规则动作先 `sent`，节点 B `on_off` 回报后
+  `RuleExecution=confirmed`、关联命令 `acknowledged`。
+- 真机证据：`gw-001-rule-0014` → `rexec-48806094-2464`，
+  动作 `zb-9f70 relay {"value":1}`，07:42:58 confirmed；
+  命令 `id=32` 带 `payload` 和 `confirmed_at`；继电器已复位 OFF。
+- 后端全量 **235 passed / 3 skipped / 53 subtests**；
+  `command_ack` 行 95.4%/分支 90.6%，其余两个规则模块 100%/100%。
+- 下一步不再扩确认范围：风扇/WS2812/蜂鸣器无物理回读，
+  只能记 `dispatched/partial/failed`。
+
 ## 2026-11-29 最新状态（优先于下文 2026-11-14 计划）
 
 **M5 底层驱动成熟度已收口**：复评 **96/100**，P0/P1 清零，达到计划

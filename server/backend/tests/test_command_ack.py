@@ -32,6 +32,37 @@ class CommandAckLogicTests(unittest.TestCase):
         self.assertIsNone(expected_switch_state("toggle", None))
         self.assertIsNone(expected_switch_state("unsupported", 0))
 
+    def test_relay_expected_state_uses_payload(self):
+        self.assertEqual(
+            expected_switch_state("relay", None, {"value": 1}), 1
+        )
+        self.assertEqual(
+            expected_switch_state("relay", None, {"value": 0}), 0
+        )
+        self.assertEqual(
+            expected_switch_state("relay", None, {"state": "on"}), 1
+        )
+        self.assertEqual(
+            expected_switch_state("relay", None, {"state": "off"}), 0
+        )
+        # 与固件一致：value 合法时优先于 state。
+        self.assertEqual(
+            expected_switch_state(
+                "relay", None, {"value": 1, "state": "off"}
+            ),
+            1,
+        )
+        self.assertIsNone(expected_switch_state("relay", None, {}))
+        self.assertIsNone(
+            expected_switch_state("relay", None, {"value": 2})
+        )
+        self.assertIsNone(
+            expected_switch_state("relay", None, {"value": True})
+        )
+        self.assertIsNone(
+            expected_switch_state("relay", None, {"state": "maybe"})
+        )
+
 
 class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -65,11 +96,12 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         command: str,
         sent_at,
         status: str = "sent",
+        payload=None,
     ) -> Command:
         record = Command(
             device_id=DEVICE_ID,
             command=command,
-            payload={},
+            payload={} if payload is None else payload,
             status=status,
             sent_at=sent_at,
         )
@@ -116,6 +148,37 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_do_not_acknowledge_when_state_mismatches(self):
         command = await self.add_command("off", self.now - timedelta(seconds=1))
+
+        acknowledged = await acknowledge_switch_command(
+            self.session, DEVICE_ID, 1, self.now
+        )
+
+        self.assertIsNone(acknowledged)
+        self.assertEqual(await self.get_command_status(command.id), "sent")
+
+    async def test_acknowledge_relay_command_from_payload(self):
+        command = await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=1),
+            payload={"value": 1},
+        )
+
+        acknowledged = await acknowledge_switch_command(
+            self.session, DEVICE_ID, 1, self.now
+        )
+
+        self.assertIsNotNone(acknowledged)
+        self.assertEqual(
+            await self.get_command_status(command.id), "acknowledged"
+        )
+        self.assertIsNotNone(acknowledged.confirmed_at)
+
+    async def test_relay_mismatch_is_not_acknowledged(self):
+        command = await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=1),
+            payload={"value": 0},
+        )
 
         acknowledged = await acknowledge_switch_command(
             self.session, DEVICE_ID, 1, self.now

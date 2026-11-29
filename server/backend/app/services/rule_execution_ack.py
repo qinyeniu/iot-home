@@ -7,9 +7,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import Command, Device, RuleExecution
-from app.services.command_ack import SWITCH_COMMANDS
+from app.services.command_ack import SWITCH_COMMANDS, expected_switch_state
 
-CONFIRMABLE_COMMANDS = {"on": 1, "off": 0}
 RULE_CONFIRM_WINDOW_SECONDS = 60
 
 
@@ -160,7 +159,10 @@ async def confirm_rule_executions(
         action = command_actions[0]
         if action.get("device") != node_id:
             continue
-        if CONFIRMABLE_COMMANDS.get(action.get("command")) != observed_state:
+        expected_state = expected_switch_state(
+            action.get("command"), None, action.get("payload")
+        )
+        if expected_state is None or expected_state != observed_state:
             continue
 
         await session.execute(

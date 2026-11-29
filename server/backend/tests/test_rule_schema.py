@@ -201,13 +201,11 @@ class NormalizeActionPayloadTests(unittest.TestCase):
         with self.assertRaises(RuleSchemaError):
             normalize_action_payload("relay", {"state": "maybe"})
 
-    def test_relay_falls_back_to_valid_state(self):
-        self.assertEqual(
+    def test_relay_rejects_invalid_value_even_with_state(self):
+        with self.assertRaises(RuleSchemaError):
             normalize_action_payload(
                 "relay", {"value": 2, "state": "on"}
-            ),
-            {"value": 2, "state": "on"},
-        )
+            )
 
     def test_buzzer_requires_zero_or_one(self):
         self.assertEqual(

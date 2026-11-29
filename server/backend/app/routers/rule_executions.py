@@ -42,6 +42,7 @@ class RuleCommandResponse(BaseModel):
     id: int
     device_id: str
     command: str
+    payload: Optional[dict[str, Any]] = None
     status: str
     source: str
     rule_id: Optional[str] = None

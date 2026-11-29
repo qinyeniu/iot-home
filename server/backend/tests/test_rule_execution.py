@@ -293,6 +293,74 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(row.status, "confirmed")
             self.assertIsNotNone(row.confirmed_at)
 
+    async def test_relay_telemetry_confirms_matching_execution(self):
+        async with self.factory() as session:
+            session.add(
+                RuleExecution(
+                    execution_id="exec-relay-confirm",
+                    gateway_id="gw-001",
+                    rule_id="gw-001-rule-0001",
+                    status="dispatched",
+                    actions=[
+                        {
+                            "type": "command",
+                            "device": "zb-9f70",
+                            "command": "relay",
+                            "payload": {"value": 1},
+                        }
+                    ],
+                    received_at=datetime.now() - timedelta(seconds=3),
+                )
+            )
+            await session.commit()
+
+        await self.service._handle_telemetry(
+            "gw-001", "zb-9f70", {"data": {"on_off": 1}}, False
+        )
+
+        async with self.factory() as session:
+            row = await session.scalar(
+                select(RuleExecution).where(
+                    RuleExecution.execution_id == "exec-relay-confirm"
+                )
+            )
+            self.assertEqual(row.status, "confirmed")
+            self.assertIsNotNone(row.confirmed_at)
+
+    async def test_relay_value_mismatch_is_not_confirmed(self):
+        async with self.factory() as session:
+            session.add(
+                RuleExecution(
+                    execution_id="exec-relay-mismatch",
+                    gateway_id="gw-001",
+                    rule_id="gw-001-rule-0001",
+                    status="dispatched",
+                    actions=[
+                        {
+                            "type": "command",
+                            "device": "zb-9f70",
+                            "command": "relay",
+                            "payload": {"value": 0},
+                        }
+                    ],
+                    received_at=datetime.now() - timedelta(seconds=3),
+                )
+            )
+            await session.commit()
+
+        await self.service._handle_telemetry(
+            "gw-001", "zb-9f70", {"data": {"on_off": 1}}, False
+        )
+
+        async with self.factory() as session:
+            row = await session.scalar(
+                select(RuleExecution).where(
+                    RuleExecution.execution_id == "exec-relay-mismatch"
+                )
+            )
+            self.assertEqual(row.status, "dispatched")
+            self.assertIsNone(row.confirmed_at)
+
 
 class RecordRuleActionCommandTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -416,6 +484,20 @@ class RecordRuleActionCommandTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(rows[0].acknowledged_at)
         self.assertIsNone(rows[0].payload)
 
+    async def test_relay_action_waits_for_physical_confirmation(self):
+        await self.add_device()
+        action = {
+            "type": "command",
+            "device": "zb-9f70",
+            "command": "relay",
+            "payload": {"value": 1},
+        }
+        rows = await self.record([action], [{"accepted": True}])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].status, "sent")
+        self.assertIsNone(rows[0].acknowledged_at)
+        self.assertEqual(rows[0].payload, {"value": 1})
+
 
 class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -448,6 +530,7 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
                     Command(
                         device_id="gw-001-zb-9f70",
                         command="on",
+                        payload={"value": 1},
                         status="sent",
                         source="rule",
                         rule_id="gw-001-rule-0001",
@@ -538,6 +621,7 @@ class RuleExecutionApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(data), 1)
         self.assertEqual(data[0]["execution_id"], "exec-1")
         self.assertEqual(data[0]["command"], "on")
+        self.assertEqual(data[0]["payload"], {"value": 1})
 
         resp = await self.client.get(
             "/api/rule-executions/missing/commands"

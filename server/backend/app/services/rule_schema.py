@@ -182,9 +182,13 @@ def normalize_action_payload(
 
     label = f"动作 {index}（{command}）"
     if command == "relay":
-        value = payload.get("value")
-        if _is_int(value) and value in (0, 1):
-            return payload
+        if "value" in payload:
+            value = payload.get("value")
+            if _is_int(value) and value in (0, 1):
+                return payload
+            raise RuleSchemaError(
+                f"{label} 的 value 必须是 0 或 1，不能回退到 state"
+            )
         state = payload.get("state")
         if state in ("on", "off"):
             return payload

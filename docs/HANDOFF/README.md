@@ -35,6 +35,10 @@ agent 上下文压缩后必然丢失部分记忆，对话记忆不可靠；**本
 量产/低功耗验收前需要另行评审“省电与 USB 共存”方案，不要直接沿用本开关。
 
 ## 入口索引（最新在上）
+- [_2026-11-30.md](_2026-11-30.md) — 规则继电器物理确认闭环：
+  云端 `relay` 纳入开关命令，`RuleExecution` 等节点 B
+  `on_off` 回报后 confirmed；命令审计补 `payload`。
+  真机 `rexec-48806094-2464` 全链路 PASS，继电器已复位。
 - [_2026-11-29.md](_2026-11-29.md) — 8 h 复测 FAIL 根因确认并修复：
   `zb-fwd` 直接调用 `esp_mqtt_client_publish()`，esp-mqtt `api_lock`
   为 `portMAX_DELAY`，网络重连时卡死超 5 s 触发 `task_wdt`。

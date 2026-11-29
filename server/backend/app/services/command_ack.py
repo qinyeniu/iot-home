@@ -9,10 +9,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.database import Command, Metric
 
-SWITCH_COMMANDS = ("on", "off", "toggle")
+SWITCH_COMMANDS = ("on", "off", "toggle", "relay")
 
 
-def expected_switch_state(command: str, previous_state: Optional[int]) -> Optional[int]:
+def _relay_state(payload: object) -> Optional[int]:
+    """从 relay payload 推导目标状态，规则与固件编码保持一致。"""
+    if not isinstance(payload, dict):
+        return None
+    if "value" in payload:
+        value = payload.get("value")
+        if isinstance(value, bool) or not isinstance(value, int):
+            return None
+        return value if value in (0, 1) else None
+    state = payload.get("state")
+    if state == "on":
+        return 1
+    if state == "off":
+        return 0
+    return None
+
+
+def expected_switch_state(
+    command: str,
+    previous_state: Optional[int],
+    payload: object = None,
+) -> Optional[int]:
     """返回命令执行后应出现的开关状态；无法推断时返回 None。"""
     if command == "on":
         return 1
@@ -22,6 +43,8 @@ def expected_switch_state(command: str, previous_state: Optional[int]) -> Option
         if previous_state is None:
             return None
         return 0 if previous_state else 1
+    if command == "relay":
+        return _relay_state(payload)
     return None
 
 
@@ -112,7 +135,7 @@ async def acknowledge_switch_command(
         )
 
     expected_state = expected_switch_state(
-        command.command, previous_state
+        command.command, previous_state, command.payload
     )
     if expected_state is None or expected_state != observed_state:
         return None

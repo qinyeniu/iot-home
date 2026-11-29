@@ -121,6 +121,21 @@ curl -fsS "http://127.0.0.1:8000/api/rule-executions?limit=1"
 `confirmed`。只有 relay 等有物理状态回报的执行器才允许进入
 `confirmed`。
 
+也可以直接用仓库脚本自动完成上述 5 步：
+
+```bash
+python3 tools/rule_link_smoke.py
+```
+
+- 默认创建“`zb-941c` 温度 > 0 → `zb-9f70` 蜂鸣器关闭”；
+- 等待 `/api/rule-executions` 出现执行记录，并查询关联 commands；
+- 无论成功失败都会删除测试规则；
+- 旧代码未部署时返回退出码 2，并明确打印
+  `/api/rule-executions 404`；
+- 蜂鸣器若被标成 `confirmed`，脚本判定失败；
+- 可用 `--timeout`、`--interval`、`--gateway`、`--trigger-device`、
+  `--target-device` 调整，`--keep-rule` 仅用于排障。
+
 ## 停止服务
 
 cd /root/iot-home/server

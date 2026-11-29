@@ -537,6 +537,45 @@ static void test_priority_orders_actions(void)
     CHECK(strcmp(s_cmd_order[1], "off") == 0);
 }
 
+static void test_full_device_id_is_accepted(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-full-id", 1, true,
+        "{\"all\":[{\"type\":\"metric\",\"device\":\"gw-001-zb-941c\","
+        "\"metric\":\"temperature\",\"operator\":\"gt\",\"value\":30}]}",
+        "[{\"type\":\"command\",\"device\":\"gw-001-zb-9f70\","
+        "\"command\":\"on\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+    CHECK(s_cmd_addr == 0x9f70);
+}
+
+static void test_malformed_device_id_is_rejected(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-bad-cond", 1, true,
+        "{\"all\":[{\"type\":\"metric\",\"device\":\"xzb-941c\","
+        "\"metric\":\"temperature\",\"operator\":\"gt\",\"value\":30}]}",
+        ACT_ON_ZB9F70);
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+    CHECK(count_publish("rule_event") == 0);
+
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-bad-action", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f7\","
+        "\"command\":\"on\"}]");
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+}
+
 int main(void)
 {
     test_init_requires_callbacks();
@@ -557,6 +596,8 @@ int main(void)
     test_onoff_requires_valid_flag();
     test_device_status_condition();
     test_priority_orders_actions();
+    test_full_device_id_is_accepted();
+    test_malformed_device_id_is_rejected();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

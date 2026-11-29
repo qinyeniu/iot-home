@@ -165,6 +165,49 @@ static bool rule_parse_json(iot_rule_entry_t *entry, const cJSON *rule_obj)
 
 /* ----------------------- condition evaluation ----------------------- */
 
+static int rule_hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+/*
+ * Accept both "zb-9f70" and the cloud's full device id
+ * "gw-001-zb-9f70"; legacy retained rules may carry the long form.
+ */
+static bool rule_parse_node_addr(const char *device, uint16_t *addr)
+{
+    if (device == NULL || addr == NULL) {
+        return false;
+    }
+    const char *tag = strstr(device, "zb-");
+    if (tag == NULL || (tag != device && tag[-1] != '-')) {
+        return false;
+    }
+    const char *hex = tag + 3;
+    uint16_t value = 0;
+    for (int i = 0; i < 4; ++i) {
+        const int digit = rule_hex_digit(hex[i]);
+        if (digit < 0) {
+            return false;
+        }
+        value = (uint16_t)((value << 4) | (uint16_t)digit);
+    }
+    if (hex[4] != '\0') {
+        return false;
+    }
+    *addr = value;
+    return true;
+}
+
 static bool rule_metric_get(const char *device, const char *metric,
                             double *value)
 {
@@ -173,9 +216,9 @@ static bool rule_metric_get(const char *device, const char *metric,
         return false;
     }
 
-    /* device is a short node id like "zb-82cb". */
+    /* device may be "zb-82cb" or "gw-001-zb-82cb". */
     uint16_t addr = 0;
-    if (sscanf(device, "zb-%hx", &addr) != 1) {
+    if (!rule_parse_node_addr(device, &addr)) {
         return false;
     }
 
@@ -296,7 +339,7 @@ static bool rule_eval_condition(const cJSON *cond)
             return false;
         }
         uint16_t addr = 0;
-        if (sscanf(device, "zb-%hx", &addr) != 1) {
+        if (!rule_parse_node_addr(device, &addr)) {
             return false;
         }
         iot_rule_metric_snapshot_t snap;
@@ -427,7 +470,7 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
             if (cJSON_IsString(device) && cJSON_IsString(command) &&
                 s_cb.command_exec != NULL) {
                 uint16_t addr = 0;
-                if (sscanf(device->valuestring, "zb-%hx", &addr) == 1) {
+                if (rule_parse_node_addr(device->valuestring, &addr)) {
                     ESP_LOGI(TAG, "rule %s action command: %s -> %s",
                              rule_id, device->valuestring,
                              command->valuestring);

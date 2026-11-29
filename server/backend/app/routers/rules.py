@@ -23,6 +23,7 @@ from app.services.rule_dispatch import (
     RULE_OP_ENABLE,
     RULE_OP_UPSERT,
     publish_rule_set,
+    validate_rule_fits_firmware,
 )
 
 router = APIRouter(prefix="/api/rules", tags=["规则管理"])
@@ -145,6 +146,14 @@ def _rule_to_dict(rule: Rule) -> dict[str, Any]:
     }
 
 
+def _ensure_firmware_rule_fits(rule: dict[str, Any]) -> None:
+    """规则必须在网关 512 B 缓冲区内，否则拒绝入库。"""
+    try:
+        validate_rule_fits_firmware(rule)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 def _response(rule: Rule, published: bool = False, op: Optional[str] = None) -> RuleResponse:
     """从 Rule 构造响应对象（rule_id 映射自 id 字段）。"""
     data = _rule_to_dict(rule)
@@ -186,6 +195,19 @@ async def create_rule(
     )
     existing_ids = {row[0] for row in result.all()}
     rule_id = _next_rule_id(request.gateway_id, existing_ids)
+
+    _ensure_firmware_rule_fits(
+        {
+            "rule_id": rule_id,
+            "version": 1,
+            "enabled": request.enabled,
+            "priority": request.priority,
+            "scope": request.scope,
+            "target": request.target or request.gateway_id,
+            "conditions": request.conditions.model_dump(),
+            "actions": [a.model_dump() for a in request.actions],
+        }
+    )
 
     rule = Rule(
         id=rule_id,
@@ -229,6 +251,30 @@ async def update_rule(
 ):
     """更新规则（version+1）并下发给网关（op=upsert）。"""
     rule = await _load_rule(session, rule_id)
+
+    candidate = {
+        "rule_id": rule.id,
+        "version": rule.version,
+        "enabled": rule.enabled,
+        "priority": rule.priority,
+        "scope": rule.scope,
+        "target": rule.target,
+        "conditions": rule.conditions,
+        "actions": rule.actions,
+    }
+    if request.enabled is not None:
+        candidate["enabled"] = request.enabled
+    if request.priority is not None:
+        candidate["priority"] = request.priority
+    if request.scope is not None:
+        candidate["scope"] = request.scope
+    if request.target is not None:
+        candidate["target"] = request.target
+    if request.conditions is not None:
+        candidate["conditions"] = request.conditions.model_dump()
+    if request.actions is not None:
+        candidate["actions"] = [a.model_dump() for a in request.actions]
+    _ensure_firmware_rule_fits(candidate)
 
     if request.name is not None:
         rule.name = request.name

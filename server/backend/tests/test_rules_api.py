@@ -149,6 +149,44 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(resp.json()["enabled"])
         self.assertEqual(resp.json()["version"], 3)
 
+    def _oversize_actions(self, count: int = 8) -> list[dict]:
+        return [
+            {
+                "type": "command",
+                "device": "zb-2b6a",
+                "command": "off",
+                "payload": {},
+            }
+            for _ in range(count)
+        ]
+
+    async def test_create_rule_rejects_oversize_payload(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(actions=self._oversize_actions()),
+        )
+
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("512", resp.text)
+        resp = await self.client.get("/api/rules?include_deleted=true")
+        self.assertEqual(resp.json(), [])
+        rules_module.publish_rule_set.assert_not_awaited()
+
+    async def test_update_rule_rejects_oversize_payload(self):
+        created = await self.client.post("/api/rules", json=self._rule_payload())
+        self.assertEqual(created.status_code, 201, created.text)
+
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={"actions": self._oversize_actions()},
+        )
+
+        self.assertEqual(resp.status_code, 422, resp.text)
+        resp = await self.client.get("/api/rules/gw-001-rule-0001")
+        data = resp.json()
+        self.assertEqual(data["version"], 1)
+        self.assertEqual(len(data["actions"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

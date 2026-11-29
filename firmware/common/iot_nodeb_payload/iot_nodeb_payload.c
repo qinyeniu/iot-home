@@ -179,6 +179,29 @@ iot_nodeb_payload_encode(const char *command, const cJSON *payload,
     return IOT_NODEB_PAYLOAD_UNSUPPORTED_COMMAND;
 }
 
+bool iot_nodeb_frame_build(uint8_t code, uint8_t sequence,
+                           const uint8_t *payload, size_t payload_len,
+                           uint8_t out[IOT_NODEB_FRAME_LEN])
+{
+    if (out == NULL || payload_len > IOT_NODEB_PAYLOAD_MAX_LEN) {
+        return false;
+    }
+    if (payload == NULL && payload_len > 0) {
+        return false;
+    }
+
+    memset(out, 0, IOT_NODEB_FRAME_LEN);
+    out[0] = IOT_NODEB_FRAME_MAGIC0;
+    out[1] = IOT_NODEB_FRAME_MAGIC1;
+    out[2] = IOT_NODEB_FRAME_VERSION;
+    out[3] = code;
+    out[4] = sequence;
+    if (payload_len > 0) {
+        memcpy(&out[5], payload, payload_len);
+    }
+    return true;
+}
+
 const char *
 iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result)
 {

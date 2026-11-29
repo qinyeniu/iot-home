@@ -10,10 +10,12 @@ endif()
 add_executable(test_iot_nodeb_payload
     test_iot_nodeb_payload.c
     ../iot_nodeb_payload.c
+    ../../../node_control/main/node_control_command.c
     ${CJSON_DIR}/cJSON.c)
 
 target_include_directories(test_iot_nodeb_payload PRIVATE
     ../include
+    ../../../node_control/main
     ${CJSON_DIR})
 
 target_compile_options(test_iot_nodeb_payload PRIVATE

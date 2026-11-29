@@ -66,12 +66,7 @@ void rf_power_controller_send_report_interval(uint16_t addr,
  * 0x24 WS2812 (R,G,B), 0x25 audio (reserved).
  * Payload bytes are copied verbatim into frame bytes [5..7].
  */
-#define RF_NODEB_CMD_RELAY   0x20
-#define RF_NODEB_CMD_BUZZER  0x21
-#define RF_NODEB_CMD_FAN     0x22
-#define RF_NODEB_CMD_SERVO   0x23
-#define RF_NODEB_CMD_WS2812 0x24
-#define RF_NODEB_CMD_AUDIO  0x25
+/* Node B command codes: see IOT_NODEB_CMD_* in iot_nodeb_payload.h. */
 
 esp_err_t rf_power_controller_send_nodeb_cmd(uint16_t addr, uint8_t cmd,
                                              const uint8_t *payload,

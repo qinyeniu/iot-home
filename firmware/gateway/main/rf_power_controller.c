@@ -33,6 +33,7 @@
 #include "iot_rf_packet.h"
 #include "iot_rf_power_policy.h"
 #include "iot_rf_transaction.h"
+#include "iot_nodeb_payload.h"
 #include "iot_zb_node_model.h"
 #include "cJSON.h"
 #include "rf_power_controller.h"
@@ -1363,16 +1364,10 @@ esp_err_t rf_power_controller_send_nodeb_cmd(uint16_t addr, uint8_t cmd,
     }
     taskEXIT_CRITICAL(&s_rf_power_lock);
 
-    uint8_t asdu[IOT_RF_PACKET_V2_LEN] = {
-        IOT_RF_PACKET_MAGIC0,
-        IOT_RF_PACKET_MAGIC1,
-        IOT_RF_PACKET_V2_VERSION,
-        cmd,
-        seq,
-        0, 0, 0,
-    };
-    for (size_t i = 0; i < payload_len && i < 3; i++) {
-        asdu[5 + i] = payload[i];
+    uint8_t asdu[IOT_NODEB_FRAME_LEN] = {0};
+    if (!iot_nodeb_frame_build(cmd, seq, payload, payload_len, asdu)) {
+        ESP_LOGW(TAG, "RF nodeb: cmd=0x%02x skipped: frame build failed", cmd);
+        return ESP_ERR_INVALID_ARG;
     }
 
     esp_zb_apsde_data_req_t req = {

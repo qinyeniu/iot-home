@@ -11,6 +11,10 @@ extern "C" {
 #endif
 
 #define IOT_NODEB_PAYLOAD_MAX_LEN 3U
+#define IOT_NODEB_FRAME_LEN 8U
+#define IOT_NODEB_FRAME_MAGIC0 0x52U
+#define IOT_NODEB_FRAME_MAGIC1 0x46U
+#define IOT_NODEB_FRAME_VERSION 2U
 
 #define IOT_NODEB_CMD_RELAY  0x20U
 #define IOT_NODEB_CMD_BUZZER 0x21U
@@ -38,6 +42,14 @@ iot_nodeb_payload_result_t
 iot_nodeb_payload_encode(const char *command, const cJSON *payload,
                          uint8_t out[IOT_NODEB_PAYLOAD_MAX_LEN],
                          size_t *out_len);
+
+/*
+ * Build the 8-byte private RF frame consumed by node B
+ * (node_control_command_parse). Returns false on invalid arguments.
+ */
+bool iot_nodeb_frame_build(uint8_t code, uint8_t sequence,
+                           const uint8_t *payload, size_t payload_len,
+                           uint8_t out[IOT_NODEB_FRAME_LEN]);
 
 const char *
 iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result);

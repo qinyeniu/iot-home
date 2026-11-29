@@ -3,6 +3,7 @@
 
 #include "cJSON.h"
 #include "iot_nodeb_payload.h"
+#include "node_control_command.h"
 
 static int s_failures;
 
@@ -195,6 +196,55 @@ static void test_nodes_state_ignores_other_fields(void)
     expect_encode("relay", "{\"value\":1,\"extra\":\"ignored\"}", on, 1);
 }
 
+static void expect_contract(const char *command, const char *json,
+                            uint8_t expected_code)
+{
+    cJSON *root = parse_object(json);
+    uint8_t payload[IOT_NODEB_PAYLOAD_MAX_LEN] = {0};
+    uint8_t frame[IOT_NODEB_FRAME_LEN] = {0};
+    size_t payload_len = 0;
+    iot_node_command_t parsed;
+
+    CHECK(root != NULL);
+    if (root == NULL) {
+        return;
+    }
+    CHECK(iot_nodeb_payload_encode(command, root, payload, &payload_len) ==
+          IOT_NODEB_PAYLOAD_OK);
+    CHECK(iot_nodeb_frame_build(expected_code, 7, payload, payload_len,
+                                frame));
+    CHECK(iot_node_command_parse(frame, sizeof(frame), &parsed) ==
+          IOT_NODE_COMMAND_PARSE_OK);
+    CHECK(parsed.code == expected_code);
+    cJSON_Delete(root);
+}
+
+static void test_frame_contract(void)
+{
+    uint8_t payload[IOT_NODEB_PAYLOAD_MAX_LEN] = {1, 0, 0};
+    const uint8_t pulse_us[2] = {0x05, 0xDC};
+    uint8_t frame[IOT_NODEB_FRAME_LEN] = {0};
+    iot_node_command_t parsed;
+
+    expect_contract("relay", "{\"value\":1}", IOT_NODEB_CMD_RELAY);
+    expect_contract("buzzer", "{\"value\":0}", IOT_NODEB_CMD_BUZZER);
+    expect_contract("fan", "{\"mode\":2}", IOT_NODEB_CMD_FAN);
+    expect_contract("servo", "{\"pulse_us\":1500}", IOT_NODEB_CMD_SERVO);
+    expect_contract("ws2812", "{\"rgb\":1193046}", IOT_NODEB_CMD_WS2812);
+
+    CHECK(iot_nodeb_frame_build(IOT_NODEB_CMD_RELAY, 7, payload, 4, frame) ==
+          false);
+    CHECK(iot_nodeb_frame_build(IOT_NODEB_CMD_RELAY, 7, NULL, 1, frame) ==
+          false);
+    CHECK(iot_nodeb_frame_build(IOT_NODEB_CMD_RELAY, 7, payload, 1, NULL) ==
+          false);
+    CHECK(iot_nodeb_frame_build(IOT_NODEB_CMD_SERVO, 7, pulse_us, 2, frame));
+    CHECK(iot_node_command_parse(frame, sizeof(frame), &parsed) ==
+          IOT_NODE_COMMAND_PARSE_OK);
+    CHECK(parsed.pulse_us == 1500U);
+    CHECK(parsed.code == IOT_NODEB_CMD_SERVO);
+}
+
 int main(void)
 {
     test_command_codes();
@@ -205,6 +255,7 @@ int main(void)
     test_ws2812();
     test_argument_and_unsupported();
     test_nodes_state_ignores_other_fields();
+    test_frame_contract();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

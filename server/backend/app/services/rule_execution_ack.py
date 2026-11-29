@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import Command, Device, RuleExecution
@@ -158,6 +158,20 @@ async def confirm_rule_executions(
             if CONFIRMABLE_COMMANDS.get(action.get("command")) != observed_state:
                 continue
 
+            await session.execute(
+                update(Command)
+                .where(
+                    Command.execution_id == execution.execution_id,
+                    Command.device_id == f"{gateway_id}-{node_id}",
+                    Command.command == action.get("command"),
+                    Command.status.in_(("sent", "acknowledged")),
+                )
+                .values(
+                    status="acknowledged",
+                    acknowledged_at=observed_at,
+                    confirmed_at=observed_at,
+                )
+            )
             execution.status = "confirmed"
             execution.confirmed_at = observed_at
             await session.flush()

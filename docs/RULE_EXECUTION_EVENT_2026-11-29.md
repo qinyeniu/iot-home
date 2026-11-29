@@ -74,6 +74,11 @@ iot-home/{gateway_id}/rule_event
 不参与自动确认。该确认只代表“物理状态与动作期望一致”，不是对
 动作来源的唯一性证明。
 
+命中后同时按 `execution_id` 更新关联的规则动作 `Command`：
+`status=acknowledged`、写 `acknowledged_at` 与 `confirmed_at`。
+这样规则执行与命令审计不会出现“执行已确认、命令仍停在 sent”的
+不一致；人工命令仍走原有的唯一候选匹配逻辑。
+
 ## 云端处理
 
 - 按 `execution_id` 幂等：重复事件直接忽略；

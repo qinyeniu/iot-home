@@ -367,6 +367,29 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             await session.refresh(row)
             return row.id
 
+    async def add_command(
+        self,
+        execution_pk: int,
+        command: str = "on",
+        status: str = "sent",
+    ) -> int:
+        async with self.factory() as session:
+            execution = await session.get(RuleExecution, execution_pk)
+            self.assertIsNotNone(execution)
+            row = Command(
+                device_id="gw-001-zb-9f70",
+                command=command,
+                status=status,
+                source="rule",
+                rule_id="gw-001-rule-0001",
+                execution_id=execution.execution_id,
+                sent_at=datetime.now() - timedelta(seconds=5),
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return row.id
+
     async def test_matching_state_confirms_execution(self):
         execution_id = await self.add_execution()
 
@@ -380,6 +403,36 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             row = await session.get(RuleExecution, execution_id)
             self.assertEqual(row.status, "confirmed")
             self.assertIsNotNone(row.confirmed_at)
+
+    async def test_matching_state_confirms_linked_command(self):
+        execution_id = await self.add_execution()
+        command_id = await self.add_command(execution_id)
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNotNone(confirmed)
+            command = await session.get(Command, command_id)
+            self.assertEqual(command.status, "acknowledged")
+            self.assertIsNotNone(command.confirmed_at)
+
+    async def test_mismatched_state_leaves_linked_command_sent(self):
+        execution_id = await self.add_execution(command="off")
+        command_id = await self.add_command(execution_id, command="off")
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            command = await session.get(Command, command_id)
+            self.assertEqual(command.status, "sent")
+            self.assertIsNone(command.confirmed_at)
 
     async def test_mismatched_state_does_not_confirm(self):
         execution_id = await self.add_execution(command="off")

@@ -1,0 +1,524 @@
+#include <stdio.h>
+#include <string.h>
+
+#include "cJSON.h"
+#include "host_test_support.h"
+#include "iot_rule_engine.h"
+
+#define MAX_CAPTURED 32
+#define MAX_PAYLOAD 1536
+
+#define COND_TEMP_GT30 \
+    "{\"all\":[{\"type\":\"metric\",\"device\":\"zb-941c\"," \
+    "\"metric\":\"temperature\",\"operator\":\"gt\",\"value\":30}]}"
+#define ACT_ON_ZB9F70 \
+    "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"}]"
+
+static int s_failures;
+
+#define CHECK(condition) do {                                           \
+    if (!(condition)) {                                                 \
+        printf("CHECK failed: %s (%s:%d)\n", #condition, __FILE__,      \
+               __LINE__);                                               \
+        ++s_failures;                                                   \
+    }                                                                   \
+} while (0)
+
+typedef struct {
+    char topic[24];
+    char payload[MAX_PAYLOAD];
+} captured_publish_t;
+
+static captured_publish_t s_pubs[MAX_CAPTURED];
+static int s_pub_count;
+
+static int s_cmd_count;
+static bool s_cmd_result = true;
+static uint16_t s_cmd_addr;
+static char s_cmd_name[32];
+static char s_cmd_payload[256];
+static bool s_cmd_payload_null = true;
+
+static iot_rule_metric_snapshot_t s_snapshot;
+static uint16_t s_snapshot_addr;
+static bool s_snapshot_valid;
+
+static void capture_publish(const char *topic, const char *payload,
+                            bool retained)
+{
+    (void)retained;
+    if (s_pub_count >= MAX_CAPTURED) {
+        return;
+    }
+    captured_publish_t *slot = &s_pubs[s_pub_count++];
+    snprintf(slot->topic, sizeof(slot->topic), "%s", topic);
+    snprintf(slot->payload, sizeof(slot->payload), "%s", payload);
+}
+
+static bool capture_command(uint16_t addr, const char *command,
+                            const char *payload_json)
+{
+    s_cmd_count++;
+    s_cmd_addr = addr;
+    snprintf(s_cmd_name, sizeof(s_cmd_name), "%s", command);
+    s_cmd_payload_null = payload_json == NULL;
+    snprintf(s_cmd_payload, sizeof(s_cmd_payload), "%s",
+             payload_json != NULL ? payload_json : "");
+    return s_cmd_result;
+}
+
+static bool capture_metric(uint16_t addr, iot_rule_metric_snapshot_t *out)
+{
+    if (!s_snapshot_valid || addr != s_snapshot_addr) {
+        return false;
+    }
+    *out = s_snapshot;
+    return true;
+}
+
+static void reset_capture(void)
+{
+    memset(s_pubs, 0, sizeof(s_pubs));
+    s_pub_count = 0;
+    s_cmd_count = 0;
+    s_cmd_result = true;
+    s_cmd_addr = 0;
+    s_cmd_name[0] = '\0';
+    s_cmd_payload[0] = '\0';
+    s_cmd_payload_null = true;
+    memset(&s_snapshot, 0, sizeof(s_snapshot));
+    s_snapshot_addr = 0;
+    s_snapshot_valid = false;
+}
+
+static void engine_boot(void)
+{
+    host_test_reset();
+    reset_capture();
+    iot_rule_engine_callbacks_t callbacks = {
+        .mqtt_publish = capture_publish,
+        .command_exec = capture_command,
+        .metric_get = capture_metric,
+    };
+    CHECK(iot_rule_engine_init(&callbacks) == ESP_OK);
+}
+
+static void engine_reload(void)
+{
+    iot_rule_engine_callbacks_t callbacks = {
+        .mqtt_publish = capture_publish,
+        .command_exec = capture_command,
+        .metric_get = capture_metric,
+    };
+    CHECK(iot_rule_engine_init(&callbacks) == ESP_OK);
+}
+
+static void send_rule(const char *op, const char *rule_id, int version,
+                      bool enabled, const char *conditions,
+                      const char *actions)
+{
+    char buffer[1024];
+    snprintf(buffer, sizeof(buffer),
+             "{\"data\":{\"op\":\"%s\",\"rule\":{\"rule_id\":\"%s\","
+             "\"version\":%d,\"enabled\":%s,\"scope\":\"gateway\","
+             "\"target\":\"gw-001\",\"conditions\":%s,\"actions\":%s}}}",
+             op, rule_id, version, enabled ? "true" : "false",
+             conditions, actions);
+    iot_rule_engine_handle_rule_set(buffer);
+}
+
+static const captured_publish_t *find_publish(const char *topic)
+{
+    for (int i = s_pub_count - 1; i >= 0; --i) {
+        if (strcmp(s_pubs[i].topic, topic) == 0) {
+            return &s_pubs[i];
+        }
+    }
+    return NULL;
+}
+
+static int count_publish(const char *topic)
+{
+    int count = 0;
+    for (int i = 0; i < s_pub_count; ++i) {
+        if (strcmp(s_pubs[i].topic, topic) == 0) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static cJSON *publish_json(const char *topic)
+{
+    const captured_publish_t *publish = find_publish(topic);
+    if (publish == NULL) {
+        return NULL;
+    }
+    return cJSON_Parse(publish->payload);
+}
+
+static void expect_ack(const char *expected_status)
+{
+    cJSON *ack = publish_json("rule/ack");
+    CHECK(ack != NULL);
+    if (ack == NULL) {
+        return;
+    }
+    const cJSON *status = cJSON_GetObjectItem(ack, "status");
+    CHECK(cJSON_IsString(status));
+    if (cJSON_IsString(status)) {
+        CHECK(strcmp(status->valuestring, expected_status) == 0);
+    }
+    cJSON_Delete(ack);
+}
+
+static void set_temperature(uint16_t addr, float value)
+{
+    memset(&s_snapshot, 0, sizeof(s_snapshot));
+    s_snapshot.addr = addr;
+    s_snapshot.temperature = value;
+    s_snapshot_addr = addr;
+    s_snapshot_valid = true;
+}
+
+static void test_init_requires_callbacks(void)
+{
+    host_test_reset();
+    CHECK(iot_rule_engine_init(NULL) == ESP_ERR_INVALID_ARG);
+}
+
+static void test_empty_store(void)
+{
+    engine_boot();
+    CHECK(iot_rule_engine_ready());
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 0);
+}
+
+static void test_upsert_and_first_fire(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-temp", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+
+    CHECK(iot_rule_engine_count() == 1);
+    CHECK(host_test_nvs_key_count() == 1);
+    expect_ack(IOT_RULE_ACK_ACTIVE);
+
+    set_temperature(0x941c, 31.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    CHECK(s_cmd_addr == 0x9f70);
+    CHECK(strcmp(s_cmd_name, "on") == 0);
+    CHECK(s_cmd_payload_null);
+
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *condition =
+            cJSON_GetObjectItem(event, "trigger_condition");
+        const cJSON *metric =
+            condition != NULL ? cJSON_GetObjectItem(condition, "metric")
+                              : NULL;
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        const cJSON *first =
+            results != NULL ? cJSON_GetArrayItem(results, 0) : NULL;
+        const cJSON *accepted =
+            first != NULL ? cJSON_GetObjectItem(first, "accepted") : NULL;
+
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "dispatched") == 0);
+        CHECK(cJSON_IsString(metric) &&
+              strcmp(metric->valuestring, "temperature") == 0);
+        CHECK(cJSON_IsTrue(accepted));
+        cJSON_Delete(event);
+    }
+
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+
+    host_test_set_now_ms(31000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 2);
+}
+
+static void test_below_threshold_does_not_fire(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-cool", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+
+    set_temperature(0x941c, 20.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+    CHECK(count_publish("rule_event") == 0);
+}
+
+static void test_payload_is_forwarded(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-relay", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\","
+        "\"command\":\"relay\",\"payload\":{\"value\":1}}]");
+
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    CHECK(strcmp(s_cmd_name, "relay") == 0);
+    CHECK(!s_cmd_payload_null);
+    CHECK(strcmp(s_cmd_payload, "{\"value\":1}") == 0);
+}
+
+static void test_partial_when_one_action_rejected(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-mixed", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\","
+        "\"command\":\"relay\",\"payload\":{\"value\":1}},"
+        "{\"type\":\"alert\",\"level\":\"warn\",\"message\":\"hot\"}]");
+
+    s_cmd_result = false;
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    CHECK(count_publish("alert") == 1);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "partial") == 0);
+        CHECK(cJSON_GetArraySize(results) == 2);
+        cJSON_Delete(event);
+    }
+}
+
+static void test_any_condition_reports_first_match(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-any", 1, true,
+        "{\"any\":["
+        "{\"type\":\"metric\",\"device\":\"zb-941c\","
+        "\"metric\":\"temperature\",\"operator\":\"gt\",\"value\":100},"
+        "{\"type\":\"metric\",\"device\":\"zb-941c\","
+        "\"metric\":\"humidity\",\"operator\":\"gt\",\"value\":50}]}",
+        ACT_ON_ZB9F70);
+
+    memset(&s_snapshot, 0, sizeof(s_snapshot));
+    s_snapshot.addr = 0x941c;
+    s_snapshot.temperature = 20.0f;
+    s_snapshot.humidity = 60.0f;
+    s_snapshot_addr = 0x941c;
+    s_snapshot_valid = true;
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *condition =
+            cJSON_GetObjectItem(event, "trigger_condition");
+        const cJSON *metric =
+            condition != NULL ? cJSON_GetObjectItem(condition, "metric")
+                              : NULL;
+        CHECK(cJSON_IsString(metric) &&
+              strcmp(metric->valuestring, "humidity") == 0);
+        cJSON_Delete(event);
+    }
+}
+
+static void test_disable_and_enable(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-toggle", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    send_rule(IOT_RULE_OP_DISABLE, "rule-toggle", 1, false,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    expect_ack("disabled");
+
+    set_temperature(0x941c, 40.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+
+    send_rule(IOT_RULE_OP_ENABLE, "rule-toggle", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    expect_ack(IOT_RULE_ACK_ACTIVE);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+}
+
+static void test_delete(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-del", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    CHECK(iot_rule_engine_count() == 1);
+
+    send_rule(IOT_RULE_OP_DELETE, "rule-del", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    expect_ack(IOT_RULE_ACK_DELETED);
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 0);
+
+    set_temperature(0x941c, 40.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+}
+
+static void test_version_conflict(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-ver", 2, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    send_rule(IOT_RULE_OP_UPSERT, "rule-ver", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+
+    expect_ack(IOT_RULE_ACK_CONFLICT);
+    CHECK(iot_rule_engine_count() == 1);
+    CHECK(host_test_nvs_key_count() == 1);
+}
+
+static void test_cache_limit(void)
+{
+    engine_boot();
+    char rule_id[32];
+    for (int i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        snprintf(rule_id, sizeof(rule_id), "rule-%02d", i);
+        send_rule(IOT_RULE_OP_UPSERT, rule_id, 1, true,
+                  COND_TEMP_GT30, ACT_ON_ZB9F70);
+    }
+    CHECK(iot_rule_engine_count() == IOT_RULE_MAX_RULES);
+
+    send_rule(IOT_RULE_OP_UPSERT, "rule-overflow", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    expect_ack(IOT_RULE_ACK_ERROR);
+    CHECK(iot_rule_engine_count() == IOT_RULE_MAX_RULES);
+}
+
+static void test_persistence_across_reload(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-persist", 3, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    CHECK(host_test_nvs_key_count() == 1);
+
+    reset_capture();
+    engine_reload();
+    CHECK(iot_rule_engine_count() == 1);
+
+    set_temperature(0x941c, 33.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+}
+
+static void test_clear_all(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-clear", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    CHECK(iot_rule_engine_count() == 1);
+
+    CHECK(iot_rule_engine_clear_all() == ESP_OK);
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 0);
+}
+
+static void test_invalid_rule_set_is_ignored(void)
+{
+    engine_boot();
+    iot_rule_engine_handle_rule_set(NULL);
+    iot_rule_engine_handle_rule_set("{not-json");
+    iot_rule_engine_handle_rule_set("{\"data\":{\"op\":\"upsert\"}}");
+    iot_rule_engine_handle_rule_set(
+        "{\"data\":{\"op\":\"upsert\",\"rule\":{\"rule_id\":\"x\"}}}");
+
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(count_publish("rule/ack") == 0);
+}
+
+static void test_empty_all_never_matches(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-empty", 1, true,
+              "{\"all\":[]}", ACT_ON_ZB9F70);
+
+    set_temperature(0x941c, 99.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+}
+
+static void test_onoff_requires_valid_flag(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-onoff", 1, true,
+        "{\"all\":[{\"type\":\"metric\",\"device\":\"zb-941c\","
+        "\"metric\":\"on_off\",\"operator\":\"eq\",\"value\":1}]}",
+        ACT_ON_ZB9F70);
+
+    memset(&s_snapshot, 0, sizeof(s_snapshot));
+    s_snapshot.addr = 0x941c;
+    s_snapshot.onoff = 1;
+    s_snapshot.onoff_valid = 0;
+    s_snapshot_addr = 0x941c;
+    s_snapshot_valid = true;
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+
+    s_snapshot.onoff_valid = 1;
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+}
+
+static void test_device_status_condition(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-online", 1, true,
+        "{\"all\":[{\"type\":\"device_status\",\"device\":\"zb-941c\"}]}",
+        ACT_ON_ZB9F70);
+
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+
+    set_temperature(0x941c, 20.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+}
+
+int main(void)
+{
+    test_init_requires_callbacks();
+    test_empty_store();
+    test_upsert_and_first_fire();
+    test_below_threshold_does_not_fire();
+    test_payload_is_forwarded();
+    test_partial_when_one_action_rejected();
+    test_any_condition_reports_first_match();
+    test_disable_and_enable();
+    test_delete();
+    test_version_conflict();
+    test_cache_limit();
+    test_persistence_across_reload();
+    test_clear_all();
+    test_invalid_rule_set_is_ignored();
+    test_empty_all_never_matches();
+    test_onoff_requires_valid_flag();
+    test_device_status_condition();
+
+    if (s_failures != 0) {
+        printf("%d checks failed\n", s_failures);
+        return 1;
+    }
+    printf("all rule engine checks passed\n");
+    return 0;
+}

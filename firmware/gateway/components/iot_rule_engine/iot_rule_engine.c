@@ -47,6 +47,7 @@ typedef struct {
     char scope[16];
     char target[64];
     /* Cooldown tracking. */
+    bool last_fired_valid;
     uint32_t last_fired_ms;
 } iot_rule_entry_t;
 
@@ -317,6 +318,9 @@ static bool rule_eval_conditions(const cJSON *conditions,
     }
     if (cJSON_IsArray(all)) {
         int count = cJSON_GetArraySize(all);
+        if (count <= 0) {
+            return false;
+        }
         for (int i = 0; i < count; ++i) {
             const cJSON *cond = cJSON_GetArrayItem(all, i);
             if (!rule_eval_condition(cond)) {
@@ -763,11 +767,13 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
         bool matched = cJSON_IsObject(conditions) &&
                        rule_eval_conditions(conditions, &trigger_condition);
         if (matched) {
-            if (now_ms - rule->last_fired_ms < IOT_RULE_COOLDOWN_MS) {
+            if (rule->last_fired_valid &&
+                now_ms - rule->last_fired_ms < IOT_RULE_COOLDOWN_MS) {
                 cJSON_Delete(rule_obj);
                 continue;
             }
             rule->last_fired_ms = now_ms;
+            rule->last_fired_valid = true;
             cJSON *actions = cJSON_GetObjectItem(rule_obj, "actions");
             if (cJSON_IsArray(actions)) {
                 rule_execute_actions(rule, addr, actions,

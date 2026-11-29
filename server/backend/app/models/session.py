@@ -11,14 +11,18 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# 创建异步引擎（关闭 pool_pre_ping 避免 aiomysql 兼容问题）
+# 创建异步引擎：
+# - 池上限 5+5=10，给 MySQL max_connections 留出 Grafana/健康检查余量；
+# - pool_pre_ping 处理 MySQL 重启后的死连接；
+# - pool_timeout 让连接耗尽时快速失败，而不是无限挂起 API。
 engine = create_async_engine(
     settings.database_url,
     echo=False,
     pool_size=5,
-    max_overflow=10,
-    pool_pre_ping=False,
-    pool_recycle=3600
+    max_overflow=5,
+    pool_timeout=10,
+    pool_pre_ping=True,
+    pool_recycle=1800
 )
 
 # 创建异步会话工厂

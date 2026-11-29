@@ -136,6 +136,38 @@ python3 tools/rule_link_smoke.py
 - 可用 `--timeout`、`--interval`、`--gateway`、`--trigger-device`、
   `--target-device` 调整，`--keep-rule` 仅用于排障。
 
+## MySQL 连接耗尽排查（2026-11-29）
+
+症状：`/api/health` 返回 200，但 `/api/devices`、`/api/rules`
+长时间无响应；`docker ps` 显示 `iot-mysql ... (unhealthy)`。
+
+先只读确认连接数：
+
+```bash
+docker exec iot-mysql sh -c \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SHOW STATUS LIKE \"Threads_connected\"; SHOW STATUS LIKE \"Max_used_connections\"; SHOW VARIABLES LIKE \"max_connections\";"'
+```
+
+如果 `Threads_connected` 接近 `max_connections`，先做运行时恢复：
+
+```bash
+docker update --memory 320m --memory-swap 640m iot-mysql
+docker exec iot-mysql sh -c \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SET GLOBAL max_connections=50"'
+docker compose -f docker-compose-minimal.yml restart backend
+sleep 20
+curl -fsS 'http://127.0.0.1:8000/api/devices?limit=1' >/dev/null && echo DEVICES_OK
+```
+
+永久配置（本仓库已改，需同步到服务器后重建）：
+
+- compose MySQL：`--max_connections=50`、`memory: 320M`；
+- Grafana MySQL datasource：`maxOpenConns: 5`、`maxIdleConns: 2`；
+- backend：连接池 `5+5`、`pool_timeout=10`、
+  `pool_pre_ping=True`、`pool_recycle=1800`；
+- `/api/health`：2 秒超时的 `SELECT 1` 探测，返回
+  `database: ok/down` 和 `status: healthy/degraded`。
+
 ## 停止服务
 
 cd /root/iot-home/server

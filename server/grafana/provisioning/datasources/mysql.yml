@@ -6,6 +6,10 @@ datasources:
     access: proxy
     url: mysql:3306
     database: iot_home
+    jsonData:
+      maxOpenConns: 5
+      maxIdleConns: 2
+      connMaxLifetime: 14400
     user: $__env{MYSQL_USER}
     secureJsonData:
       password: $__env{MYSQL_PASSWORD}

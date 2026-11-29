@@ -7,9 +7,9 @@ import asyncio
 from datetime import datetime, timedelta
 from typing import Any, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models.session import get_session
+from app.models.session import async_session_factory, get_session
 from app.models.database import Device, Metric, Command
 from app.services.mqtt import mqtt_service
 from app.services.capabilities import get_capabilities, get_capabilities_map
@@ -493,11 +493,27 @@ async def get_commands(
     return result.scalars().all()
 
 
+async def _database_healthy(timeout: float = 2.0) -> bool:
+    """在超时内执行 SELECT 1，避免健康接口被卡死的连接池拖住。"""
+
+    async def probe() -> None:
+        async with async_session_factory() as session:
+            await session.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(probe(), timeout=timeout)
+        return True
+    except Exception:  # noqa: BLE001 - 健康检查只关心可用/不可用
+        return False
+
+
 @router.get("/health")
 async def health_check():
-    """健康检查接口"""
+    """健康检查接口：同时探测数据库，避免“进程活着但查库已死”。"""
+    database_ok = await _database_healthy()
     return {
-        "status": "healthy",
+        "status": "healthy" if database_ok else "degraded",
+        "database": "ok" if database_ok else "down",
         "timestamp": datetime.now().isoformat(),
-        "mqtt_connected": mqtt_service.client is not None
+        "mqtt_connected": mqtt_service.client is not None,
     }

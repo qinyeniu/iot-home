@@ -1596,6 +1596,119 @@ static bool rf_command_get_i8(cJSON *holder, const char *key, int8_t *value)
     return true;
 }
 
+static bool gateway_encode_nodeb_payload(cJSON *holder,
+                                         const char *command_name,
+                                         uint8_t out[3],
+                                         size_t *out_len)
+{
+    int8_t value = 0;
+    *out_len = 0;
+    if (strcmp(command_name, "relay") == 0) {
+        if (rf_command_get_i8(holder, "value", &value)) {
+            out[0] = (uint8_t)(value != 0 ? 1 : 0);
+            *out_len = 1;
+        } else {
+            cJSON *state = cJSON_GetObjectItem(holder, "state");
+            if (cJSON_IsString(state)) {
+                out[0] = (strcmp(state->valuestring, "on") == 0) ? 1 : 0;
+                *out_len = 1;
+            }
+        }
+    } else if (strcmp(command_name, "buzzer") == 0) {
+        if (rf_command_get_i8(holder, "value", &value)) {
+            out[0] = (uint8_t)(value != 0 ? 1 : 0);
+            *out_len = 1;
+        }
+    } else if (strcmp(command_name, "fan") == 0) {
+        int8_t mode = 0;
+        if (rf_command_get_i8(holder, "mode", &mode) &&
+            mode >= 0 && mode <= 2) {
+            out[0] = (uint8_t)mode;
+            *out_len = 1;
+        }
+    } else if (strcmp(command_name, "servo") == 0) {
+        cJSON *item = cJSON_GetObjectItem(holder, "pulse_us");
+        if (cJSON_IsNumber(item) && item->valuedouble >= 500.0 &&
+            item->valuedouble <= 2500.0 &&
+            item->valuedouble == (double)(uint16_t)item->valuedouble) {
+            uint16_t pulse = (uint16_t)item->valuedouble;
+            out[0] = (uint8_t)((pulse >> 8) & 0xFF);
+            out[1] = (uint8_t)(pulse & 0xFF);
+            *out_len = 2;
+        }
+    } else if (strcmp(command_name, "ws2812") == 0) {
+        cJSON *rgb_item = cJSON_GetObjectItem(holder, "rgb");
+        if (cJSON_IsNumber(rgb_item) && rgb_item->valuedouble >= 0.0 &&
+            rgb_item->valuedouble <= 0xFFFFFF &&
+            rgb_item->valuedouble == (double)(uint32_t)rgb_item->valuedouble) {
+            uint32_t rgb = (uint32_t)rgb_item->valuedouble;
+            out[0] = (uint8_t)((rgb >> 16) & 0xFF);
+            out[1] = (uint8_t)((rgb >> 8) & 0xFF);
+            out[2] = (uint8_t)(rgb & 0xFF);
+            *out_len = 3;
+        } else {
+            cJSON *r_item = cJSON_GetObjectItem(holder, "r");
+            cJSON *g_item = cJSON_GetObjectItem(holder, "g");
+            cJSON *b_item = cJSON_GetObjectItem(holder, "b");
+            if (cJSON_IsNumber(r_item) && cJSON_IsNumber(g_item) &&
+                cJSON_IsNumber(b_item) &&
+                r_item->valuedouble >= 0.0 && r_item->valuedouble <= 255.0 &&
+                g_item->valuedouble >= 0.0 && g_item->valuedouble <= 255.0 &&
+                b_item->valuedouble >= 0.0 && b_item->valuedouble <= 255.0 &&
+                r_item->valuedouble == (double)(uint8_t)r_item->valuedouble &&
+                g_item->valuedouble == (double)(uint8_t)g_item->valuedouble &&
+                b_item->valuedouble == (double)(uint8_t)b_item->valuedouble) {
+                out[0] = (uint8_t)r_item->valuedouble;
+                out[1] = (uint8_t)g_item->valuedouble;
+                out[2] = (uint8_t)b_item->valuedouble;
+                *out_len = 3;
+            }
+        }
+    }
+    return *out_len > 0;
+}
+
+static bool gateway_send_nodeb_cmd(uint16_t short_addr,
+                                   const char *command_name,
+                                   cJSON *holder)
+{
+    if (!rf_power_known_active_child(short_addr)) {
+        ESP_LOGW(TAG, "CMD nodeb: node=0x%04x skipped: not an active child",
+                 (unsigned)short_addr);
+        return false;
+    }
+
+    uint8_t payload[3] = {0, 0, 0};
+    size_t payload_len = 0;
+    if (!gateway_encode_nodeb_payload(holder, command_name,
+                                      payload, &payload_len)) {
+        ESP_LOGW(TAG, "CMD nodeb: node=0x%04x %s skipped: invalid payload",
+                 (unsigned)short_addr, command_name);
+        return false;
+    }
+
+    uint8_t nodeb_cmd = 0xFF;
+    if (strcmp(command_name, "relay") == 0) {
+        nodeb_cmd = RF_NODEB_CMD_RELAY;
+    } else if (strcmp(command_name, "buzzer") == 0) {
+        nodeb_cmd = RF_NODEB_CMD_BUZZER;
+    } else if (strcmp(command_name, "fan") == 0) {
+        nodeb_cmd = RF_NODEB_CMD_FAN;
+    } else if (strcmp(command_name, "servo") == 0) {
+        nodeb_cmd = RF_NODEB_CMD_SERVO;
+    } else if (strcmp(command_name, "ws2812") == 0) {
+        nodeb_cmd = RF_NODEB_CMD_WS2812;
+    }
+
+    ESP_LOGI(TAG, "CMD nodeb: node=0x%04x %s cmd=0x%02x payload=%u,%u,%u len=%u",
+             (unsigned)short_addr, command_name, nodeb_cmd,
+             (unsigned)payload[0], (unsigned)payload[1],
+             (unsigned)payload[2], (unsigned)payload_len);
+    esp_err_t err = rf_power_controller_send_nodeb_cmd(
+        short_addr, nodeb_cmd, payload, payload_len);
+    return err == ESP_OK;
+}
+
 #if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
 #define REPROVISION_REBOOT_DELAY_MS 1500
 
@@ -1823,100 +1936,10 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
             strcmp(command_name, "fan") == 0 ||
             strcmp(command_name, "servo") == 0 ||
             strcmp(command_name, "ws2812") == 0) {
-            if (!rf_power_known_active_child(short_addr)) {
-                ESP_LOGW(TAG, "CMD nodeb: node=0x%04x skipped: not an active child",
-                         (unsigned)short_addr);
-                cJSON_Delete(root);
-                return;
-            }
             cJSON *holder = rf_command_payload_holder(root);
-            uint8_t nodeb_payload[3] = {0, 0, 0};
-            size_t nodeb_payload_len = 0;
-            if (strcmp(command_name, "relay") == 0) {
-                int8_t value = 0;
-                if (rf_command_get_i8(holder, "value", &value)) {
-                    nodeb_payload[0] = (uint8_t)(value != 0 ? 1 : 0);
-                    nodeb_payload_len = 1;
-                } else if (cJSON_IsString(cJSON_GetObjectItem(holder, "state"))) {
-                    const char *state = cJSON_GetObjectItem(holder, "state")->valuestring;
-                    nodeb_payload[0] = (strcmp(state, "on") == 0) ? 1 : 0;
-                    nodeb_payload_len = 1;
-                }
-            } else if (strcmp(command_name, "buzzer") == 0) {
-                int8_t value = 0;
-                if (rf_command_get_i8(holder, "value", &value)) {
-                    nodeb_payload[0] = (uint8_t)(value != 0 ? 1 : 0);
-                    nodeb_payload_len = 1;
-                }
-            } else if (strcmp(command_name, "fan") == 0) {
-                int8_t mode = 0;
-                if (rf_command_get_i8(holder, "mode", &mode) && mode >= 0 && mode <= 2) {
-                    nodeb_payload[0] = (uint8_t)mode;
-                    nodeb_payload_len = 1;
-                }
-            } else if (strcmp(command_name, "servo") == 0) {
-                cJSON *item = cJSON_GetObjectItem(holder, "pulse_us");
-                if (cJSON_IsNumber(item) && item->valuedouble >= 500.0 &&
-                    item->valuedouble <= 2500.0 &&
-                    item->valuedouble == (double)(uint16_t)item->valuedouble) {
-                    uint16_t pulse = (uint16_t)item->valuedouble;
-                    nodeb_payload[0] = (uint8_t)((pulse >> 8) & 0xFF);
-                    nodeb_payload[1] = (uint8_t)(pulse & 0xFF);
-                    nodeb_payload_len = 2;
-                }
-            } else if (strcmp(command_name, "ws2812") == 0) {
-                cJSON *rgb_item = cJSON_GetObjectItem(holder, "rgb");
-                if (cJSON_IsNumber(rgb_item) && rgb_item->valuedouble >= 0.0 &&
-                    rgb_item->valuedouble <= 0xFFFFFF &&
-                    rgb_item->valuedouble == (double)(uint32_t)rgb_item->valuedouble) {
-                    uint32_t rgb = (uint32_t)rgb_item->valuedouble;
-                    nodeb_payload[0] = (uint8_t)((rgb >> 16) & 0xFF);
-                    nodeb_payload[1] = (uint8_t)((rgb >> 8) & 0xFF);
-                    nodeb_payload[2] = (uint8_t)(rgb & 0xFF);
-                    nodeb_payload_len = 3;
-                } else {
-                    cJSON *r_item = cJSON_GetObjectItem(holder, "r");
-                    cJSON *g_item = cJSON_GetObjectItem(holder, "g");
-                    cJSON *b_item = cJSON_GetObjectItem(holder, "b");
-                    if (cJSON_IsNumber(r_item) && cJSON_IsNumber(g_item) && cJSON_IsNumber(b_item) &&
-                        r_item->valuedouble >= 0.0 && r_item->valuedouble <= 255.0 &&
-                        g_item->valuedouble >= 0.0 && g_item->valuedouble <= 255.0 &&
-                        b_item->valuedouble >= 0.0 && b_item->valuedouble <= 255.0 &&
-                        r_item->valuedouble == (double)(uint8_t)r_item->valuedouble &&
-                        g_item->valuedouble == (double)(uint8_t)g_item->valuedouble &&
-                        b_item->valuedouble == (double)(uint8_t)b_item->valuedouble) {
-                        nodeb_payload[0] = (uint8_t)r_item->valuedouble;
-                        nodeb_payload[1] = (uint8_t)g_item->valuedouble;
-                        nodeb_payload[2] = (uint8_t)b_item->valuedouble;
-                        nodeb_payload_len = 3;
-                    }
-                }
-            }
-            if (nodeb_payload_len == 0) {
-                ESP_LOGW(TAG, "CMD nodeb: node=0x%04x %s skipped: missing/invalid payload",
-                         (unsigned)short_addr, command_name);
-                cJSON_Delete(root);
-                return;
-            }
-            uint8_t nodeb_cmd = 0xFF;
-            if (strcmp(command_name, "relay") == 0) {
-                nodeb_cmd = RF_NODEB_CMD_RELAY;
-            } else if (strcmp(command_name, "buzzer") == 0) {
-                nodeb_cmd = RF_NODEB_CMD_BUZZER;
-            } else if (strcmp(command_name, "fan") == 0) {
-                nodeb_cmd = RF_NODEB_CMD_FAN;
-            } else if (strcmp(command_name, "servo") == 0) {
-                nodeb_cmd = RF_NODEB_CMD_SERVO;
-            } else if (strcmp(command_name, "ws2812") == 0) {
-                nodeb_cmd = RF_NODEB_CMD_WS2812;
-            }
-            ESP_LOGI(TAG, "CMD nodeb: node=0x%04x %s cmd=0x%02x payload=%u,%u,%u len=%u",
-                     (unsigned)short_addr, command_name, nodeb_cmd,
-                     (unsigned)nodeb_payload[0], (unsigned)nodeb_payload[1],
-                     (unsigned)nodeb_payload[2], (unsigned)nodeb_payload_len);
-            esp_err_t err = rf_power_controller_send_nodeb_cmd(
-                short_addr, nodeb_cmd, nodeb_payload, nodeb_payload_len);
-            if (err == ESP_OK) {
+            bool sent = gateway_send_nodeb_cmd(short_addr, command_name,
+                                               holder);
+            if (sent) {
                 gateway_publish_cmd_ack(short_addr, request_id, command_name,
                                         "success");
             } else {
@@ -1996,6 +2019,41 @@ bool gateway_send_onoff_cmd(uint16_t short_addr, const char *command)
     ESP_LOGI(TAG, "CMD fwd: node=0x%04x cmd=%s zcl_seq=%u",
              (unsigned)short_addr, command, (unsigned)zcl_seq);
     return true;
+}
+
+// Rule-engine command bridge: on/off/toggle use the standard On/Off cluster;
+// node B actuators reuse the same 1-3 byte payload protocol as MQTT commands.
+static bool gateway_rule_command_exec(uint16_t short_addr,
+                                      const char *command,
+                                      const char *payload_json)
+{
+    if (command == NULL) {
+        return false;
+    }
+    if (strcmp(command, "on") == 0 || strcmp(command, "off") == 0 ||
+        strcmp(command, "toggle") == 0) {
+        return gateway_send_onoff_cmd(short_addr, command);
+    }
+    if (strcmp(command, "relay") != 0 && strcmp(command, "buzzer") != 0 &&
+        strcmp(command, "fan") != 0 && strcmp(command, "servo") != 0 &&
+        strcmp(command, "ws2812") != 0) {
+        return false;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return false;
+    }
+    if (payload_json != NULL) {
+        cJSON *payload = cJSON_Parse(payload_json);
+        if (payload != NULL) {
+            cJSON_AddItemToObject(root, "payload", payload);
+        }
+    }
+    bool accepted = gateway_send_nodeb_cmd(
+        short_addr, command, rf_command_payload_holder(root));
+    cJSON_Delete(root);
+    return accepted;
 }
 
 
@@ -3449,7 +3507,7 @@ void app_main(void)
     // working while Wi-Fi/MQTT is down. Callbacks reuse existing publishers.
     const iot_rule_engine_callbacks_t rule_cb = {
         .mqtt_publish = mqtt_pub_retained,
-        .command_exec = gateway_send_onoff_cmd,
+        .command_exec = gateway_rule_command_exec,
         .metric_get = gateway_rule_metric_get,
     };
     ret = iot_rule_engine_init(&rule_cb);

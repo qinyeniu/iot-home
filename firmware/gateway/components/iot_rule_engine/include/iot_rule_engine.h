@@ -84,9 +84,10 @@ typedef void (*iot_rule_mqtt_pub_t)(const char *topic_suffix,
                                     const char *payload,
                                     bool retained);
 
-/* Execute a local ZCL command action. Returns true when accepted. */
+/* Execute a local command action. payload_json may be NULL. */
 typedef bool (*iot_rule_command_exec_t)(uint16_t short_addr,
-                                        const char *command);
+                                        const char *command,
+                                        const char *payload_json);
 
 /* Query the latest metric snapshot for a node. Returns false when unknown. */
 typedef bool (*iot_rule_metric_get_t)(uint16_t short_addr,

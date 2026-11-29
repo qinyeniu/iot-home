@@ -52,6 +52,27 @@ iot-home/{gateway_id}/rule_event
 `all` 条件全部匹配时取数组第一项，`any` 条件取第一个命中项。
 它把“整节点快照”缩小到具体触发指标，便于排查误触发。
 
+### 节点 B 执行器命令 payload
+
+规则 `command` 动作除 `on/off/toggle` 外，现支持节点 B 的
+`relay/buzzer/fan/servo/ws2812`。动作可带 `payload` 对象，
+网关按与 MQTT 命令相同的 1–3 字节协议编码后经本地 Zigbee 下发，
+不经过云端命令 API。
+
+| command | payload 字段 | 取值 | 编码 |
+|---|---|---|---|
+| `relay` | `value` 或 `state` | `0/1` 或 `"on"/"off"` | 1 字节 |
+| `buzzer` | `value` | `0/1` | 1 字节 |
+| `fan` | `mode` | `0/1/2` | 1 字节 |
+| `servo` | `pulse_us` | `500–2500` 整数 | 2 字节大端 |
+| `ws2812` | `rgb` 或 `r/g/b` | `0–0xFFFFFF` 或各 `0–255` | 3 字节 R,G,B |
+
+- 缺字段、越界、非整数一律拒绝，动作结果 `accepted=false`；
+- `accepted=true` 只表示命令已交给 Zigbee 发送路径，**不代表物理动作
+  已完成**；节点 B 执行器目前无物理状态回读，因此不会自动
+  `confirmed`；
+- `delay` 仍不支持，结果固定为 `accepted=false`。
+
 ## 状态语义
 
 - `dispatched`：所有动作均被本地接受（命令已进入 Zigbee 发送路径），

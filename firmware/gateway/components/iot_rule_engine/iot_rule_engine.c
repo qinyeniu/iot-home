@@ -415,6 +415,11 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
                 cJSON_AddStringToObject(result, "command",
                                         command->valuestring);
             }
+            char *payload_json = NULL;
+            const cJSON *payload = cJSON_GetObjectItem(action, "payload");
+            if (cJSON_IsObject(payload)) {
+                payload_json = cJSON_PrintUnformatted(payload);
+            }
             if (cJSON_IsString(device) && cJSON_IsString(command) &&
                 s_cb.command_exec != NULL) {
                 uint16_t addr = 0;
@@ -423,8 +428,11 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
                              rule_id, device->valuestring,
                              command->valuestring);
                     accepted = s_cb.command_exec(
-                        addr, command->valuestring);
+                        addr, command->valuestring, payload_json);
                 }
+            }
+            if (payload_json != NULL) {
+                cJSON_free(payload_json);
             }
         } else if (strcmp(type, "alert") == 0) {
             const char *level = "warn";

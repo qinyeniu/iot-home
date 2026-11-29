@@ -780,8 +780,12 @@ class MQTTService:
         received_at = datetime.now()
 
         alert_id = data.get("alert_id")
-        if not isinstance(alert_id, str) or not alert_id:
-            logger.warning("alert 缺少 alert_id: %s", gateway_id)
+        if (
+            not isinstance(alert_id, str)
+            or not alert_id
+            or len(alert_id) > 80
+        ):
+            logger.warning("alert 缺少或超长 alert_id: %s", gateway_id)
             return
 
         device_id = data.get("device")
@@ -796,6 +800,8 @@ class MQTTService:
 
         rule_id = data.get("rule_id")
         message = data.get("message")
+        if message is not None:
+            message = str(message)[:512]
         metrics_snapshot = data.get("metrics_snapshot")
         if not isinstance(metrics_snapshot, dict):
             metrics_snapshot = None
@@ -815,7 +821,7 @@ class MQTTService:
                 device_id=device_id,
                 rule_id=rule_id if isinstance(rule_id, str) else None,
                 level=level,
-                message=str(message) if message is not None else None,
+                message=message,
                 metrics_snapshot=metrics_snapshot,
                 event_ts=event_ts,
                 received_at=received_at,

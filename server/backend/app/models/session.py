@@ -25,6 +25,12 @@ engine = create_async_engine(
     pool_recycle=1800
 )
 
+# SQLAlchemy 2.0.31 的 pymysql 方言在 pre-ping 时调用 ping()，
+# 但 aiomysql 0.2.0 的异步适配器要求 ping(reconnect)。
+# 置位后方言会调用 ping(False)，只探测连接，不自动重连。
+if engine.sync_engine.dialect.driver == "aiomysql":
+    engine.sync_engine.dialect._send_false_to_ping = True
+
 # 创建异步会话工厂
 async_session_factory = async_sessionmaker(
     engine,

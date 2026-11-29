@@ -98,6 +98,13 @@ class DeploymentBudgetTests(unittest.TestCase):
         self.assertLessEqual(datasource["jsonData"]["maxOpenConns"], 5)
         self.assertGreater(datasource["jsonData"]["connMaxLifetime"], 0)
 
+    def test_aiomysql_pre_ping_uses_reconnect_flag(self):
+        from app.models import session
+
+        dialect = session.engine.sync_engine.dialect
+        if dialect.driver == "aiomysql":
+            self.assertTrue(dialect._send_false_to_ping)
+
 
 if __name__ == "__main__":
     unittest.main()

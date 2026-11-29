@@ -294,8 +294,11 @@ static const char *product_mqtt_log_uri(char *buf, size_t buf_size)
 
 // Outage buffer for non-retained telemetry (definition of storage and
 // helpers follows below, after mqtt_start()).
-#define MQTT_OUTBOX_LEN 30
-#define MQTT_PAYLOAD_MAX (IOT_ZB_TELEMETRY_MAX_LEN + 96)
+#define MQTT_OUTBOX_LEN 20
+#define MQTT_TELEMETRY_PAYLOAD_MAX (IOT_ZB_TELEMETRY_MAX_LEN + 96)
+// rule_event carries snapshot/condition/actions/results and is larger than
+// telemetry. Keep one shared outbox buffer large enough for the event.
+#define MQTT_PAYLOAD_MAX 1024
 typedef struct {
     char topic_suffix[64];
     char payload[MQTT_PAYLOAD_MAX];
@@ -304,6 +307,9 @@ typedef struct {
 static QueueHandle_t s_mqtt_outbox;
 static StaticQueue_t s_mqtt_outbox_struct;
 static mqtt_outbox_msg_t s_mqtt_outbox_storage[MQTT_OUTBOX_LEN];
+static mqtt_outbox_msg_t s_mqtt_outbox_scratch;
+static StaticSemaphore_t s_mqtt_outbox_lock_storage;
+static SemaphoreHandle_t s_mqtt_outbox_lock;
 static void mqtt_outbox_store(const char *topic_suffix, const char *data,
                               bool retain);
 
@@ -2196,6 +2202,10 @@ static void mqtt_start(void)
             MQTT_OUTBOX_LEN, sizeof(mqtt_outbox_msg_t),
             (uint8_t *)s_mqtt_outbox_storage, &s_mqtt_outbox_struct);
     }
+    if (s_mqtt_outbox_lock == NULL) {
+        s_mqtt_outbox_lock = xSemaphoreCreateMutexStatic(
+            &s_mqtt_outbox_lock_storage);
+    }
 
     esp_err_t err = iot_mqtt_client_create(
         &cfg, &callbacks, NULL, &s_mqtt_client);
@@ -2225,7 +2235,7 @@ static void mqtt_start(void)
 
 
 #define MQTT_MESSAGE_ID_MAX              48
-#define MQTT_ENRICHED_PAYLOAD_MAX       MQTT_PAYLOAD_MAX
+#define MQTT_ENRICHED_PAYLOAD_MAX       MQTT_TELEMETRY_PAYLOAD_MAX
 
 static uint32_t s_mqtt_boot_epoch;
 static uint32_t s_mqtt_message_seq;
@@ -2335,23 +2345,41 @@ static bool mqtt_try_publish(const char *topic_suffix, const char *data,
 static void mqtt_outbox_store(const char *topic_suffix, const char *data,
                               bool retain)
 {
-    if (s_mqtt_outbox == NULL) {
+    if (s_mqtt_outbox == NULL || s_mqtt_outbox_lock == NULL) {
         return;
     }
-    mqtt_outbox_msg_t msg;
-    memset(&msg, 0, sizeof(msg));
-    strlcpy(msg.topic_suffix, topic_suffix, sizeof(msg.topic_suffix));
-    strlcpy(msg.payload, data, sizeof(msg.payload));
-    msg.retain = retain;
-
-    if (xQueueSend(s_mqtt_outbox, &msg, 0) != pdTRUE) {
-        mqtt_outbox_msg_t dropped;
-        // Bounded buffer: discard the oldest telemetry first.
-        xQueueReceive(s_mqtt_outbox, &dropped, 0);
-        xQueueSend(s_mqtt_outbox, &msg, 0);
-        ESP_LOGW(TAG, "MQTT outbox full; oldest telemetry dropped: %s",
-                 dropped.topic_suffix);
+    if (strlen(data) >= sizeof(s_mqtt_outbox_scratch.payload)) {
+        ESP_LOGW(TAG, "MQTT payload too long; dropped: %s len=%u max=%u",
+                 topic_suffix, (unsigned)strlen(data),
+                 (unsigned)sizeof(s_mqtt_outbox_scratch.payload));
+        return;
     }
+    if (xSemaphoreTake(s_mqtt_outbox_lock, pdMS_TO_TICKS(10)) != pdTRUE) {
+        ESP_LOGW(TAG, "MQTT outbox busy; dropped: %s", topic_suffix);
+        return;
+    }
+
+    mqtt_outbox_msg_t *msg = &s_mqtt_outbox_scratch;
+    memset(msg, 0, sizeof(*msg));
+    strlcpy(msg->topic_suffix, topic_suffix, sizeof(msg->topic_suffix));
+    strlcpy(msg->payload, data, sizeof(msg->payload));
+    msg->retain = retain;
+
+    if (xQueueSend(s_mqtt_outbox, msg, 0) != pdTRUE) {
+        // Bounded buffer: discard the oldest telemetry first.
+        xQueueReceive(s_mqtt_outbox, msg, 0);
+        ESP_LOGW(TAG, "MQTT outbox full; oldest dropped: %s",
+                 msg->topic_suffix);
+        memset(msg, 0, sizeof(*msg));
+        strlcpy(msg->topic_suffix, topic_suffix, sizeof(msg->topic_suffix));
+        strlcpy(msg->payload, data, sizeof(msg->payload));
+        msg->retain = retain;
+        if (xQueueSend(s_mqtt_outbox, msg, 0) != pdTRUE) {
+            ESP_LOGW(TAG, "MQTT outbox full; dropped: %s", topic_suffix);
+        }
+    }
+
+    xSemaphoreGive(s_mqtt_outbox_lock);
 }
 
 void mqtt_pub_retained(const char *topic_suffix, const char *data, bool retain)

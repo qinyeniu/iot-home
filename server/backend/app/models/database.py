@@ -66,6 +66,7 @@ class Command(Base):
     request_id = Column(String(80), nullable=True, comment="端到端请求ID")
     source = Column(String(16), nullable=False, default="api", comment="命令来源：manual/rule")
     rule_id = Column(String(80), nullable=True, comment="触发规则ID")
+    execution_id = Column(String(80), nullable=True, comment="规则执行事件ID")
     error = Column(String(255), nullable=True, comment="失败原因")
     status = Column(Enum("pending", "sent", "acknowledged", "failed", "superseded", "timeout"), default="pending", comment="命令状态")
     created_at = Column(DateTime, default=func.now(), comment="创建时间")
@@ -79,6 +80,7 @@ class Command(Base):
         Index("idx_created_at", "created_at"),
         Index("idx_command_outbox", "device_id", "status", "sent_at", "id"),
         Index("idx_command_request", "request_id"),
+        Index("idx_command_execution", "execution_id"),
         {"comment": "设备命令表"}
     )
 

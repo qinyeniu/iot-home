@@ -26,11 +26,15 @@ from app.config import settings
 from app.services.topics import device_command_topic, split_device_id
 from app.services.command_ack import SWITCH_COMMANDS, acknowledge_switch_command
 from app.services.rf_policy import rf_policy_states, SUPPORTED_POWERS
-from app.services.rule_execution_ack import confirm_rule_executions
+from app.services.rule_execution_ack import (
+    confirm_rule_executions,
+    record_rule_action_commands,
+)
 from app.services.envelope import parse_envelope, validate_message_id
 from app.models.session import async_session_factory
 from app.models.database import (
     Alert,
+    Command,
     Device,
     Metric,
     ProcessedMessage,
@@ -997,6 +1001,15 @@ class MQTTService:
                     event_ts=ts,
                     received_at=received_at,
                 )
+            )
+            await record_rule_action_commands(
+                session,
+                gateway_id,
+                rule_id,
+                execution_id,
+                actions,
+                results,
+                received_at,
             )
             await session.commit()
             logger.info(

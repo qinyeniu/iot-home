@@ -68,6 +68,15 @@ iot-home/{gateway_id}/rule_event
 - 按 `execution_id` 幂等：重复事件直接忽略；
 - 缺少 `execution_id` / `rule_id`、`status` 非法、数组字段类型错误时
   丢弃并告警；
+- 规则动作在网关本地走 ZCL，不经过云端命令 API。云端收到事件后，
+  为每个 `accepted` 明确的 `command` 动作补一条 `commands` 审计行：
+  - `source=rule`、`rule_id`、`execution_id` 写入命令行；
+  - 开关命令 `status=sent`，等 `on_off` 遥测做物理确认；
+  - 非开关命令无物理反馈，接受即 `acknowledged`；
+  - 被拒绝动作记 `failed`，`error=rule_action_rejected`；
+  - 目标节点必须存在且 `parent_id` 等于上报网关，否则跳过该动作，
+    不影响规则执行事件入库。
+- `execution_id` 可反查同一规则执行产生的命令，人工命令该字段为空。
 - 存储表 `rule_executions`，查询接口：
   - `GET /api/rule-executions?gateway_id=&rule_id=&status=&limit=`
   - `GET /api/rule-executions/{execution_id}`
@@ -76,4 +85,6 @@ iot-home/{gateway_id}/rule_event
 
 - 新库：启动时 `Base.metadata.create_all` 自动建表；
 - 已有库：`server/mysql/migrations/2026-11-29_rule_execution.sql`
-  可重复执行。
+  可重复执行；
+- 规则动作命令关联：`server/mysql/migrations/2026-11-29_rule_command_link.sql`
+  为 `commands` 增加 `execution_id` 列与索引，可重复执行。

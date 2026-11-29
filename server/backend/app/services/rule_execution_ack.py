@@ -6,10 +6,110 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.database import RuleExecution
+from app.models.database import Command, Device, RuleExecution
+from app.services.command_ack import SWITCH_COMMANDS
 
 CONFIRMABLE_COMMANDS = {"on": 1, "off": 0}
 RULE_CONFIRM_WINDOW_SECONDS = 60
+
+
+async def record_rule_action_commands(
+    session: AsyncSession,
+    gateway_id: str,
+    rule_id: str,
+    execution_id: str,
+    actions: object,
+    results: object,
+    received_at: datetime,
+) -> list[Command]:
+    """把网关已下发的 command 动作补成 Command 审计行。
+
+    规则动作在网关本地走 ZCL，不经过云端命令 API。这里只记录网关已接受
+    并下发的事实：开关命令保持 sent，等待 on_off 遥测做物理确认；非开关
+    命令没有物理反馈，接受即 acknowledged。被拒绝的动作记为 failed。
+    """
+    if not isinstance(actions, list) or not isinstance(results, list):
+        return []
+
+    created: list[Command] = []
+    for index, action in enumerate(actions):
+        if index >= len(results):
+            break
+        if not isinstance(action, dict):
+            continue
+        result = results[index]
+        if not isinstance(result, dict):
+            continue
+        if action.get("type", "command") != "command":
+            continue
+        accepted = result.get("accepted")
+        if not isinstance(accepted, bool):
+            continue
+
+        node_id = action.get("device")
+        command_name = action.get("command")
+        if not isinstance(node_id, str) or not node_id:
+            continue
+        if not isinstance(command_name, str) or not 1 <= len(command_name) <= 64:
+            continue
+
+        device_id = (
+            node_id
+            if node_id.startswith(f"{gateway_id}-")
+            else f"{gateway_id}-{node_id}"
+        )
+        if len(device_id) > 64:
+            continue
+
+        # 只接受本网关下的已注册节点，避免跨网关伪造或外键失败。
+        known = await session.scalar(
+            select(Device.id).where(
+                Device.id == device_id,
+                Device.parent_id == gateway_id,
+            )
+        )
+        if known is None:
+            continue
+
+        payload = action.get("payload")
+        if not isinstance(payload, dict):
+            payload = None
+
+        if not accepted:
+            status = "failed"
+            error = "rule_action_rejected"
+            sent_at = None
+            accepted_at = None
+            acknowledged_at = None
+        else:
+            error = None
+            sent_at = received_at
+            accepted_at = received_at
+            if command_name in SWITCH_COMMANDS:
+                status = "sent"
+                acknowledged_at = None
+            else:
+                status = "acknowledged"
+                acknowledged_at = received_at
+
+        command = Command(
+            device_id=device_id,
+            command=command_name,
+            payload=payload,
+            request_id=f"{execution_id}:{index}"[:80],
+            source="rule",
+            rule_id=rule_id,
+            execution_id=execution_id,
+            error=error,
+            status=status,
+            sent_at=sent_at,
+            accepted_at=accepted_at,
+            acknowledged_at=acknowledged_at,
+        )
+        session.add(command)
+        created.append(command)
+
+    return created
 
 
 async def confirm_rule_executions(

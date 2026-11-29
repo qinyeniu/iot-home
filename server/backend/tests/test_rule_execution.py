@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import StaticPool
 
 import app.services.mqtt as mqtt_module
-from app.models.database import Base, RuleExecution
+from app.models.database import Base, Command, Device, RuleExecution
 from app.models.session import get_session
 from app.routers.rule_executions import router as rule_executions_router
 from app.services.mqtt import MQTTService
@@ -70,6 +70,25 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
                 select(func.count()).select_from(RuleExecution)
             )
 
+    async def add_device(self, node_id: str = "zb-9f70") -> None:
+        async with self.factory() as session:
+            session.add(
+                Device(
+                    id=f"gw-001-{node_id}",
+                    name=node_id,
+                    type="sensor",
+                    parent_id="gw-001",
+                )
+            )
+            await session.commit()
+
+    async def get_commands(self) -> list[Command]:
+        async with self.factory() as session:
+            result = await session.execute(
+                select(Command).order_by(Command.id)
+            )
+            return list(result.scalars())
+
     async def test_event_is_persisted(self):
         await self.service._handle_rule_event("gw-001", _event(), False)
 
@@ -97,6 +116,78 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
         async with self.factory() as session:
             row = await session.scalar(select(RuleExecution))
             self.assertEqual(row.status, "dispatched")
+
+    async def test_command_action_creates_audited_command(self):
+        await self.add_device()
+
+        await self.service._handle_rule_event("gw-001", _event(), False)
+
+        commands = await self.get_commands()
+        self.assertEqual(len(commands), 1)
+        command = commands[0]
+        self.assertEqual(command.device_id, "gw-001-zb-9f70")
+        self.assertEqual(command.command, "on")
+        self.assertEqual(command.source, "rule")
+        self.assertEqual(command.rule_id, "gw-001-rule-0001")
+        self.assertEqual(command.execution_id, "rexec-1234abcd-0001")
+        self.assertEqual(command.status, "sent")
+        self.assertIsNotNone(command.sent_at)
+        self.assertIsNotNone(command.accepted_at)
+        self.assertIsNone(command.confirmed_at)
+
+    async def test_rejected_command_action_is_failed(self):
+        await self.add_device()
+        event = _event(
+            status="failed",
+            results=[
+                {
+                    "type": "command",
+                    "device": "zb-9f70",
+                    "command": "on",
+                    "accepted": False,
+                }
+            ],
+        )
+
+        await self.service._handle_rule_event("gw-001", event, False)
+
+        commands = await self.get_commands()
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0].status, "failed")
+        self.assertEqual(commands[0].error, "rule_action_rejected")
+        self.assertIsNone(commands[0].accepted_at)
+        self.assertIsNone(commands[0].confirmed_at)
+
+    async def test_action_for_unknown_device_skips_command(self):
+        await self.service._handle_rule_event("gw-001", _event(), False)
+
+        self.assertEqual(await self.get_commands(), [])
+        self.assertEqual(await self.count(), 1)
+
+    async def test_duplicate_event_does_not_duplicate_command(self):
+        await self.add_device()
+        await self.service._handle_rule_event("gw-001", _event(), False)
+        await self.service._handle_rule_event("gw-001", _event(), False)
+
+        self.assertEqual(len(await self.get_commands()), 1)
+
+    async def test_rule_command_is_confirmed_by_telemetry(self):
+        await self.add_device()
+        await self.service._handle_rule_event("gw-001", _event(), False)
+
+        await self.service._handle_telemetry(
+            "gw-001", "zb-9f70", {"data": {"on_off": 1}}, False
+        )
+
+        commands = await self.get_commands()
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0].status, "acknowledged")
+        self.assertIsNotNone(commands[0].confirmed_at)
+
+        async with self.factory() as session:
+            row = await session.scalar(select(RuleExecution))
+            self.assertEqual(row.status, "confirmed")
+            self.assertIsNotNone(row.confirmed_at)
 
     async def test_missing_execution_id_is_ignored(self):
         await self.service._handle_rule_event(

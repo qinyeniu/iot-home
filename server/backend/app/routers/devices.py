@@ -66,6 +66,7 @@ class CommandResponse(BaseModel):
     request_id: Optional[str] = None
     source: str = "api"
     rule_id: Optional[str] = None
+    execution_id: Optional[str] = None
     error: Optional[str] = None
     status: str
     created_at: datetime
@@ -461,6 +462,7 @@ async def send_command(
         request_id=command.request_id,
         source=command.source,
         rule_id=command.rule_id,
+        execution_id=command.execution_id,
         error=command.error,
         status=command.status,
         created_at=command.created_at,

@@ -6,6 +6,7 @@
 """
 
 import logging
+import re
 from datetime import datetime
 from typing import Any, List, Optional
 
@@ -29,6 +30,10 @@ from app.services.rule_dispatch import (
 router = APIRouter(prefix="/api/rules", tags=["规则管理"])
 
 logger = logging.getLogger(__name__)
+
+NODE_ID_PATTERN = re.compile(r"^zb-[0-9a-fA-F]{4}$")
+SUPPORTED_ACTION_TYPES = frozenset({"command", "alert", "delay"})
+MAX_RULE_ACTIONS = 32
 
 
 # ---------- Pydantic 模型 ----------
@@ -154,6 +159,44 @@ def _ensure_firmware_rule_fits(rule: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
+    """拒绝固件无法执行或缺少必要字段的动作。"""
+    if not isinstance(actions, list) or not actions:
+        raise HTTPException(status_code=422, detail="规则至少需要一个动作")
+    if len(actions) > MAX_RULE_ACTIONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"规则动作不能超过 {MAX_RULE_ACTIONS} 个",
+        )
+
+    for index, action in enumerate(actions, start=1):
+        if not isinstance(action, dict):
+            raise HTTPException(
+                status_code=422, detail=f"动作 {index} 必须是对象"
+            )
+        action_type = action.get("type", "command")
+        if action_type not in SUPPORTED_ACTION_TYPES:
+            raise HTTPException(
+                status_code=422,
+                detail=f"动作 {index} 类型不支持: {action_type}",
+            )
+        if action_type != "command":
+            continue
+
+        device = action.get("device")
+        if not isinstance(device, str) or not NODE_ID_PATTERN.fullmatch(device):
+            raise HTTPException(
+                status_code=422,
+                detail=f"动作 {index} 需要合法节点ID（zb-XXXX）",
+            )
+        command = action.get("command")
+        if not isinstance(command, str) or not 1 <= len(command) <= 64:
+            raise HTTPException(
+                status_code=422,
+                detail=f"动作 {index} 需要 1-64 字符的 command",
+            )
+
+
 def _response(rule: Rule, published: bool = False, op: Optional[str] = None) -> RuleResponse:
     """从 Rule 构造响应对象（rule_id 映射自 id 字段）。"""
     data = _rule_to_dict(rule)
@@ -196,6 +239,7 @@ async def create_rule(
     existing_ids = {row[0] for row in result.all()}
     rule_id = _next_rule_id(request.gateway_id, existing_ids)
 
+    _validate_rule_actions([a.model_dump() for a in request.actions])
     _ensure_firmware_rule_fits(
         {
             "rule_id": rule_id,
@@ -274,6 +318,7 @@ async def update_rule(
         candidate["conditions"] = request.conditions.model_dump()
     if request.actions is not None:
         candidate["actions"] = [a.model_dump() for a in request.actions]
+    _validate_rule_actions(candidate["actions"])
     _ensure_firmware_rule_fits(candidate)
 
     if request.name is not None:

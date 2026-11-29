@@ -187,6 +187,75 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["version"], 1)
         self.assertEqual(len(data["actions"]), 1)
 
+    async def test_create_rule_rejects_command_without_device(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[{"type": "command", "command": "off"}]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_invalid_device(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "gw-001",
+                        "command": "off",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_command_without_name(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {"type": "command", "device": "zb-2b6a"}
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_unknown_action_type(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[{"type": "webhook", "url": "http://example"}]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_accepts_alert_action(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "alert",
+                        "level": "warn",
+                        "message": "温度过高",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+
+    async def test_update_rule_rejects_invalid_action(self):
+        await self.client.post("/api/rules", json=self._rule_payload())
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={"actions": [{"type": "command", "device": "bad"}]},
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        resp = await self.client.get("/api/rules/gw-001-rule-0001")
+        self.assertEqual(resp.json()["version"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

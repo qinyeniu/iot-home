@@ -8,6 +8,7 @@ from app.services.rule_schema import (
     normalize_action_payload,
     normalize_condition,
     normalize_conditions,
+    normalize_node_id,
 )
 
 
@@ -78,6 +79,19 @@ class NormalizeConditionTests(unittest.TestCase):
         )
         self.assertEqual(result["metric"], "temperature")
         self.assertEqual(result["operator"], "ge")
+
+    def test_full_device_id_is_normalized(self):
+        result = normalize_condition(_metric(device="gw-001-zb-941C"))
+        self.assertEqual(result["device"], "zb-941c")
+
+    def test_node_id_helper_accepts_both_forms(self):
+        self.assertEqual(normalize_node_id("zb-941C"), "zb-941c")
+        self.assertEqual(normalize_node_id("gw-001-zb-9F70"), "zb-9f70")
+
+    def test_node_id_helper_rejects_malformed_values(self):
+        for value in ("gw-001", "zb-9f7", "xzb-941c", "zb-941cx", None):
+            with self.assertRaises(RuleSchemaError):
+                normalize_node_id(value)
 
     def test_metric_aliases(self):
         aliases = {

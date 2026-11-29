@@ -6,7 +6,6 @@
 """
 
 import logging
-import re
 from datetime import datetime
 from typing import Any, List, Optional
 
@@ -30,13 +29,13 @@ from app.services.rule_schema import (
     RuleSchemaError,
     normalize_action_payload,
     normalize_conditions,
+    normalize_node_id,
 )
 
 router = APIRouter(prefix="/api/rules", tags=["规则管理"])
 
 logger = logging.getLogger(__name__)
 
-NODE_ID_PATTERN = re.compile(r"^zb-[0-9a-fA-F]{4}$")
 SUPPORTED_ACTION_TYPES = frozenset({"command", "alert", "delay"})
 MAX_RULE_ACTIONS = 32
 
@@ -196,12 +195,12 @@ def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
         if action_type != "command":
             continue
 
-        device = action.get("device")
-        if not isinstance(device, str) or not NODE_ID_PATTERN.fullmatch(device):
-            raise HTTPException(
-                status_code=422,
-                detail=f"动作 {index} 需要合法节点ID（zb-XXXX）",
+        try:
+            action["device"] = normalize_node_id(
+                action.get("device"), f"动作 {index} device"
             )
+        except RuleSchemaError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         command = action.get("command")
         if not isinstance(command, str) or not 1 <= len(command) <= 64:
             raise HTTPException(
@@ -357,7 +356,7 @@ async def update_rule(
         rule.target = request.target
     rule.conditions = candidate["conditions"]
     if request.actions is not None:
-        rule.actions = [a.model_dump() for a in request.actions]
+        rule.actions = candidate["actions"]
     if request.enabled is not None:
         rule.enabled = request.enabled
     rule.version += 1

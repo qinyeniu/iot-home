@@ -211,6 +211,53 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(resp.status_code, 422, resp.text)
 
+    async def test_create_rule_normalizes_full_device_ids(self):
+        payload = self._rule_payload(
+            conditions={
+                "all": [
+                    {
+                        "type": "metric",
+                        "device": "gw-001-zb-941C",
+                        "metric": "temperature",
+                        "operator": "gt",
+                        "value": 30,
+                    }
+                ]
+            },
+            actions=[
+                {
+                    "type": "command",
+                    "device": "gw-001-zb-9F70",
+                    "command": "buzzer",
+                    "payload": {"value": 0},
+                }
+            ],
+        )
+        resp = await self.client.post("/api/rules", json=payload)
+        self.assertEqual(resp.status_code, 201, resp.text)
+        data = resp.json()
+        self.assertEqual(data["conditions"]["all"][0]["device"], "zb-941c")
+        self.assertEqual(data["actions"][0]["device"], "zb-9f70")
+
+    async def test_update_rule_normalizes_full_device_ids(self):
+        created = await self.client.post("/api/rules", json=self._rule_payload())
+        self.assertEqual(created.status_code, 201, created.text)
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={
+                "actions": [
+                    {
+                        "type": "command",
+                        "device": "gw-001-zb-9F70",
+                        "command": "buzzer",
+                        "payload": {"value": 0},
+                    }
+                ]
+            },
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(resp.json()["actions"][0]["device"], "zb-9f70")
+
     async def test_create_rule_rejects_command_without_name(self):
         resp = await self.client.post(
             "/api/rules",

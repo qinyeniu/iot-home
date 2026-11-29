@@ -3,7 +3,10 @@
 import re
 from typing import Any
 
-NODE_ID_PATTERN = re.compile(r"^zb-[0-9a-fA-F]{4}$")
+SHORT_NODE_ID_PATTERN = re.compile(r"^zb-([0-9a-fA-F]{4})$")
+FULL_NODE_ID_PATTERN = re.compile(
+    r"^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-zb-([0-9a-fA-F]{4})$"
+)
 MAX_CONDITIONS_PER_GROUP = 16
 
 METRIC_ALIASES = {
@@ -52,10 +55,21 @@ class RuleSchemaError(ValueError):
     """规则结构不符合固件执行能力。"""
 
 
+def normalize_node_id(value: Any, label: str = "节点ID") -> str:
+    """接受 ``zb-XXXX`` 与 ``<gateway>-zb-XXXX``，统一返回短 ID。"""
+    if isinstance(value, str):
+        match = SHORT_NODE_ID_PATTERN.fullmatch(value)
+        if match is None:
+            match = FULL_NODE_ID_PATTERN.fullmatch(value)
+        if match is not None:
+            return f"zb-{match.group(1).lower()}"
+    raise RuleSchemaError(
+        f"{label} 需要合法节点ID（zb-XXXX 或 gw-XXX-zb-XXXX）"
+    )
+
+
 def _node_id(value: Any, label: str) -> str:
-    if not isinstance(value, str) or not NODE_ID_PATTERN.fullmatch(value):
-        raise RuleSchemaError(f"{label} 需要合法节点ID（zb-XXXX）")
-    return value
+    return normalize_node_id(value, label)
 
 
 def normalize_condition(condition: Any, index: int = 1) -> dict[str, Any]:

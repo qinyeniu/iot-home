@@ -553,6 +553,26 @@ static void test_full_device_id_is_accepted(void)
     CHECK(s_cmd_addr == 0x9f70);
 }
 
+static void test_trigger_device_uses_condition_device(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-trigger-device", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x9f70);
+
+    CHECK(s_cmd_count == 1);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *trigger = cJSON_GetObjectItem(event, "trigger_device");
+        CHECK(cJSON_IsString(trigger) &&
+              strcmp(trigger->valuestring, "zb-941c") == 0);
+        cJSON_Delete(event);
+    }
+}
+
 static void test_malformed_device_id_is_rejected(void)
 {
     engine_boot();
@@ -597,6 +617,7 @@ int main(void)
     test_device_status_condition();
     test_priority_orders_actions();
     test_full_device_id_is_accepted();
+    test_trigger_device_uses_condition_device();
     test_malformed_device_id_is_rejected();
 
     if (s_failures != 0) {

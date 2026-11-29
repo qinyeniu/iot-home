@@ -524,9 +524,22 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
     snprintf(execution_id, sizeof(execution_id), "rexec-%08lx-%04x",
              (unsigned long)esp_random(),
              (unsigned)(now_ms & 0xFFFF));
+
+    uint16_t event_addr = trigger_addr;
+    const cJSON *condition_device =
+        trigger_condition != NULL
+            ? cJSON_GetObjectItem(trigger_condition, "device")
+            : NULL;
+    uint16_t condition_addr = 0;
+    if (cJSON_IsString(condition_device) &&
+        rule_parse_node_addr(condition_device->valuestring,
+                             &condition_addr)) {
+        event_addr = condition_addr;
+    }
+
     char trigger_device[16];
     snprintf(trigger_device, sizeof(trigger_device), "zb-%04x",
-             (unsigned)trigger_addr);
+             (unsigned)event_addr);
 
     cJSON *root = cJSON_CreateObject();
     if (root != NULL) {
@@ -538,7 +551,7 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
 
         iot_rule_metric_snapshot_t snap;
         if (s_cb.metric_get != NULL &&
-            s_cb.metric_get(trigger_addr, &snap)) {
+            s_cb.metric_get(event_addr, &snap)) {
             cJSON *snapshot = cJSON_CreateObject();
             if (snapshot != NULL) {
                 cJSON_AddNumberToObject(snapshot, "temperature",

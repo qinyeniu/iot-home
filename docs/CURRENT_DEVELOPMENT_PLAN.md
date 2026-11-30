@@ -24,6 +24,8 @@
   悬空的 `RuleExecution` 收敛为 `failed`
   （`physical_confirmation_timeout`），未完成/已确认执行不降级。
   后端全量 **241 passed / 3 skipped / 53 subtests**。
+- `run_driver_checks.ps1` 全量通过；三端镜像
+  网关 `0x1686B0`、节点 A `0xEE140`、节点 B `0x7EF10`。
 
 ## 2026-11-29 最新状态（优先于下文 2026-11-14 计划）
 

@@ -352,6 +352,56 @@ MQTT_ENABLE_LEGACY_ACCOUNT=true
 
 在网关确认使用独立账号前，不移除旧账号。
 
+### 4.1 本固件（ESP32-C6 网关）的具体切换步骤
+
+前置：网关必须运行开启配网的镜像
+（`-DIOT_GATEWAY_PROVISIONING_ENABLE=ON`，构建目录
+`firmware/gateway/build-prov`）。默认镜像不含 `reprovision` 命令。
+
+1. 触发重配网（由运维从 broker 侧发布，需 backend 写权限）：
+
+   ```text
+   topic:   iot-home/gw-001/nodes/gw-001/cmd
+   payload: {"command":"reprovision"}
+   ```
+
+   网关会清空产品 A/B bundle 并重启，进入开放 SoftAP
+   `IoT-Home-90DD`（SSID 取 AP MAC 后两字节，信道 1）。
+   Zigbee 分区与 NVS 其他键不受影响。
+
+2. 用手机或电脑加入该热点，打开 `http://192.168.4.1`，填写：
+
+   - Wi-Fi SSID / 密码：家庭 2.4 GHz 网络（不要填 5 GHz）；
+   - MQTT host：`8.163.110.27`，port：`1883`，TLS：关闭；
+   - MQTT 用户名：`iot_gateway`；
+   - MQTT 密码：服务器 `.env` 的 `MQTT_GATEWAY_PASSWORD`，
+     只在本地查看和输入，不发送到聊天、不写入仓库；
+   - Gateway ID：`gw-001`。
+
+   先点“测试连接”，通过后再点“保存配置”。测试失败可原地重试，
+   不会写入 bundle。
+
+3. 网关重启后回到正常模式。服务器侧确认：
+
+   ```bash
+   docker logs iot-mosquitto --since 5m 2>&1 | grep "as gw-001"
+   curl -fsS http://127.0.0.1:8000/api/devices?limit=5
+   ```
+
+   预期出现 `u'iot_gateway'`，网关与两个节点恢复 online。
+
+4. 成功后把默认（配网关闭）镜像重新烧回 app 分区，再执行第 5 节
+   关闭 legacy 账号并重建 Mosquitto。
+
+### 4.2 回退
+
+- 页面测试失败：留在 AP 模式重试；bundle 未写入。
+- 已提交但连不上：legacy 账号仍启用；命令通道可用时重发
+  `reprovision` 回到 AP。
+- 命令通道也不可用：先备份 NVS 分区（偏移 `0x9000`、长 `0x6000`），
+  仅擦该分区，网关重启后进入 AP 配网；`zb_storage`
+  （`0x390000`）和 `zb_fct`（`0x394000`）不要动。
+
 ## 5. 窗口 2：移除旧账号
 
 ### 5.1 修改 `.env`

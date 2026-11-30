@@ -26,6 +26,14 @@
   后端全量 **241 passed / 3 skipped / 53 subtests**。
 - `run_driver_checks.ps1` 全量通过；三端镜像
   网关 `0x1686B0`、节点 A `0xEE140`、节点 B `0x7EF10`。
+- 分账号 ACL 已完成 Phase A：`iot_backend`/`iot_gateway`/`iot_user`
+  三账号并存，后端切 `iot_backend`，匿名被拒，
+  `PHASE_A_PASS=20261130-092419`。
+- 根因记录：网关 MQTT 凭据实际来自 NVS，不是编译期
+  `mqtt_secrets.h`；临时 override 已撤回，干净镜像 `0x1686B0`
+  已烧录 COM6（仅 app），网关以 `iot_user` 重连、三端 online。
+- Phase B 待维护窗口：把网关 NVS 凭据迁到 `iot_gateway`，
+  再设 `MQTT_ENABLE_LEGACY_ACCOUNT=false` 并移除 `iot_user`。
 
 ## 2026-11-29 最新状态（优先于下文 2026-11-14 计划）
 

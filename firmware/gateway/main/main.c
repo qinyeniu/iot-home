@@ -1641,9 +1641,10 @@ static bool gateway_send_nodeb_cmd(uint16_t short_addr,
 }
 
 #if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
-#define REPROVISION_REBOOT_DELAY_MS 1500
+#define REPROVISION_REBOOT_DELAY_US 1500000LL
 
 static bool s_reprovision_requested;
+static esp_timer_handle_t s_reprovision_timer;
 
 static void gateway_publish_self_cmd_ack(const char *request_id,
                                          const char *command,
@@ -1669,11 +1670,39 @@ static void gateway_publish_self_cmd_ack(const char *request_id,
     cJSON_Delete(root);
 }
 
-static void gateway_reprovision_restart_task(void *arg)
+static void gateway_reprovision_restart_callback(void *arg)
 {
     (void)arg;
-    vTaskDelay(pdMS_TO_TICKS(REPROVISION_REBOOT_DELAY_MS));
     esp_restart();
+}
+
+static bool gateway_reprovision_schedule_restart(void)
+{
+    if (s_reprovision_timer == NULL) {
+        const esp_timer_create_args_t args = {
+            .callback = gateway_reprovision_restart_callback,
+            .arg = NULL,
+            .name = "prov_restart",
+        };
+        esp_err_t err = esp_timer_create(&args, &s_reprovision_timer);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "Reprovision timer create failed: %s",
+                     esp_err_to_name(err));
+            return false;
+        }
+    }
+
+    esp_err_t err = esp_timer_start_once(s_reprovision_timer,
+                                         REPROVISION_REBOOT_DELAY_US);
+    if (err == ESP_ERR_INVALID_STATE) {
+        return true;
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Reprovision timer start failed: %s",
+                 esp_err_to_name(err));
+        return false;
+    }
+    return true;
 }
 
 static void gateway_handle_reprovision_request(const char *request_id)
@@ -1694,10 +1723,9 @@ static void gateway_handle_reprovision_request(const char *request_id)
 
     ESP_LOGW(TAG, "Reprovision accepted; product bundle cleared, restarting");
     gateway_publish_self_cmd_ack(request_id, "reprovision", "success");
-    if (xTaskCreate(gateway_reprovision_restart_task, "prov_restart", 2048,
-                    NULL, 5, NULL) != pdPASS) {
-        ESP_LOGE(TAG, "Reprovision restart task creation failed");
-        vTaskDelay(pdMS_TO_TICKS(REPROVISION_REBOOT_DELAY_MS));
+    if (!gateway_reprovision_schedule_restart()) {
+        ESP_LOGW(TAG, "Reprovision timer unavailable; direct restart fallback");
+        vTaskDelay(pdMS_TO_TICKS(REPROVISION_REBOOT_DELAY_US / 1000LL));
         esp_restart();
     }
 }
@@ -1737,9 +1765,11 @@ static void gateway_handle_node_cmd(const char *topic, const char *payload)
             return;
         }
         cJSON *command = cJSON_GetObjectItem(root, "command");
+#if defined(IOT_GATEWAY_PROVISIONING_ENABLE) && IOT_GATEWAY_PROVISIONING_ENABLE
         cJSON *request_id_item = cJSON_GetObjectItem(root, "request_id");
         const char *request_id = cJSON_IsString(request_id_item)
                                ? request_id_item->valuestring : NULL;
+#endif
         if (cJSON_IsString(command) &&
             strcmp(command->valuestring, "permit_join") == 0) {
             ESP_LOGI(TAG, "CMD: gw-001 permit_join (180s)");

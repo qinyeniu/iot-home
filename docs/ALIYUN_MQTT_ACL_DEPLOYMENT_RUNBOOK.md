@@ -3,19 +3,23 @@
 更新时间：2026-09-24  
 适用服务器：**阿里云 ECS**  
 适用范围：Mosquitto 账号分离、关闭匿名、最小权限 ACL  
-状态：**仅手册，未远程执行；需用户明确选择维护窗口后共同操作**
+状态：**Phase A/B 已于 2026-12-12 完成；本文保留操作与回退记录**
 
-## 2026-12-12 Phase B 进展
+## 2026-12-12 Phase B 完成记录
 
 - 网关配网已保存为 `iot_gateway`，15:47:28 与 15:49:29 均有
   Mosquitto 成功认证记录；保存后重启曾因目标 AP 暂时不可见
   发生两次 warm reboot，第三次启动恢复。
 - 默认“配网关闭”镜像 `0x1686B0` 已只烧 COM6 app；
   A/B bundle 保留，启动未进入 SoftAP。
-- 当前 `CU_0D84` 不在现场 Wi‑Fi 环境中，网关无法重新 online，
-  因此**尚未执行** `MQTT_ENABLE_LEGACY_ACCOUNT=false`。
-- 恢复条件：网关以 `iot_gateway` 稳定 online，且节点遥测和
-  命令链路正常后，再按第 4 节关闭 legacy `iot_user`。
+- 17:47:58 `CU_0D84` 恢复后，网关以 `iot_gateway` 自动重连；
+  稳定观察 3 分钟后，17:51:42 执行
+  `MQTT_ENABLE_LEGACY_ACCOUNT=false`，只重建 Mosquitto。
+- 验证结果：账号文件只剩 `iot_backend`、`iot_gateway`；
+  匿名与旧账号认证均被拒绝；网关于 17:51:58 重连，
+  节点 A/B 保持 online，后端 API 健康。
+- 配置备份位于仓库外
+  `/root/backups/iot-home/mqtt-acl-20261212-175137`。
 
 ## 0. 本手册不做什么
 

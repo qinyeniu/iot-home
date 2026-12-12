@@ -15,9 +15,10 @@
   测试/提交断线后的状态恢复轮询。
 - 默认镜像已重建为 `0x1686B0` 并只烧 COM6 app；
   NVS/Zigbee/分区表未动，启动确认读取 A/B bundle 且未进入配网。
-- 当前外部阻塞：宿主机已不在 `CU_0D84`（改连
-  `TP-LINK_2558HGM` 信道 6），网关扫描不到目标 SSID，
-  正在安全重试。legacy `iot_user` 暂不关闭。
+- 17:47 `CU_0D84` 恢复后网关自动以 `iot_gateway` 重连；
+  17:51 已关闭 legacy `iot_user`，Mosquitto 只保留
+  `iot_backend`、`iot_gateway`，匿名与旧账号均被拒绝；
+  节点 A/B 和后台业务正常。Phase B 完成。
 - 待修缺陷：`reprovision` ack success 后未可靠执行重启。
 - 详细证据见 `docs/HANDOFF_2026-12-12.md`。
 

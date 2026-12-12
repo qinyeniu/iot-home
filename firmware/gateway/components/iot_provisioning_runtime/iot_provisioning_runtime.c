@@ -6,6 +6,7 @@
 
 #ifndef IOT_PROVISIONING_RUNTIME_HOST_TEST
 #include "esp_event.h"
+#include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_wifi.h"
 #include "esp_wifi_default.h"
@@ -33,6 +34,8 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
     wifi_init_config_t wifi_init_config = WIFI_INIT_CONFIG_DEFAULT();
     wifi_config_t ap_config = {0};
     esp_err_t ret;
+
+    esp_log_level_set("wifi", ESP_LOG_INFO);
 
     ret = esp_netif_init();
     if (ret == ESP_OK) {
@@ -97,6 +100,13 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
         return ret;
     }
 
+    // HT40 on 2.4 GHz makes phones flap between the setup AP and cellular.
+    ret = esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+    if (ret != ESP_OK) {
+        (void)runtime_platform_stop();
+        return ret;
+    }
+
     ap_config.ap.ssid_len = (uint8_t)strlen(ssid);
     memcpy(ap_config.ap.ssid, ssid, ap_config.ap.ssid_len);
     ap_config.ap.channel = 1;
@@ -107,6 +117,20 @@ static esp_err_t runtime_platform_start(char *ssid, size_t capacity)
 
     ret = esp_wifi_set_config(WIFI_IF_AP, &ap_config);
     memset(&ap_config, 0, sizeof(ap_config));
+    if (ret != ESP_OK) {
+        (void)runtime_platform_stop();
+        return ret;
+    }
+
+    // Home 2.4 GHz APs in CN often run on channel 12/13. Without this the
+    // provisioning STA join fails with WIFI_ASSOC_TIMEOUT on those channels.
+    const wifi_country_t country = {
+        .cc = {'C', 'N'},
+        .schan = 1,
+        .nchan = 13,
+        .policy = WIFI_COUNTRY_POLICY_MANUAL,
+    };
+    ret = esp_wifi_set_country(&country);
     if (ret != ESP_OK) {
         (void)runtime_platform_stop();
         return ret;

@@ -205,3 +205,18 @@ Write-Output "PASS status_capture"
 
 & (Join-Path $PSScriptRoot "verify_provisioning_reprovision_command.ps1")
 Write-Output "PASS reprovision_command"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_page_streaming.ps1")
+Write-Output "PASS page_streaming"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_captive_portal.ps1")
+Write-Output "PASS captive_portal"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_ap_ht20.ps1")
+Write-Output "PASS ap_ht20"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_country_code.ps1")
+Write-Output "PASS country_code"
+
+& (Join-Path $PSScriptRoot "verify_provisioning_page_recovery.ps1")
+Write-Output "PASS page_recovery"

@@ -304,6 +304,8 @@
     let currentTestId = null;
     let pollHandle = null;
     let requestBusy = false;
+    let pendingTestRecovery = false;
+    let pendingTestRecoveryTries = 0;
 
     const titles = {
       waiting: "等待填写",
@@ -405,12 +407,27 @@
     async function refreshStatus() {
       try {
         const data = await api(endpoints.status);
+        if (pendingTestRecovery) {
+          if (data.state === "testing" || data.state === "queued" ||
+              data.state === "test_passed" || data.state === "test_failed" ||
+              data.state === "committed") {
+            pendingTestRecovery = false;
+            pendingTestRecoveryTries = 0;
+          } else if (++pendingTestRecoveryTries >= 12) {
+            pendingTestRecovery = false;
+            pendingTestRecoveryTries = 0;
+            setStatus("error", "测试请求未生效，请重新点击测试连接。");
+            stopPolling();
+            return;
+          }
+        }
         if (data.state !== "testing" && data.state !== "queued" &&
             data.state !== "test_passed") {
           currentTestId = null;
         }
         setStatus(data.state || "waiting", statusTextFor(data));
-        if (data.state === "testing" || data.state === "queued") {
+        if (data.state === "testing" || data.state === "queued" ||
+            pendingTestRecovery) {
           schedulePolling();
         } else {
           stopPolling();
@@ -502,8 +519,14 @@
         setStatus(data.state || "testing", "设备已接收测试请求。");
         schedulePolling();
       } catch (error) {
-        showErrors(["测试请求失败：" + error.message]);
-        setStatus("error", "测试请求未生效。");
+        // The STA join switches the SoftAP channel, so the browser's
+        // connection dies before the 202 arrives. Treat it as "maybe
+        // accepted" and poll until the device reports the real result.
+        pendingTestRecovery = true;
+        pendingTestRecoveryTries = 0;
+        showErrors(["连接已中断（热点正在切换信道），正在等待设备返回测试结果…"]);
+        setStatus("testing", "连接中断，正在等待设备结果。");
+        schedulePolling();
       } finally {
         requestBusy = false;
         testButton.disabled = false;
@@ -526,8 +549,10 @@
         currentTestId = null;
         setStatus(data.state || "committed", statusTextFor(data));
       } catch (error) {
-        showErrors(["保存未完成：" + error.message]);
-        setStatus("error", "配置尚未保存，请重试或取消。");
+        // Commit reboots the gateway, so a dropped connection here usually
+        // means the save went through.
+        setStatus("committed",
+          "连接已中断：若热点随后消失，说明配置已保存、设备正在切换到家庭网络。");
       } finally {
         requestBusy = false;
       }

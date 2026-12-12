@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "esp_http_server.h"
+#include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/semphr.h"
@@ -22,6 +23,11 @@ static iot_http_adapter_t s_adapter;
 static esp_netif_t *s_ap_netif;
 static StaticSemaphore_t s_lock_buffer;
 static SemaphoreHandle_t s_lock;
+
+// The page is ~18 KB while the SoftAP TCP send window is ~5.7 KB; sending it
+// in one call fills the socket buffer and fails with EAGAIN (errno 11), which
+// shows up as a half-loaded page in the browser. Stream it in small chunks.
+#define PAGE_CHUNK_SIZE 1024
 
 static bool generate_test_id(char *test_id, size_t capacity, void *context)
 {
@@ -57,11 +63,48 @@ static esp_err_t send_page(httpd_req_t *request)
     const size_t length =
         (size_t)(iot_provisioning_page_html_end -
                  iot_provisioning_page_html_start);
+    const char *page = (const char *)iot_provisioning_page_html_start;
+    esp_err_t err;
 
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    return httpd_resp_send(request, (const char *)iot_provisioning_page_html_start,
-                           (ssize_t)length);
+
+    for (size_t offset = 0U; offset < length; ) {
+        size_t chunk = length - offset;
+        if (chunk > PAGE_CHUNK_SIZE) {
+            chunk = PAGE_CHUNK_SIZE;
+        }
+        err = httpd_resp_send_chunk(request, page + offset, (ssize_t)chunk);
+        if (err != ESP_OK) {
+            return err;
+        }
+        offset += chunk;
+    }
+
+    return httpd_resp_send_chunk(request, NULL, 0);
+}
+
+// Android/iOS/Windows probe for internet access right after joining a network.
+// Answering 404 (or 204 without the expected body) makes phones conclude the
+// network is broken and silently switch back to cellular, which looks like the
+// SoftAP dropping the station. Redirect every probe to the setup page so the
+// phone treats this as a captive portal and keeps the association.
+static esp_err_t captive_portal_handler(httpd_req_t *request)
+{
+    char location[32] = "http://192.168.4.1/";
+    esp_netif_ip_info_t ip = {0};
+
+    if (s_ap_netif != NULL &&
+        esp_netif_get_ip_info(s_ap_netif, &ip) == ESP_OK) {
+        snprintf(location, sizeof(location), "http://" IPSTR "/",
+                 IP2STR(&ip.ip));
+    }
+
+    httpd_resp_set_status(request, "302 Found");
+    httpd_resp_set_hdr(request, "Location", location);
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "text/plain");
+    return httpd_resp_send(request, "", 0);
 }
 
 static const char *response_status_text(uint16_t status_code)
@@ -267,6 +310,44 @@ static esp_err_t register_routes(void)
             .user_ctx = NULL,
         },
     };
+    static const httpd_uri_t portal_routes[] = {
+        {
+            .uri = "/generate_204",
+            .method = HTTP_GET,
+            .handler = captive_portal_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/gen_204",
+            .method = HTTP_GET,
+            .handler = captive_portal_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/hotspot-detect.html",
+            .method = HTTP_GET,
+            .handler = captive_portal_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/library/test/success.html",
+            .method = HTTP_GET,
+            .handler = captive_portal_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/connecttest.txt",
+            .method = HTTP_GET,
+            .handler = captive_portal_handler,
+            .user_ctx = NULL,
+        },
+        {
+            .uri = "/ncsi.txt",
+            .method = HTTP_GET,
+            .handler = captive_portal_handler,
+            .user_ctx = NULL,
+        },
+    };
     esp_err_t ret = httpd_register_uri_handler(s_server, &root_route);
 
     if (ret != ESP_OK) {
@@ -274,6 +355,12 @@ static esp_err_t register_routes(void)
     }
     for (size_t i = 0U; i < sizeof(api_routes) / sizeof(api_routes[0]); ++i) {
         ret = httpd_register_uri_handler(s_server, &api_routes[i]);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+    for (size_t i = 0U; i < sizeof(portal_routes) / sizeof(portal_routes[0]); ++i) {
+        ret = httpd_register_uri_handler(s_server, &portal_routes[i]);
         if (ret != ESP_OK) {
             return ret;
         }
@@ -325,8 +412,10 @@ esp_err_t iot_provisioning_runtime_http_start(
 
     s_ap_netif = ap_netif;
     config.stack_size = 6144;
-    config.max_uri_handlers = 6;
+    config.max_uri_handlers = 16;
     config.lru_purge_enable = true;
+    config.send_wait_timeout = 15;
+    config.recv_wait_timeout = 15;
     config.open_fn = bind_socket_to_ap;
 
     ret = httpd_start(&s_server, &config);

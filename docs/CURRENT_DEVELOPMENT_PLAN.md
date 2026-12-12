@@ -5,6 +5,22 @@
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
 
+## 2026-12-12 增补（优先于下文）
+
+- ACL Phase B 配网保存已成功：15:47:28 网关曾以 `iot_gateway`
+  连上 Mosquitto；保存重启后于 15:49:29 再次稳定上线，
+  节点 A/B 均恢复 online。
+- 配网页修复已完成并通过主机测试：1024 B 分块发送、
+  Captive Portal、SoftAP HT20、CN 1–13 信道、
+  测试/提交断线后的状态恢复轮询。
+- 默认镜像已重建为 `0x1686B0` 并只烧 COM6 app；
+  NVS/Zigbee/分区表未动，启动确认读取 A/B bundle 且未进入配网。
+- 当前外部阻塞：宿主机已不在 `CU_0D84`（改连
+  `TP-LINK_2558HGM` 信道 6），网关扫描不到目标 SSID，
+  正在安全重试。legacy `iot_user` 暂不关闭。
+- 待修缺陷：`reprovision` ack success 后未可靠执行重启。
+- 详细证据见 `docs/HANDOFF_2026-12-12.md`。
+
 ## 2026-11-30 增补（优先于下文）
 
 - 规则继电器物理确认闭环已完成：`relay` 纳入云端开关命令，

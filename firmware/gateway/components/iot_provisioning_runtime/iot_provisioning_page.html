@@ -273,6 +273,7 @@
   </main>
 
   <script>
+    const REQUEST_TIMEOUT_MS = 4000;
     const endpoints = {
       status: "/api/provision/status",
       test: "/api/provision/test",
@@ -306,6 +307,7 @@
     let requestBusy = false;
     let pendingTestRecovery = false;
     let pendingTestRecoveryTries = 0;
+    let statusFailures = 0;
 
     const titles = {
       waiting: "等待填写",
@@ -354,26 +356,39 @@
     }
 
     async function api(path, options) {
-      const response = await fetch(path, {
-        cache: "no-store",
-        ...options,
-      });
-      const text = await response.text();
-      let data = {};
-      if (text) {
-        try {
-          data = JSON.parse(text);
-        } catch (error) {
-          throw new Error("设备返回了无法识别的响应。");
+      const controller = new AbortController();
+      const timer = window.setTimeout(
+        () => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const response = await fetch(path, {
+          cache: "no-store",
+          signal: controller.signal,
+          ...options,
+        });
+        const text = await response.text();
+        let data = {};
+        if (text) {
+          try {
+            data = JSON.parse(text);
+          } catch (error) {
+            throw new Error("设备返回了无法识别的响应。");
+          }
         }
+        if (!response.ok) {
+          const detail = data.errors && data.errors.length
+            ? data.errors[0].code
+            : "HTTP " + response.status;
+          throw new Error(detail);
+        }
+        return data;
+      } catch (error) {
+        if (error && error.name === "AbortError") {
+          throw new Error("请求超时，热点可能已断开");
+        }
+        throw error;
+      } finally {
+        window.clearTimeout(timer);
       }
-      if (!response.ok) {
-        const detail = data.errors && data.errors.length
-          ? data.errors[0].code
-          : "HTTP " + response.status;
-        throw new Error(detail);
-      }
-      return data;
     }
 
     function stopPolling() {
@@ -407,6 +422,7 @@
     async function refreshStatus() {
       try {
         const data = await api(endpoints.status);
+        statusFailures = 0;
         if (pendingTestRecovery) {
           if (data.state === "testing" || data.state === "queued" ||
               data.state === "test_passed" || data.state === "test_failed" ||
@@ -433,7 +449,15 @@
           stopPolling();
         }
       } catch (error) {
-        setStatus("error", "无法连接设备：" + error.message);
+        statusFailures += 1;
+        if (statusFailures >= 3) {
+          setStatus("error",
+            "热点连接已断开：请重新连接 IoT-Home-90DD 后刷新本页；" +
+            "设备会保留测试结果。");
+        } else {
+          setStatus("error",
+            "无法连接设备（" + error.message + "），正在重试…");
+        }
         schedulePolling();
       }
     }
@@ -524,7 +548,11 @@
         // accepted" and poll until the device reports the real result.
         pendingTestRecovery = true;
         pendingTestRecoveryTries = 0;
-        showErrors(["连接已中断（热点正在切换信道），正在等待设备返回测试结果…"]);
+        statusFailures = 0;
+        showErrors([
+          "连接已中断（热点正在切换信道），正在等待设备返回测试结果…" +
+          "若 10 秒内未恢复，请重新连接 IoT-Home-90DD 后刷新本页。",
+        ]);
         setStatus("testing", "连接中断，正在等待设备结果。");
         schedulePolling();
       } finally {

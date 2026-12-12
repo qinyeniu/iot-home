@@ -19,7 +19,10 @@
   17:51 已关闭 legacy `iot_user`，Mosquitto 只保留
   `iot_backend`、`iot_gateway`，匿名与旧账号均被拒绝；
   节点 A/B 和后台业务正常。Phase B 完成。
-- 待修缺陷：`reprovision` ack success 后未可靠执行重启。
+- `reprovision` 已修复并实机验证：ACK success 后 1.5 s 重启、
+  清 bundle 进入 SoftAP；19:34 已恢复默认镜像并重新 online。
+- 配网页已增加 4 s 请求超时和连续失败重连提示，避免电脑掉出
+  `IoT-Home-90DD` 后长期停在“正在等待设备返回测试结果”。
 - 详细证据见 `docs/HANDOFF_2026-12-12.md`。
 
 ## 2026-11-30 增补（优先于下文）

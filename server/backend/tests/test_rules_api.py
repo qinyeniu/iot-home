@@ -638,6 +638,66 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(condition["metric"], "humidity")
         self.assertEqual(condition["operator"], "le")
 
+    async def test_resync_republishes_only_active_rules(self):
+        first = await self.client.post("/api/rules", json=self._rule_payload())
+        second = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(name="resync-second"),
+        )
+        first_id = first.json()["rule_id"]
+        second_id = second.json()["rule_id"]
+        deleted = await self.client.delete(f"/api/rules/{first_id}")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        rules_module.publish_rule_set.reset_mock()
+
+        resp = await self.client.post(
+            "/api/rules/resync", params={"gateway_id": "gw-001"}
+        )
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["published"], 1)
+        self.assertEqual(data["failed"], [])
+        rules_module.publish_rule_set.assert_awaited_once()
+        args, _ = rules_module.publish_rule_set.await_args
+        self.assertEqual(args[0], "gw-001")
+        self.assertEqual(args[1], "upsert")
+        self.assertEqual(args[2]["rule_id"], second_id)
+
+    async def test_resync_reports_publish_failures(self):
+        created = await self.client.post("/api/rules", json=self._rule_payload())
+        rule_id = created.json()["rule_id"]
+        rules_module.publish_rule_set.reset_mock()
+        rules_module.publish_rule_set.return_value = False
+
+        resp = await self.client.post(
+            "/api/rules/resync", params={"gateway_id": "gw-001"}
+        )
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        data = resp.json()
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["published"], 0)
+        self.assertEqual(data["failed"], [rule_id])
+
+    async def test_resync_empty_gateway(self):
+        resp = await self.client.post(
+            "/api/rules/resync", params={"gateway_id": "gw-002"}
+        )
+
+        self.assertEqual(resp.status_code, 200, resp.text)
+        self.assertEqual(
+            resp.json(),
+            {
+                "gateway_id": "gw-002",
+                "total": 0,
+                "published": 0,
+                "failed": [],
+            },
+        )
+        rules_module.publish_rule_set.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

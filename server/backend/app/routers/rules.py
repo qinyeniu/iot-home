@@ -126,6 +126,15 @@ class RuleResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class RuleResyncResponse(BaseModel):
+    """全量重发结果；失败的规则 ID 单独列出。"""
+
+    gateway_id: str
+    total: int
+    published: int
+    failed: List[str] = Field(default_factory=list)
+
+
 # ---------- 辅助函数 ----------
 
 async def _load_rule(session: AsyncSession, rule_id: str) -> Rule:
@@ -339,6 +348,48 @@ async def list_rules(
     rules = result.scalars().all()
 
     return [_response(rule) for rule in rules]
+
+
+@router.post("/resync", response_model=RuleResyncResponse)
+async def resync_rules(
+    gateway_id: str = Query(..., description="目标网关ID，如 gw-001"),
+    session: AsyncSession = Depends(get_session),
+):
+    """把该网关所有未删除规则重新发布为 retained upsert。
+
+    用于网关 NVS 被擦除、或从旧单主题协议迁移到逐规则主题后的收敛。
+    不修改数据库、不递增版本号。
+    """
+    result = await session.execute(
+        select(Rule)
+        .where(
+            Rule.gateway_id == gateway_id,
+            Rule.deleted == False,  # noqa: E712
+        )
+        .order_by(Rule.created_at.asc())
+    )
+    rules = result.scalars().all()
+
+    failed: List[str] = []
+    published = 0
+    for rule in rules:
+        ok = await publish_rule_set(
+            gateway_id,
+            RULE_OP_UPSERT,
+            _rule_to_dict(rule),
+            client=mqtt_service.client,
+        )
+        if ok:
+            published += 1
+        else:
+            failed.append(rule.id)
+
+    return RuleResyncResponse(
+        gateway_id=gateway_id,
+        total=len(rules),
+        published=published,
+        failed=failed,
+    )
 
 
 @router.post("", response_model=RuleResponse, status_code=201)

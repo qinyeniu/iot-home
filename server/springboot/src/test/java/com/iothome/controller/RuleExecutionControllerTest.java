@@ -1,5 +1,6 @@
 package com.iothome.controller;
 
+import com.iothome.common.GlobalExceptionHandler;
 import com.iothome.dto.CloudRuleExecution;
 import com.iothome.service.CloudFastApiClient;
 import org.junit.jupiter.api.BeforeEach;
@@ -11,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -30,6 +32,7 @@ class RuleExecutionControllerTest {
         cloudClient = mock(CloudFastApiClient.class);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new RuleExecutionController(cloudClient))
+                .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }
 
@@ -72,5 +75,28 @@ class RuleExecutionControllerTest {
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.executionId").value("rexec-1"))
                 .andExpect(jsonPath("$.data.error").value("physical_confirmation_timeout"));
+    }
+
+    @Test
+    void rejectsUnknownStatusWithoutCallingCloud() throws Exception {
+        mockMvc.perform(get("/api/rule-executions").param("status", "bogus"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400))
+                .andExpect(jsonPath("$.message").value(
+                        "status 必须是 dispatched/partial/failed/confirmed"));
+
+        verifyNoInteractions(cloudClient);
+    }
+
+    @Test
+    void rejectsOutOfRangePagingWithoutCallingCloud() throws Exception {
+        mockMvc.perform(get("/api/rule-executions").param("limit", "501"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(400));
+
+        mockMvc.perform(get("/api/rule-executions").param("offset", "-1"))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(cloudClient);
     }
 }

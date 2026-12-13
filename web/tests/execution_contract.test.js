@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 
 import {
   EXECUTION_STATUS_OPTIONS,
+  executionActionRows,
   executionStatusMeta,
+  formatExecutionPayload,
   formatExecutionTime,
   summarizeExecutionResults
 } from '../src/utils/rules.js'
@@ -48,4 +50,61 @@ test('执行时间只保留到秒，非法值显示横线', () => {
   )
   assert.equal(formatExecutionTime(null), '-')
   assert.equal(formatExecutionTime(123), '-')
+})
+
+test('执行详情按索引合并动作与结果', () => {
+  const rows = executionActionRows({
+    actions: [
+      { type: 'command', device: 'gw-001-zb-2b6a', command: 'on', payload: {} },
+      { type: 'command', device: 'gw-001-zb-2b6a', command: 'fan', payload: { mode: 1 } }
+    ],
+    results: [
+      { accepted: true, device: 'gw-001-zb-2b6a', command: 'on' },
+      { accepted: false, error: 'unsupported' }
+    ]
+  })
+
+  assert.equal(rows.length, 2)
+  assert.deepEqual(rows[0], {
+    index: 1,
+    type: 'command',
+    device: 'gw-001-zb-2b6a',
+    command: 'on',
+    payload: {},
+    accepted: true,
+    error: ''
+  })
+  assert.equal(rows[1].accepted, false)
+  assert.equal(rows[1].error, 'unsupported')
+})
+
+test('缺少结果时保持未确认，缺少动作时回退到结果行', () => {
+  const pending = executionActionRows({
+    actions: [{ type: 'command', device: 'gw-001-zb-2b6a', command: 'off' }],
+    results: []
+  })
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0].accepted, null)
+
+  const fallback = executionActionRows({
+    results: [
+      { type: 'alert', accepted: true, device: '', command: '' },
+      { type: 'command', accepted: false, device: 'x', command: 'fan' }
+    ]
+  })
+  assert.equal(fallback.length, 2)
+  assert.equal(fallback[0].type, 'alert')
+  assert.equal(fallback[1].command, 'fan')
+})
+
+test('执行详情对空值和异常输入返回空数组', () => {
+  assert.deepEqual(executionActionRows(null), [])
+  assert.deepEqual(executionActionRows({ actions: 'bad', results: {} }), [])
+})
+
+test('动作参数格式化为紧凑 JSON', () => {
+  assert.equal(formatExecutionPayload({ mode: 1 }), '{"mode":1}')
+  assert.equal(formatExecutionPayload({}), '{}')
+  assert.equal(formatExecutionPayload(null), '-')
+  assert.equal(formatExecutionPayload('bad'), '-')
 })

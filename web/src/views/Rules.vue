@@ -221,10 +221,72 @@
       <el-table-column label="原因" min-width="170" show-overflow-tooltip>
         <template #default="{ row }">{{ row.error || '-' }}</template>
       </el-table-column>
+      <el-table-column label="操作" width="80" align="center">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openExecution(row)">详情</el-button>
+        </template>
+      </el-table-column>
     </el-table>
     <div v-if="!executions.length && !executionsLoading" class="empty-hint">
       暂无执行记录
     </div>
+
+    <el-dialog v-model="executionDialogVisible" title="执行详情" width="760px" top="6vh">
+      <template v-if="currentExecution">
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="执行ID">
+            {{ currentExecution.executionId }}
+          </el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="executionStatusMeta(currentExecution.status).type" size="small">
+              {{ executionStatusMeta(currentExecution.status).label }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="规则">
+            {{ currentExecution.ruleId }} / v{{ currentExecution.ruleVersion ?? '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="触发设备">
+            {{ currentExecution.triggerDevice || '-' }}
+          </el-descriptions-item>
+          <el-descriptions-item label="事件时间">
+            {{ formatExecutionTime(currentExecution.eventTs) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="接收时间">
+            {{ formatExecutionTime(currentExecution.receivedAt) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="确认时间">
+            {{ formatExecutionTime(currentExecution.confirmedAt) }}
+          </el-descriptions-item>
+          <el-descriptions-item label="原因">
+            {{ currentExecution.error || '-' }}
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-divider content-position="left">动作结果</el-divider>
+        <el-table :data="currentExecutionActions" size="small" border>
+          <el-table-column prop="index" label="#" width="50" align="center" />
+          <el-table-column prop="type" label="类型" width="90" />
+          <el-table-column prop="device" label="设备" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="command" label="命令" width="90" />
+          <el-table-column label="参数" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ formatExecutionPayload(row.payload) }}</template>
+          </el-table-column>
+          <el-table-column label="接受" width="80" align="center">
+            <template #default="{ row }">
+              <el-tag v-if="row.accepted === true" type="success" size="small">是</el-tag>
+              <el-tag v-else-if="row.accepted === false" type="danger" size="small">否</el-tag>
+              <el-tag v-else type="info" size="small">未知</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="error" label="错误" min-width="120" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.error || '-' }}</template>
+          </el-table-column>
+        </el-table>
+
+        <el-divider content-position="left">触发快照</el-divider>
+        <pre class="snapshot">{{ formatExecutionPayload(currentExecution.triggerSnapshot) }}</pre>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
@@ -239,10 +301,12 @@ import {
   buildRuleAction,
   BUZZER_VALUE_OPTIONS,
   EXECUTION_STATUS_OPTIONS,
+  executionActionRows,
   executionStatusMeta,
   FAN_MODE_OPTIONS,
   filterActuatorDevices,
   filterRuleDevices,
+  formatExecutionPayload,
   formatExecutionTime,
   METRIC_OPTIONS,
   ruleActionColor,
@@ -254,6 +318,8 @@ const devices = ref([])
 const loading = ref(false)
 const executions = ref([])
 const executionsLoading = ref(false)
+const executionDialogVisible = ref(false)
+const currentExecution = ref(null)
 const dialogVisible = ref(false)
 const editing = ref(null)
 const saving = ref(false)
@@ -264,6 +330,9 @@ const actuatorDevices = computed(() => filterActuatorDevices(devices.value))
 const fanModeOptions = FAN_MODE_OPTIONS
 const buzzerValueOptions = BUZZER_VALUE_OPTIONS
 const executionStatusOptions = EXECUTION_STATUS_OPTIONS
+const currentExecutionActions = computed(() =>
+  executionActionRows(currentExecution.value)
+)
 
 const metricOptions = METRIC_OPTIONS
 const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']
@@ -330,6 +399,11 @@ async function loadExecutions() {
 function loadAll() {
   load()
   loadExecutions()
+}
+
+function openExecution(row) {
+  currentExecution.value = row
+  executionDialogVisible.value = true
 }
 
 function resetForm() {
@@ -501,5 +575,17 @@ onMounted(() => {
   text-align: center;
   color: var(--iot-text-secondary, #909399);
   font-size: 13px;
+}
+.snapshot {
+  margin: 0;
+  padding: 10px;
+  max-height: 180px;
+  overflow: auto;
+  background: var(--iot-bg-soft, #f5f7fa);
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>

@@ -129,3 +129,40 @@ export function formatExecutionTime(value) {
   if (typeof value !== 'string' || !value) return '-'
   return value.replace('T', ' ').slice(0, 19)
 }
+
+export function executionActionRows(execution) {
+  const actions = Array.isArray(execution?.actions) ? execution.actions : []
+  const results = Array.isArray(execution?.results) ? execution.results : []
+  if (!actions.length && !results.length) return []
+
+  const count = Math.min(Math.max(actions.length, results.length), 50)
+  const rows = []
+  for (let i = 0; i < count; i += 1) {
+    const action =
+      actions[i] && typeof actions[i] === 'object' ? actions[i] : {}
+    const result =
+      results[i] && typeof results[i] === 'object' ? results[i] : {}
+    rows.push({
+      index: i + 1,
+      type: action.type || result.type || 'command',
+      device: action.device || result.device || '',
+      command: action.command || result.command || '',
+      payload:
+        action.payload && typeof action.payload === 'object'
+          ? action.payload
+          : null,
+      accepted: typeof result.accepted === 'boolean' ? result.accepted : null,
+      error: typeof result.error === 'string' ? result.error : ''
+    })
+  }
+  return rows
+}
+
+export function formatExecutionPayload(payload) {
+  if (!payload || typeof payload !== 'object') return '-'
+  try {
+    return JSON.stringify(payload)
+  } catch (e) {
+    return '-'
+  }
+}

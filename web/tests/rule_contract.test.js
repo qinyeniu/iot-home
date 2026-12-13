@@ -1,0 +1,30 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  METRIC_OPTIONS,
+  filterRuleDevices
+} from '../src/utils/rules.js'
+
+test('规则指标使用后端规范字段名', () => {
+  const values = METRIC_OPTIONS.map((item) => item.value)
+
+  assert.ok(values.includes('lux'))
+  assert.ok(values.includes('radar_presence'))
+  assert.ok(!values.includes('illuminance'))
+  assert.ok(!values.includes('radar'))
+})
+
+test('规则设备使用 id 并排除网关和测试残留设备', () => {
+  const devices = [
+    { id: 'gw-001', type: 'gateway' },
+    { id: 'gw-001-zb-9f70', type: 'sensor' },
+    { id: 'gw-001-sensor-01', type: 'sensor' },
+    { id: 'gw-001-zb-1557', type: 'sensor' }
+  ]
+
+  assert.deepEqual(
+    filterRuleDevices(devices).map((device) => device.id),
+    ['gw-001-zb-9f70']
+  )
+})

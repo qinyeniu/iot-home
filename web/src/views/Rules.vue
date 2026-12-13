@@ -103,7 +103,7 @@
         </el-form-item>
         <div v-for="(cond, ci) in form.conditions" :key="ci" class="cond-row">
           <el-select v-model="cond.device" placeholder="设备" style="width: 130px">
-            <el-option v-for="d in devices" :key="d.deviceId" :label="d.deviceId" :value="d.deviceId" />
+            <el-option v-for="d in ruleDevices" :key="d.id" :label="d.id" :value="d.id" />
           </el-select>
           <el-select v-model="cond.metric" placeholder="指标" style="width: 110px">
             <el-option v-for="m in metricOptions" :key="m.value" :label="m.label" :value="m.value" />
@@ -121,7 +121,7 @@
         <el-divider content-position="left">执行动作（actions）</el-divider>
         <div v-for="(act, ai) in form.actions" :key="ai" class="cond-row">
           <el-select v-model="act.device" placeholder="目标设备" style="width: 160px">
-            <el-option v-for="d in devices" :key="d.deviceId" :label="d.deviceId" :value="d.deviceId" />
+            <el-option v-for="d in ruleDevices" :key="d.id" :label="d.id" :value="d.id" />
           </el-select>
           <el-select v-model="act.command" style="width: 130px">
             <el-option label="开" value="on" />
@@ -147,12 +147,13 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listRules, createRule, updateRule, deleteRule, enableRule, disableRule,
   listDevices
 } from '../api'
+import { filterRuleDevices, METRIC_OPTIONS } from '../utils/rules'
 
 const rules = ref([])
 const devices = ref([])
@@ -161,18 +162,9 @@ const dialogVisible = ref(false)
 const editing = ref(null)
 const saving = ref(false)
 const gatewayFilter = ref('')
+const ruleDevices = computed(() => filterRuleDevices(devices.value))
 
-const metricOptions = [
-  { label: '温度', value: 'temperature' },
-  { label: '湿度', value: 'humidity' },
-  { label: '光照', value: 'illuminance' },
-  { label: '气压', value: 'pressure' },
-  { label: 'CO2', value: 'eco2' },
-  { label: 'TVOC', value: 'tvoc' },
-  { label: '占用', value: 'occupancy' },
-  { label: '雷达', value: 'radar' },
-  { label: '开关', value: 'on_off' }
-]
+const metricOptions = METRIC_OPTIONS
 const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']
 
 const emptyCondition = () => ({ type: 'metric', device: '', metric: 'temperature', operator: 'gt', value: 0 })

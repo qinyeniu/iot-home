@@ -1,9 +1,34 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-11-29（Asia/Shanghai）
-事实来源：`docs/HANDOFF_2026-11-29.md`、`docs/HANDOFF/_2026-11-29.md`
+更新时间：2026-12-13（Asia/Shanghai）
+事实来源：`docs/HANDOFF_2026-12-13.md`、`docs/HANDOFF/_2026-12-13.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
+
+## 2026-12-13 增补（优先于下文）
+
+- `commands.status` 线上枚举漂移已修复：MySQL 补齐
+  `superseded` / `timeout`，`relay=0` 清理不再 HTTP 500；
+  `tools/deploy_server.py::verify_schema()` 已增加只读枚举契约检查。
+- 规则多动作下发问题已根治：同一规则连续下发 relay、fan 时，
+  第一条 APS 请求可能未执行。网关已增加 node B 发送互斥和
+  最小 500 ms 间隔，并只烧录 COM6 app。
+- 后端 `app/services/rule_execution_ack.py` 已单文件修复并部署，
+  补回完整设备 ID/短 ID 归一化；部署后健康检查正常，
+  `mqtt_connected=true`。
+- 真机规则 `gw-001-rule-0021` 全链路 **PASS**：
+  `zb-941c temperature > 0` 触发 `zb-9f70 relay=1` + `fan mode=1`；
+  执行终态 `partial`，relay 命令 `id=79` 已物理确认，
+  fan 命令 `id=80` 仅接受；`on_off` 采样 `0,0,0,0,0,1`，
+  复位后为 `0`。证据
+  `backups/rule_pacing_e2e_v2_20261213-144629.json`。
+- 回归测试已补齐：完整设备 ID + relay/fan 收敛为 `partial`；
+  `rule_execution_ack.py` 覆盖率达到 **100% 行 / 100% 分支**；
+  后端全量 **254 passed / 3 skipped / 53 subtests passed**。
+- 当前 M5 仍为 **96/100**，P0/P1 清零。节点 A、B 和网关在线，
+  继电器保持安全 OFF；未 push、未部署前端、未修改数据库结构。
+- 遗留：旧规则 `gw-001-rule-0020` 有历史 `dispatched` 执行记录，
+  属审计残留，未经明确授权不清理或改写。
 
 ## 2026-12-12 增补（优先于下文）
 

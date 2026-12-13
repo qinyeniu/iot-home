@@ -128,6 +128,7 @@
             <el-option label="关" value="off" />
             <el-option label="切换" value="toggle" />
             <el-option label="风扇" value="fan" />
+            <el-option label="蜂鸣器" value="buzzer" />
           </el-select>
           <el-select
             v-if="act.command === 'fan'"
@@ -139,6 +140,18 @@
               :key="mode.value"
               :label="mode.label"
               :value="mode.value"
+            />
+          </el-select>
+          <el-select
+            v-if="act.command === 'buzzer'"
+            v-model.number="act.buzzerValue"
+            style="width: 100px"
+          >
+            <el-option
+              v-for="option in buzzerValueOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
             />
           </el-select>
           <el-button link type="danger" :disabled="form.actions.length <= 1" @click="form.actions.splice(ai, 1)">
@@ -168,6 +181,7 @@ import {
 } from '../api'
 import {
   buildRuleAction,
+  BUZZER_VALUE_OPTIONS,
   FAN_MODE_OPTIONS,
   filterActuatorDevices,
   filterRuleDevices,
@@ -184,6 +198,7 @@ const gatewayFilter = ref('')
 const ruleDevices = computed(() => filterRuleDevices(devices.value))
 const actuatorDevices = computed(() => filterActuatorDevices(devices.value))
 const fanModeOptions = FAN_MODE_OPTIONS
+const buzzerValueOptions = BUZZER_VALUE_OPTIONS
 
 const metricOptions = METRIC_OPTIONS
 const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']
@@ -194,7 +209,8 @@ const emptyAction = () => ({
   device: '',
   command: 'on',
   payload: {},
-  fanMode: 1
+  fanMode: 1,
+  buzzerValue: 1
 })
 
 const form = reactive({
@@ -255,7 +271,8 @@ function openDialog(row) {
     form.conditions = conds.length ? conds.map((c) => ({ ...c })) : [emptyCondition()]
     form.actions = (row.actions || []).map((a) => ({
       ...a,
-      fanMode: a.command === 'fan' ? (a.payload?.mode ?? 1) : 1
+      fanMode: a.command === 'fan' ? (a.payload?.mode ?? 1) : 1,
+      buzzerValue: a.command === 'buzzer' ? (a.payload?.value ?? 1) : 1
     }))
     if (!form.actions.length) form.actions = [emptyAction()]
     form.enabled = !!row.enabled

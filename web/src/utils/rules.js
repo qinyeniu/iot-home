@@ -38,6 +38,11 @@ export const FAN_MODE_OPTIONS = [
   { label: '反转', value: 2 }
 ]
 
+export const BUZZER_VALUE_OPTIONS = [
+  { label: '静音', value: 0 },
+  { label: '响', value: 1 }
+]
+
 export function buildRuleAction(action) {
   if (!action?.device || !action?.command) return null
 
@@ -46,6 +51,10 @@ export function buildRuleAction(action) {
     const mode = Number(action.fanMode)
     if (![0, 1, 2].includes(mode)) return null
     payload.mode = mode
+  } else if (action.command === 'buzzer') {
+    const value = Number(action.buzzerValue)
+    if (![0, 1].includes(value)) return null
+    payload.value = value
   }
 
   return {

@@ -92,4 +92,27 @@ test('规则动作按命令构造后端 payload', () => {
     }),
     null
   )
+
+  assert.deepEqual(
+    buildRuleAction({
+      device: 'gw-001-zb-9f70',
+      command: 'buzzer',
+      buzzerValue: 1
+    }),
+    {
+      type: 'command',
+      device: 'gw-001-zb-9f70',
+      command: 'buzzer',
+      payload: { value: 1 }
+    }
+  )
+
+  assert.equal(
+    buildRuleAction({
+      device: 'gw-001-zb-9f70',
+      command: 'buzzer',
+      buzzerValue: 2
+    }),
+    null
+  )
 })

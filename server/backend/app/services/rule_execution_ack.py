@@ -8,8 +8,29 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import Command, Device, RuleExecution
 from app.services.command_ack import SWITCH_COMMANDS, expected_switch_state
+from app.services.rule_schema import RuleSchemaError, normalize_node_id
 
 RULE_CONFIRM_WINDOW_SECONDS = 60
+
+
+def _targets_node(value: object, gateway_id: str, node_id: str) -> bool:
+    """判断动作设备是否为当前网关下的目标节点。
+
+    规则历史数据可能保存完整设备 ID（``gw-001-zb-9f70``），而网关
+    状态回报使用短 ID（``zb-9f70``）。完整 ID 必须属于当前网关，避免
+    跨网关同名短地址被误确认。
+    """
+    if not isinstance(value, str) or not value:
+        return False
+    if value == node_id:
+        return True
+    try:
+        normalized = normalize_node_id(value)
+    except RuleSchemaError:
+        return False
+    if normalized != node_id:
+        return False
+    return value.startswith(f"{gateway_id}-")
 
 
 async def record_rule_action_commands(
@@ -157,7 +178,7 @@ async def confirm_rule_executions(
         if len(command_actions) != 1:
             continue
         action = command_actions[0]
-        if action.get("device") != node_id:
+        if not _targets_node(action.get("device"), gateway_id, node_id):
             continue
         expected_state = expected_switch_state(
             action.get("command"), None, action.get("payload")

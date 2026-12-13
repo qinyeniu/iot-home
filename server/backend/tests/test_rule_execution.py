@@ -724,6 +724,39 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(command.status, "acknowledged")
             self.assertIsNotNone(command.confirmed_at)
 
+    async def test_full_device_id_action_confirms(self):
+        execution_id = await self.add_execution(
+            device="gw-001-zb-9f70"
+        )
+        command_id = await self.add_command(execution_id)
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNotNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "confirmed")
+            command = await session.get(Command, command_id)
+            self.assertEqual(command.status, "acknowledged")
+
+    async def test_other_gateway_full_device_id_does_not_confirm(self):
+        execution_id = await self.add_execution(
+            device="gw-002-zb-9f70"
+        )
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
+
     async def test_mismatched_state_leaves_linked_command_sent(self):
         execution_id = await self.add_execution(command="off")
         command_id = await self.add_command(execution_id, command="off")

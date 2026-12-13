@@ -26,7 +26,9 @@ if ($start -lt 0 -or $end -lt 0) {
 $endpoint = $source.Substring($start, $end - $start)
 $failures = @()
 
-if ($endpoint -notmatch "esp_zb_cluster_list_add_on_off_cluster\s*\(") {
+$has_onoff = $endpoint -match "esp_zb_cluster_list_add_on_off_cluster\s*\(" -or
+    $endpoint -match "esp_zb_on_off_light_ep_create\s*\("
+if (-not $has_onoff) {
     $failures += "On/Off server cluster is not registered"
 }
 if ($endpoint -notmatch "esp_zb_cluster_list_add_custom_cluster\s*\(") {
@@ -35,7 +37,9 @@ if ($endpoint -notmatch "esp_zb_cluster_list_add_custom_cluster\s*\(") {
 if ($endpoint -notmatch "RF_POWER_CLUSTER_ID") {
     $failures += "RF_POWER_CLUSTER_ID is not registered"
 }
-if ($endpoint -notmatch "esp_zb_ep_list_add_ep\s*\(") {
+$has_endpoint = $endpoint -match "esp_zb_ep_list_add_ep\s*\(" -or
+    $endpoint -match "esp_zb_on_off_light_ep_create\s*\("
+if (-not $has_endpoint) {
     $failures += "endpoint is not added to the endpoint list"
 }
 

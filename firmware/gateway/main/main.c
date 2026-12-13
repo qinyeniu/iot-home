@@ -597,7 +597,9 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
     case ESP_ZB_BDB_SIGNAL_DEVICE_FIRST_START:
     case ESP_ZB_BDB_SIGNAL_DEVICE_REBOOT:
         if (err_status == ESP_OK) {
-            ESP_LOGI(TAG, "Zigbee: Device started");
+            ESP_LOGI(TAG, "Zigbee: Device started (%s)",
+                     (sig_type == ESP_ZB_BDB_SIGNAL_DEVICE_FIRST_START)
+                         ? "first start" : "reboot");
             // Formation is driven by our own NVS flag: after a full flash
             // erase some ZBOSS builds signal DEVICE_REBOOT on blank NVRAM and
             // skip formation, leaving the coordinator beaconless (nodes saw
@@ -639,7 +641,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
             s_network_formed = true;
             nvs_handle_t nvh;
             if (nvs_open("gwzb", NVS_READWRITE, &nvh) == ESP_OK) {
-                nvs_set_u8(nvh, "formed", 1);
+            nvs_set_u8(nvh, "formed2", 1);
                 nvs_commit(nvh);
                 nvs_close(nvh);
             }
@@ -1054,7 +1056,10 @@ static void zigbee_task(void *arg)
     int8_t zb_tx_power = 0;
     esp_zb_get_tx_power(&zb_tx_power);
     ESP_LOGI(TAG, "Zigbee: tx_power=%d dBm", (int)zb_tx_power);
-    esp_zb_set_tx_power(20);
+    // Gateway PA degradation (2026-12-13): 20 dBm yields no measurable
+    // 802.15.4 output while 8 dBm is reliable. Cap at 8 dBm until the board
+    // is replaced; revisit after hardware swap.
+    esp_zb_set_tx_power(8);
     esp_zb_get_tx_power(&zb_tx_power);
     ESP_LOGI(TAG, "Zigbee: tx_power set to %d dBm", (int)zb_tx_power);
     if (!s_network_formed) {
@@ -3564,7 +3569,7 @@ void app_main(void)
         uint8_t formed = 0;
         uint8_t child = 0;
         if (nvs_open("gwzb", NVS_READONLY, &nvh) == ESP_OK) {
-            nvs_get_u8(nvh, "formed", &formed);
+            nvs_get_u8(nvh, "formed2", &formed);
             nvs_get_u8(nvh, "child", &child);
             nvs_close(nvh);
         }

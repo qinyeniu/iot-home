@@ -254,6 +254,16 @@ static void test_tx_gap(void)
     CHECK(iot_nodeb_tx_gap_ms(0xFFFFFF00u, 0x00000100u, 500) == 0);
 }
 
+static void test_rule_settle(void)
+{
+    CHECK(iot_nodeb_rule_settle_ms(0, 1000) == IOT_NODEB_RULE_SETTLE_MS);
+    CHECK(iot_nodeb_rule_settle_ms(1000, 1200) == 0);
+    CHECK(iot_nodeb_rule_settle_ms(1000, 2999) == 0);
+    CHECK(iot_nodeb_rule_settle_ms(1000, 3000) ==
+          IOT_NODEB_RULE_SETTLE_MS);
+    CHECK(iot_nodeb_rule_settle_ms(0xFFFFFF00u, 0x00000100u) == 0);
+}
+
 int main(void)
 {
     test_command_codes();
@@ -266,6 +276,7 @@ int main(void)
     test_nodes_state_ignores_other_fields();
     test_frame_contract();
     test_tx_gap();
+    test_rule_settle();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

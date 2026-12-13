@@ -2007,6 +2007,8 @@ bool gateway_send_onoff_cmd(uint16_t short_addr, const char *command)
 
 // Rule-engine command bridge: on/off/toggle use the standard On/Off cluster;
 // node B actuators reuse the same 1-3 byte payload protocol as MQTT commands.
+static uint32_t s_rule_action_last_ms;
+
 static bool gateway_rule_command_exec(uint16_t short_addr,
                                       const char *command,
                                       const char *payload_json)
@@ -2014,6 +2016,15 @@ static bool gateway_rule_command_exec(uint16_t short_addr,
     if (command == NULL) {
         return false;
     }
+    uint32_t settle_ms = iot_nodeb_rule_settle_ms(
+        s_rule_action_last_ms, pdTICKS_TO_MS(xTaskGetTickCount()));
+    if (settle_ms > 0) {
+        ESP_LOGI(TAG, "rule action: settle %u ms before dispatch",
+                 (unsigned)settle_ms);
+        vTaskDelay(pdMS_TO_TICKS(settle_ms));
+    }
+    s_rule_action_last_ms = pdTICKS_TO_MS(xTaskGetTickCount());
+
     if (strcmp(command, "on") == 0 || strcmp(command, "off") == 0 ||
         strcmp(command, "toggle") == 0) {
         return gateway_send_onoff_cmd(short_addr, command);

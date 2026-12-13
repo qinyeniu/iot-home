@@ -59,6 +59,20 @@ bool iot_nodeb_frame_build(uint8_t code, uint8_t sequence,
 uint32_t iot_nodeb_tx_gap_ms(uint32_t last_ms, uint32_t now_ms,
                              uint32_t min_gap_ms);
 
+/* Rule actions fire right after the triggering telemetry burst. Wait once
+ * before the first command of a burst so the Zigbee stack can finish
+ * receiving the remaining metric frames, then dispatch subsequent actions
+ * without repeating the settle delay. */
+#define IOT_NODEB_RULE_SETTLE_MS        800U
+#define IOT_NODEB_RULE_BURST_WINDOW_MS 2000U
+
+/*
+ * Return the settle delay for a rule action. last_action_ms == 0 or an
+ * elapsed time at/after the burst window means a new burst. Handles
+ * 32-bit millis wrap.
+ */
+uint32_t iot_nodeb_rule_settle_ms(uint32_t last_action_ms, uint32_t now_ms);
+
 const char *
 iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result);
 

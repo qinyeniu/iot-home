@@ -215,6 +215,17 @@ uint32_t iot_nodeb_tx_gap_ms(uint32_t last_ms, uint32_t now_ms,
     return min_gap_ms - elapsed;
 }
 
+uint32_t iot_nodeb_rule_settle_ms(uint32_t last_action_ms, uint32_t now_ms)
+{
+    if (last_action_ms == 0) {
+        return IOT_NODEB_RULE_SETTLE_MS;
+    }
+    if (now_ms - last_action_ms >= IOT_NODEB_RULE_BURST_WINDOW_MS) {
+        return IOT_NODEB_RULE_SETTLE_MS;
+    }
+    return 0;
+}
+
 const char *
 iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result)
 {

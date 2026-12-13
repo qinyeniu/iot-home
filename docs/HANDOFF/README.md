@@ -50,7 +50,8 @@ agent 上下文压缩后必然丢失部分记忆，对话记忆不可靠；**本
   M5 已完成签字收口：96/100，证据汇总 `ready_for_signoff=true`、
   阻断 0 项，8 h 复测 PASS；MG90S 移出本轮。
   规则页字段契约已修复：设备用 `id`，指标用 `lux`/`radar_presence`；
-  前端测试 2/2、构建通过，后端规则定向 68 passed。
+  动作设备按 `capabilities.switch` 过滤；前端测试 3/3、构建通过，
+  后端规则定向 68 passed。
 - [_2026-12-12.md](_2026-12-12.md) — ACL Phase B 配网保存成功：
   配网页分块/Portal/HT20/CN 信道修复，主机测试全 PASS；
   默认镜像 `0x1686B0` 已只烧 COM6，确认读取 bundle；

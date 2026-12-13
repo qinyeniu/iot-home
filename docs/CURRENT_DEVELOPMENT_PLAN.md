@@ -46,7 +46,8 @@
   保持 `dispatched`，属规范内终态，不是待清理的悬空记录。
 - 2026-12-13 前端规则页字段契约已修复：`Rules.vue` 改用设备
   `id`，指标改用 `lux`/`radar_presence`，并过滤网关和测试残留设备；
-  新增 `web/tests/rule_contract.test.js`，`npm test` **2 passed**，
+  动作设备进一步只显示 `capabilities.switch=true` 的节点。新增
+  `web/tests/rule_contract.test.js`，`npm test` **3 passed**，
   `npm run build` 通过。
 
 ## 2026-12-12 增补（优先于下文）
@@ -263,8 +264,8 @@
 
 #### 阶段 2.5：工业联动纵向切片（新增，紧接稳定性收口）
 
-1. [部分完成] 规则设备 ID 归一化和前端设备字段/指标名已修复
-   （2026-12-13）；剩余执行器能力校验；
+1. [部分完成] 规则设备 ID 归一化、前端设备字段/指标名和动作设备
+   能力过滤已修复（2026-12-13）；剩余后端能力校验；
 2. 用一条真实规则验收：节点 A 雷达/温度 -> 网关本地规则 -> 节点 B
    继电器/风扇 -> 节点 B 物理状态 -> 云端 RuleExecution/Command；
 3. 在串口、MQTT、API 和页面四处核对同一 `request_id/event_id`；

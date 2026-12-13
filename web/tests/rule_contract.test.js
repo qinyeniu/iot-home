@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   METRIC_OPTIONS,
+  filterActuatorDevices,
   filterRuleDevices
 } from '../src/utils/rules.js'
 
@@ -25,6 +26,30 @@ test('规则设备使用 id 并排除网关和测试残留设备', () => {
 
   assert.deepEqual(
     filterRuleDevices(devices).map((device) => device.id),
+    ['gw-001-zb-9f70']
+  )
+})
+
+test('动作设备只保留具备 switch 能力的节点', () => {
+  const devices = [
+    {
+      id: 'gw-001-zb-9f70',
+      type: 'sensor',
+      capabilities: { sensors: [], switch: true }
+    },
+    {
+      id: 'gw-001-zb-c49d',
+      type: 'sensor',
+      capabilities: { sensors: ['lux'], switch: false }
+    },
+    {
+      id: 'gw-001-zb-1111',
+      type: 'sensor'
+    }
+  ]
+
+  assert.deepEqual(
+    filterActuatorDevices(devices).map((device) => device.id),
     ['gw-001-zb-9f70']
   )
 })

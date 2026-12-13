@@ -25,3 +25,9 @@ export function filterRuleDevices(devices) {
     )
   })
 }
+
+export function filterActuatorDevices(devices) {
+  return filterRuleDevices(devices).filter(
+    (device) => device.capabilities?.switch === true
+  )
+}

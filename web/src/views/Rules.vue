@@ -121,7 +121,7 @@
         <el-divider content-position="left">执行动作（actions）</el-divider>
         <div v-for="(act, ai) in form.actions" :key="ai" class="cond-row">
           <el-select v-model="act.device" placeholder="目标设备" style="width: 160px">
-            <el-option v-for="d in ruleDevices" :key="d.id" :label="d.id" :value="d.id" />
+            <el-option v-for="d in actuatorDevices" :key="d.id" :label="d.id" :value="d.id" />
           </el-select>
           <el-select v-model="act.command" style="width: 130px">
             <el-option label="开" value="on" />
@@ -153,7 +153,11 @@ import {
   listRules, createRule, updateRule, deleteRule, enableRule, disableRule,
   listDevices
 } from '../api'
-import { filterRuleDevices, METRIC_OPTIONS } from '../utils/rules'
+import {
+  filterActuatorDevices,
+  filterRuleDevices,
+  METRIC_OPTIONS
+} from '../utils/rules'
 
 const rules = ref([])
 const devices = ref([])
@@ -163,6 +167,7 @@ const editing = ref(null)
 const saving = ref(false)
 const gatewayFilter = ref('')
 const ruleDevices = computed(() => filterRuleDevices(devices.value))
+const actuatorDevices = computed(() => filterActuatorDevices(devices.value))
 
 const metricOptions = METRIC_OPTIONS
 const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']

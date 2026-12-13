@@ -2,10 +2,13 @@
 
 ## 状态
 
-- 本文只定义方案和 SQL 预览，**未执行任何写操作**。
-- 线上 `rule_executions` 仍为：
-  `confirmed=2`、`dispatched=11`、`failed=3`、`partial=1`。
-- 线上 `command_timeout.py` 尚未部署；本地修复和测试均已通过。
+- 2026-12-13 18:14 已部署 `command_timeout.py` 并重启 backend；
+  2 条 superseded 历史执行已自动收敛为
+  `failed/command_superseded`。
+- 当前线上 `rule_executions` 为：
+  `confirmed=2`、`dispatched=9`、`failed=5`、`partial=1`。
+- 本文剩余 SQL 针对 4 条 relay failed 和 3 条 relay 已确认执行；
+  **尚未执行写操作**。
 
 ## 逐行判定
 
@@ -25,11 +28,11 @@
 
 预期回填后总量：
 
-| status | 回填前 | 回填后 |
+| status | 部署后/回填前 | 回填后 |
 |---|---:|---:|
 | confirmed | 2 | 2 |
-| dispatched | 11 | 2 |
-| failed | 3 | 9 |
+| dispatched | 9 | 2 |
+| failed | 5 | 9 |
 | partial | 1 | 4 |
 
 ## SQL 预览（未执行）
@@ -51,6 +54,7 @@ AND status = 'dispatched'
 AND confirmed_at IS NULL;
 
 -- 2. 开关被 superseded：command_superseded
+-- 部署后这两条已自动收敛，本步骤预期影响 0 行，保留作幂等校验。
 UPDATE rule_executions
 SET status = 'failed', error = 'command_superseded'
 WHERE execution_id IN (
@@ -82,7 +86,7 @@ AND confirmed_at IS NULL;
 
 1. 用户明确授权修改历史数据；
 2. 先执行 `SELECT` 快照并保存；
-3. 在事务中执行，核对影响行数分别为 4、2、3；
+3. 在事务中执行，核对影响行数分别为 4、0、3；
 4. 核对最终总量为 `2/2/9/4` 后再提交；
 5. 若有行已被新版监控自动收敛，则对应 `UPDATE` 影响行数减少，
    属正常幂等结果，不回滚其他行。

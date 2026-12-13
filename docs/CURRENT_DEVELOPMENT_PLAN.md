@@ -28,13 +28,17 @@
 - `superseded` 规则执行终态已补收敛：命令全部终态且无
   `pending/sent` 时收敛为 `failed/command_superseded`。失败测试先行，
   `command_timeout.py` 覆盖 **96% 行 / 96% 分支**，后端全量
-  **256 passed / 3 skipped / 53 subtests passed**；尚未部署。
+  **256 passed / 3 skipped / 53 subtests passed**；已于 18:14 单文件
+  部署并重启 backend，2 条 superseded 历史执行自动收敛。
 - `command_ack.py` 防御分支已补齐，覆盖率达到
   **100% 行 / 100% 分支**；后端全量更新为
   **259 passed / 3 skipped / 53 subtests passed**。
 - `command_timeout.py` 监控循环和终态判断分支已补齐，覆盖率达到
   **100% 行 / 100% 分支**；后端全量更新为
   **262 passed / 3 skipped / 53 subtests passed**。
+- 线上规则执行总量现为 `confirmed=2`、`dispatched=9`、
+  `failed=5`、`partial=1`；剩余历史回填为 4 条 failed +
+  3 条 partial，待授权执行。
 - 当前 M5 仍为 **96/100**，P0/P1 清零。节点 A、B 和网关在线，
   继电器保持安全 OFF；未 push、未部署前端、未修改数据库结构。
 - 遗留：旧规则 `gw-001-rule-0020` 有历史 `dispatched` 执行记录，

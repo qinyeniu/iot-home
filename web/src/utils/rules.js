@@ -43,6 +43,40 @@ export const BUZZER_VALUE_OPTIONS = [
   { label: '响', value: 1 }
 ]
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+export function parseHexColor(value) {
+  if (typeof value !== 'string' || !HEX_COLOR.test(value)) return null
+  return Number.parseInt(value.slice(1), 16)
+}
+
+function rgbToHex(value) {
+  if (!Number.isInteger(value) || value < 0 || value > 0xffffff) {
+    return null
+  }
+  return `#${value.toString(16).padStart(6, '0')}`
+}
+
+export function ruleActionColor(action) {
+  const payload = action?.payload
+  if (!payload || typeof payload !== 'object') return '#ff0000'
+  if (payload.rgb !== undefined) {
+    return rgbToHex(payload.rgb) || '#ff0000'
+  }
+  const channels = [payload.r, payload.g, payload.b]
+  if (
+    channels.every(
+      (channel) =>
+        Number.isInteger(channel) && channel >= 0 && channel <= 255
+    )
+  ) {
+    return `#${channels
+      .map((channel) => channel.toString(16).padStart(2, '0'))
+      .join('')}`
+  }
+  return '#ff0000'
+}
+
 export function buildRuleAction(action) {
   if (!action?.device || !action?.command) return null
 
@@ -55,6 +89,10 @@ export function buildRuleAction(action) {
     const value = Number(action.buzzerValue)
     if (![0, 1].includes(value)) return null
     payload.value = value
+  } else if (action.command === 'ws2812') {
+    const rgb = parseHexColor(action.wsColor)
+    if (rgb === null) return null
+    payload.rgb = rgb
   }
 
   return {

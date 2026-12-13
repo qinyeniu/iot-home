@@ -129,6 +129,7 @@
             <el-option label="切换" value="toggle" />
             <el-option label="风扇" value="fan" />
             <el-option label="蜂鸣器" value="buzzer" />
+            <el-option label="WS2812" value="ws2812" />
           </el-select>
           <el-select
             v-if="act.command === 'fan'"
@@ -154,6 +155,10 @@
               :value="option.value"
             />
           </el-select>
+          <el-color-picker
+            v-if="act.command === 'ws2812'"
+            v-model="act.wsColor"
+          />
           <el-button link type="danger" :disabled="form.actions.length <= 1" @click="form.actions.splice(ai, 1)">
             删除
           </el-button>
@@ -185,7 +190,8 @@ import {
   FAN_MODE_OPTIONS,
   filterActuatorDevices,
   filterRuleDevices,
-  METRIC_OPTIONS
+  METRIC_OPTIONS,
+  ruleActionColor
 } from '../utils/rules'
 
 const rules = ref([])
@@ -210,7 +216,8 @@ const emptyAction = () => ({
   command: 'on',
   payload: {},
   fanMode: 1,
-  buzzerValue: 1
+  buzzerValue: 1,
+  wsColor: '#ff0000'
 })
 
 const form = reactive({
@@ -272,7 +279,8 @@ function openDialog(row) {
     form.actions = (row.actions || []).map((a) => ({
       ...a,
       fanMode: a.command === 'fan' ? (a.payload?.mode ?? 1) : 1,
-      buzzerValue: a.command === 'buzzer' ? (a.payload?.value ?? 1) : 1
+      buzzerValue: a.command === 'buzzer' ? (a.payload?.value ?? 1) : 1,
+      wsColor: a.command === 'ws2812' ? ruleActionColor(a) : '#ff0000'
     }))
     if (!form.actions.length) form.actions = [emptyAction()]
     form.enabled = !!row.enabled

@@ -36,12 +36,13 @@ class RuleFlowEndToEndTests(unittest.IsolatedAsyncioTestCase):
         )
 
         async with self.factory() as session:
-            session.add(
-                Device(
-                    id="gw-001-zb-9f70",
-                    name="zb-9f70",
-                    type="sensor",
-                    parent_id="gw-001",
+            for node_id in ("zb-941c", "zb-9f70"):
+                session.add(
+                    Device(
+                        id=f"gw-001-{node_id}",
+                        name=node_id,
+                        type="sensor",
+                        parent_id="gw-001",
                 )
             )
             await session.commit()

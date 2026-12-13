@@ -283,6 +283,58 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 422, resp.text)
         self.assertIn("command", resp.json()["detail"])
 
+    async def test_create_rule_rejects_other_gateway_condition_device(self):
+        async with self.factory() as session:
+            session.add(
+                Device(
+                    id="gw-002-zb-82cb",
+                    name="zb-82cb",
+                    type="sensor",
+                    parent_id="gw-002",
+                )
+            )
+            await session.commit()
+
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                conditions={
+                    "all": [
+                        {
+                            "type": "metric",
+                            "device": "gw-002-zb-82cb",
+                            "metric": "temperature",
+                            "operator": "gt",
+                            "value": 30,
+                        }
+                    ]
+                }
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("gw-001", resp.json()["detail"])
+
+    async def test_create_rule_rejects_unknown_condition_device(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                conditions={
+                    "all": [
+                        {
+                            "type": "metric",
+                            "device": "zb-ffff",
+                            "metric": "temperature",
+                            "operator": "gt",
+                            "value": 30,
+                        }
+                    ]
+                }
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("不存在", resp.json()["detail"])
+        rules_module.publish_rule_set.assert_not_awaited()
+
     async def test_create_rule_normalizes_full_device_ids(self):
         payload = self._rule_payload(
             conditions={

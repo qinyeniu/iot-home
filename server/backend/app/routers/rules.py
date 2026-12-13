@@ -168,12 +168,48 @@ def _ensure_firmware_rule_fits(rule: dict[str, Any]) -> None:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _normalize_rule_conditions(conditions: Any) -> dict[str, Any]:
+def _normalize_rule_conditions(
+    conditions: Any,
+    gateway_id: str,
+) -> dict[str, Any]:
     """把条件别名归一为固件可执行格式，非法结构返回 422。"""
     try:
-        return normalize_conditions(conditions)
+        return normalize_conditions(conditions, gateway_id=gateway_id)
     except RuleSchemaError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+async def _validate_condition_devices(
+    session: AsyncSession,
+    gateway_id: str,
+    conditions: dict[str, Any],
+) -> None:
+    """条件目标设备必须已注册且属于当前网关。"""
+    group = conditions.get("all") or conditions.get("any") or []
+    device_ids = [
+        f"{gateway_id}-{condition.get('device')}"
+        for condition in group
+        if isinstance(condition, dict)
+    ]
+    if not device_ids:
+        return
+
+    result = await session.execute(
+        select(Device.id).where(
+            Device.id.in_(device_ids),
+            Device.parent_id == gateway_id,
+        )
+    )
+    known = set(result.scalars())
+    for device_id in device_ids:
+        if device_id not in known:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"条件目标设备不存在或不属于网关 "
+                    f"{gateway_id}: {device_id}"
+                ),
+            )
 
 
 async def _validate_rule_actions(
@@ -307,7 +343,11 @@ async def create_rule(
     rule_id = _next_rule_id(request.gateway_id, existing_ids)
 
     conditions = _normalize_rule_conditions(
-        request.conditions.model_dump()
+        request.conditions.model_dump(),
+        request.gateway_id,
+    )
+    await _validate_condition_devices(
+        session, request.gateway_id, conditions
     )
     actions = [a.model_dump() for a in request.actions]
     await _validate_rule_actions(session, request.gateway_id, actions)
@@ -390,7 +430,10 @@ async def update_rule(
     if request.actions is not None:
         candidate["actions"] = [a.model_dump() for a in request.actions]
     candidate["conditions"] = _normalize_rule_conditions(
-        candidate["conditions"]
+        candidate["conditions"], rule.gateway_id
+    )
+    await _validate_condition_devices(
+        session, rule.gateway_id, candidate["conditions"]
     )
     await _validate_rule_actions(
         session, rule.gateway_id, candidate["actions"]

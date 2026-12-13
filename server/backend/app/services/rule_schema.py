@@ -55,24 +55,44 @@ class RuleSchemaError(ValueError):
     """规则结构不符合固件执行能力。"""
 
 
-def normalize_node_id(value: Any, label: str = "节点ID") -> str:
+def normalize_node_id(
+    value: Any,
+    label: str = "节点ID",
+    gateway_id: str | None = None,
+) -> str:
     """接受 ``zb-XXXX`` 与 ``<gateway>-zb-XXXX``，统一返回短 ID。"""
     if isinstance(value, str):
-        match = SHORT_NODE_ID_PATTERN.fullmatch(value)
+        text = value.strip()
+        match = SHORT_NODE_ID_PATTERN.fullmatch(text)
         if match is None:
-            match = FULL_NODE_ID_PATTERN.fullmatch(value)
+            match = FULL_NODE_ID_PATTERN.fullmatch(text)
         if match is not None:
-            return f"zb-{match.group(1).lower()}"
+            normalized = f"zb-{match.group(1).lower()}"
+            if gateway_id is not None and text.lower() != normalized:
+                prefix = f"{gateway_id.strip().lower()}-"
+                if not text.lower().startswith(prefix):
+                    raise RuleSchemaError(
+                        f"{label} 不属于网关 {gateway_id}"
+                    )
+            return normalized
     raise RuleSchemaError(
         f"{label} 需要合法节点ID（zb-XXXX 或 gw-XXX-zb-XXXX）"
     )
 
 
-def _node_id(value: Any, label: str) -> str:
-    return normalize_node_id(value, label)
+def _node_id(
+    value: Any,
+    label: str,
+    gateway_id: str | None = None,
+) -> str:
+    return normalize_node_id(value, label, gateway_id)
 
 
-def normalize_condition(condition: Any, index: int = 1) -> dict[str, Any]:
+def normalize_condition(
+    condition: Any,
+    index: int = 1,
+    gateway_id: str | None = None,
+) -> dict[str, Any]:
     """规范化单个条件；无法被固件执行时抛 ``RuleSchemaError``。"""
     if not isinstance(condition, dict):
         raise RuleSchemaError(f"条件 {index} 必须是对象")
@@ -87,12 +107,16 @@ def normalize_condition(condition: Any, index: int = 1) -> dict[str, Any]:
     normalized["type"] = condition_type
     if condition_type == "device_status":
         normalized["device"] = _node_id(
-            condition.get("device"), f"条件 {index} device"
+            condition.get("device"),
+            f"条件 {index} device",
+            gateway_id,
         )
         return normalized
 
     normalized["device"] = _node_id(
-        condition.get("device"), f"条件 {index} device"
+        condition.get("device"),
+        f"条件 {index} device",
+        gateway_id,
     )
     metric = condition.get("metric")
     if not isinstance(metric, str):
@@ -117,7 +141,10 @@ def normalize_condition(condition: Any, index: int = 1) -> dict[str, Any]:
     return normalized
 
 
-def normalize_conditions(conditions: Any) -> dict[str, Any]:
+def normalize_conditions(
+    conditions: Any,
+    gateway_id: str | None = None,
+) -> dict[str, Any]:
     """规范化条件组；只允许一个非空 all 或 any。"""
     if not isinstance(conditions, dict):
         raise RuleSchemaError("conditions 必须是对象")
@@ -140,7 +167,7 @@ def normalize_conditions(conditions: Any) -> dict[str, Any]:
 
     return {
         key: [
-            normalize_condition(condition, index)
+            normalize_condition(condition, index, gateway_id)
             for index, condition in enumerate(group, start=1)
         ]
     }

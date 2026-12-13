@@ -121,7 +121,7 @@ class SplitAccountAclTests(unittest.TestCase):
     def test_backend_writes_commands_and_rule_set(self):
         lines = self.sections["backend"]
         self.assertIn(f"topic write {PREFIX}/+/nodes/+/cmd", lines)
-        self.assertIn(f"topic write {PREFIX}/+/rule/set", lines)
+        self.assertIn(f"topic write {PREFIX}/+/rule/set/+", lines)
 
     def test_gateway_writes_own_uplink_topics(self):
         lines = self.sections["gateway"]
@@ -140,7 +140,7 @@ class SplitAccountAclTests(unittest.TestCase):
     def test_gateway_reads_own_commands_and_rule_set(self):
         lines = self.sections["gateway"]
         self.assertIn(f"topic read {PREFIX}/{GATEWAY}/nodes/+/cmd", lines)
-        self.assertIn(f"topic read {PREFIX}/{GATEWAY}/rule/set", lines)
+        self.assertIn(f"topic read {PREFIX}/{GATEWAY}/rule/set/+", lines)
 
 
 if __name__ == "__main__":

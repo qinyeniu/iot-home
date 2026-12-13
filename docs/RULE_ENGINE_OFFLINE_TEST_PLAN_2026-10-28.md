@@ -11,7 +11,7 @@
 
 具体验证：
 
-1. 规则配置经云端 → MQTT `rule/set`（QoS1, retained）下发到网关，网关 NVS 缓存；
+1. 规则配置经云端 → MQTT `rule/set/<rule_id>`（QoS1, retained）逐条下发到网关，网关 NVS 缓存；
 2. **拔网线后**，节点遥测仍能触发网关本地规则动作（ZCL 命令），不依赖 Wi-Fi/MQTT；
 3. 断网期间的 `alert`、`rule/ack`、遥测进入 outbox，重连后按序补发；
 4. 命令 `cmd_ack` 全链路：上位机 → SpringBoot → 云 → MQTT → 网关 → ZCL → 节点执行 → `cmd_ack` 回执 → 云 → 前端可见；
@@ -47,7 +47,8 @@ Zigbee 节点上报
 
 ### 2.4 规则下发与回执
 
-- 云端 `rule/set`（QoS1, retained）→ `iot_rule_engine_handle_rule_set()`（iot_rule_engine.c:490）；
+- 云端 `rule/set/<rule_id>`（QoS1, retained）→ 网关订阅 `rule/set/+` →
+  `iot_rule_engine_handle_rule_set()`（iot_rule_engine.c:490）；
 - 校验/持久化 NVS（`gwrules/rule_{i}`）后发布 `rule/ack`（`rule_publish_ack()`，iot_rule_engine.c:411）；
 - 状态枚举：`active / conflict / error / deleted`。
 
@@ -67,7 +68,7 @@ Zigbee 节点上报
 - [ ] SpringBoot 8081 运行中，`/api/rules` 可转发（P3）；
 - [ ] 前端 5173 运行中，规则页面可访问（P4）；
 - [ ] 至少 2 个 Zigbee 节点在线：一个传感器节点（温度），一个执行节点（继电器/开关）；
-- [ ] MQTT broker 可达，`rule/set`、`cmd_ack`、`alert`、`rule/ack` topic 权限已放开。
+- [ ] MQTT broker 可达，`rule/set/+`、`cmd_ack`、`alert`、`rule/ack` topic 权限已放开。
 
 ## 5. 测试场景与步骤
 

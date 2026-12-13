@@ -58,7 +58,7 @@
 | 历史数据 API | `GET /api/devices/{id}/telemetry?from=&to=` | 云 |
 | 设备列表 API | `GET /api/devices`（含状态） | 云 |
 | 规则配置持久化 | 规则的**唯一持久化权威存储**（只存配置，不跑实时判断） | 云 |
-| 规则下发通道 | 配置变更 → MQTT `rule/set` 推送给网关 | 云 |
+| 规则下发通道 | 配置变更 → MQTT `rule/set/<rule_id>` 逐条推送给网关 | 云 |
 | 告警汇聚 | 汇总各网关告警，供上位机查询 | 云 |
 | 认证 | API Key / JWT，供 Spring Boot 与移动端调用 | 云 |
 
@@ -168,7 +168,7 @@
 ```
 上位机 Vue3 ──编辑──> Spring Boot ──REST──> 云 FastAPI（持久化到 MySQL）
                                               │
-                                              │ MQTT rule/set（QoS1，retained）
+                                              │ MQTT rule/set/<rule_id>（QoS1，retained，逐规则）
                                               ▼
                                         网关规则引擎（校验 version → 覆盖本地缓存）
                                               │
@@ -180,7 +180,9 @@
 - **新增/修改**：云端发完整规则对象（幂等，靠 `rule_id` + `version`）；
 - **删除**：云端发 `{"rule_id":"...", "enabled":false, "deleted":true}`，网关删除本地规则并回执；
 - **启停**：只发 `enabled` 变更（增量字段，减少网关解析开销）；
-- **全量同步**：网关上线后订阅 retained `rule/set` 快照，或主动请求 `rule/get`，云端回 `rule/list`；
+- **全量同步**：网关上线后订阅 retained `rule/set/+`，broker 逐条重放当前规则；
+  删除操作保留墓碑消息，避免重启后旧规则复活；必要时云端可调用
+  `POST /api/rules/resync?gateway_id={gw}` 主动重发全部未删除规则；
 - **版本冲突**：网关发现本地 `version > 云端` 时上报 `rule_ack` 状态 `conflict`，云端人工处理。
 
 ### 4.3 触发执行逻辑（网关内）
@@ -240,7 +242,7 @@ Zigbee 遥测到达网关
 | 命令 | `iot-home/{gw}/nodes/{node}/cmd` | 云→网关 | 1 | 否 | 命令下发（现有不变） |
 | 命令回执 | `iot-home/{gw}/nodes/{node}/cmd_ack` | 网关→云 | 1 | 否 | 命令执行结果 |
 | 网关遥测 | `iot-home/{gw}/telemetry` | 网关→云 | 1 | 否 | 网关自身指标（心跳/信号） |
-| 规则下发 | `iot-home/{gw}/rule/set` | 云→网关 | 1 | 是 | 规则新增/更新/删除/启停 |
+| 规则下发 | `iot-home/{gw}/rule/set/{rule_id}` | 云→网关 | 1 | 是 | 逐规则新增/更新/删除/启停；删除保留墓碑 |
 | 规则请求 | `iot-home/{gw}/rule/get` | 网关→云 | 1 | 否 | 上线全量请求 |
 | 规则列表 | `iot-home/{gw}/rule/list` | 云→网关 | 1 | 是 | 全量规则快照 |
 | 规则回执 | `iot-home/{gw}/rule/ack` | 网关→云 | 1 | 否 | 规则生效/冲突/失败 |
@@ -367,8 +369,10 @@ ota_progress OTA 进度（预留）
 }
 ```
 
+- 主题：`iot-home/{gw}/rule/set/{rule_id}`，每个 `rule_id` 独立一级 topic；
 - `op` 枚举：`upsert`（新增/更新，带 version 乐观锁）/ `delete`（删除）/ `enable` / `disable`；
 - `delete`/`enable`/`disable` 时 `rule` 可只含 `rule_id` 与变更字段。
+- 发布使用 QoS1 + retained；`delete` 同样保留墓碑，网关重连后据此清理本地副本。
 
 #### rule_ack（规则回执，网关→云）
 
@@ -497,7 +501,7 @@ ota_progress OTA 进度（预留）
 
 ### 7.3 安全
 
-- MQTT 账号分离 + ACL 已有，新增 `rule/set`、`config/set` topic 需在 ACL 中**只允许云端发布**；
+- MQTT 账号分离 + ACL 已有，新增 `rule/set/<rule_id>`、`config/set` topic 需在 ACL 中**只允许云端发布**；
 - 命令、规则、配置消息建议带 `request_id`，云端校验来源；
 - REST API 统一 API Key/JWT，移动端预留 OAuth2 扩展。
 

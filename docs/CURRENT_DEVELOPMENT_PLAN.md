@@ -95,7 +95,7 @@
 - 下一步不再扩确认范围：风扇/WS2812/蜂鸣器无物理回读，
   只能记 `dispatched/partial/failed`。
 - 分账号 ACL 脚本已补齐全部运行时主题
-  （`cmd_ack/alert/discovery/rule/ack/rule_event/rule/set`），
+  （`cmd_ack/alert/discovery/rule/ack/rule_event/rule/set/+`），
   新增 4 项 shell 合同测试；实际切换待维护窗口。
 - 规则执行超时收敛已补齐：命令全部 failed 时，
   悬空的 `RuleExecution` 收敛为 `failed`

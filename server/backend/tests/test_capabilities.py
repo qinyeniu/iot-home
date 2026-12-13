@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import StaticPool
 
-from app.models.database import Base, Device, Metric
+from app.models.database import Base, Command, Device, Metric
 from app.services.capabilities import (
     CAPABILITY_WINDOW_DAYS,
     get_capabilities,
@@ -53,16 +53,27 @@ class CapabilitiesTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    async def _add_command(self, device_id, command, at, status="acknowledged"):
+        self.session.add(
+            Command(
+                device_id=device_id,
+                command=command,
+                status=status,
+                sent_at=at,
+                accepted_at=at if status == "acknowledged" else None,
+                created_at=at,
+            )
+        )
+
     async def test_sensor_only(self):
         for metric in ("temperature", "humidity", "lux"):
             await self._add_metric("dev-sensor", metric, NOW)
         await self.session.commit()
 
         cap = await get_capabilities(self.session, "dev-sensor", now=NOW)
-        self.assertEqual(
-            cap,
-            {"sensors": ["humidity", "lux", "temperature"], "switch": False},
-        )
+        self.assertEqual(cap["sensors"], ["humidity", "lux", "temperature"])
+        self.assertFalse(cap["switch"])
+        self.assertFalse(cap["actuators"]["relay"]["supported"])
 
     async def test_sensor_and_switch(self):
         for metric in ("temperature", "on_off"):
@@ -70,14 +81,18 @@ class CapabilitiesTests(unittest.IsolatedAsyncioTestCase):
         await self.session.commit()
 
         cap = await get_capabilities(self.session, "dev-combo", now=NOW)
-        self.assertEqual(
-            cap,
-            {"sensors": ["temperature"], "switch": True},
-        )
+        self.assertEqual(cap["sensors"], ["temperature"])
+        self.assertTrue(cap["switch"])
+        self.assertTrue(cap["actuators"]["relay"]["supported"])
+        self.assertFalse(cap["actuators"]["fan"]["supported"])
 
     async def test_no_metrics(self):
         cap = await get_capabilities(self.session, "dev-empty", now=NOW)
-        self.assertEqual(cap, {"sensors": [], "switch": False})
+        self.assertEqual(cap["sensors"], [])
+        self.assertFalse(cap["switch"])
+        self.assertFalse(
+            any(item["supported"] for item in cap["actuators"].values())
+        )
 
     async def test_stale_metrics_excluded(self):
         stale_at = NOW - timedelta(days=CAPABILITY_WINDOW_DAYS + 1)
@@ -86,7 +101,11 @@ class CapabilitiesTests(unittest.IsolatedAsyncioTestCase):
         await self.session.commit()
 
         cap = await get_capabilities(self.session, "dev-stale", now=NOW)
-        self.assertEqual(cap, {"sensors": [], "switch": False})
+        self.assertEqual(cap["sensors"], [])
+        self.assertFalse(cap["switch"])
+        self.assertFalse(
+            any(item["supported"] for item in cap["actuators"].values())
+        )
 
     async def test_batch_map(self):
         await self._add_metric("dev-sensor", "temperature", NOW)
@@ -101,8 +120,38 @@ class CapabilitiesTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cap_map["dev-sensor"]["sensors"])
         self.assertFalse(cap_map["dev-sensor"]["switch"])
         self.assertTrue(cap_map["dev-combo"]["switch"])
-        self.assertEqual(cap_map["dev-empty"],
-                         {"sensors": [], "switch": False})
+        self.assertEqual(cap_map["dev-empty"]["sensors"], [])
+        self.assertFalse(cap_map["dev-empty"]["switch"])
+        self.assertFalse(
+            any(
+                item["supported"]
+                for item in cap_map["dev-empty"]["actuators"].values()
+            )
+        )
+
+    async def test_actuator_capabilities_use_metric_and_command_evidence(self):
+        await self._add_metric("dev-combo", "on_off", NOW)
+        await self._add_command("dev-combo", "fan", NOW)
+        await self.session.commit()
+
+        cap = await get_capabilities(self.session, "dev-combo", now=NOW)
+
+        self.assertTrue(cap["actuators"]["relay"]["supported"])
+        self.assertTrue(cap["actuators"]["fan"]["supported"])
+        self.assertFalse(cap["actuators"]["buzzer"]["supported"])
+
+    async def test_unaccepted_command_is_not_capability_evidence(self):
+        await self._add_command(
+            "dev-combo",
+            "fan",
+            NOW,
+            status="failed",
+        )
+        await self.session.commit()
+
+        cap = await get_capabilities(self.session, "dev-combo", now=NOW)
+
+        self.assertFalse(cap["actuators"]["fan"]["supported"])
 
     async def test_empty_input(self):
         self.assertEqual(await get_capabilities_map(self.session, []), {})

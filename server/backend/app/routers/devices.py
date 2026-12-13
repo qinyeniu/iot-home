@@ -40,7 +40,7 @@ class DeviceResponse(BaseModel):
     status: str
     last_seen: Optional[datetime]
     created_at: datetime
-    # 动态能力，如 {"sensors": ["temperature", ...], "switch": true}
+    # 动态能力，如 {"sensors": [...], "switch": true, "actuators": {...}}
     capabilities: dict[str, Any] = {"sensors": [], "switch": False}
 
     model_config = ConfigDict(from_attributes=True)

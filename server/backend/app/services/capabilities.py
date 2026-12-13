@@ -15,7 +15,8 @@ from typing import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.database import Metric
+from app.models.database import Command, Metric
+from app.services.actuator_capabilities import build_actuator_capabilities
 
 # 被识别为开关能力的指标。
 SWITCH_METRICS = frozenset({"on_off"})
@@ -32,7 +33,12 @@ async def get_capabilities_map(
     """批量返回多个设备的能力，一次分组查询完成。"""
     ids = list(device_ids)
     result: dict[str, dict] = {
-        device_id: {"sensors": [], "switch": False} for device_id in ids
+        device_id: {
+            "sensors": [],
+            "switch": False,
+            "actuators": build_actuator_capabilities([], []),
+        }
+        for device_id in ids
     }
     if not ids:
         return result
@@ -48,15 +54,34 @@ async def get_capabilities_map(
     )
     rows = (await session.execute(statement)).all()
 
+    command_statement = (
+        select(Command.device_id, Command.command)
+        .where(Command.device_id.in_(ids))
+        .where(Command.accepted_at.is_not(None))
+        .where(Command.accepted_at >= since)
+        .group_by(Command.device_id, Command.command)
+    )
+    command_rows = (await session.execute(command_statement)).all()
+
+    metrics_by_device: dict[str, list[str]] = {device_id: [] for device_id in ids}
+    commands_by_device: dict[str, list[str]] = {device_id: [] for device_id in ids}
     for device_id, metric in rows:
         cap = result[device_id]
         if metric in SWITCH_METRICS:
             cap["switch"] = True
         else:
             cap["sensors"].append(metric)
+        metrics_by_device[device_id].append(metric)
 
-    for cap in result.values():
+    for device_id, command in command_rows:
+        commands_by_device[device_id].append(command)
+
+    for device_id, cap in result.items():
         cap["sensors"].sort()
+        cap["actuators"] = build_actuator_capabilities(
+            metrics_by_device[device_id],
+            commands_by_device[device_id],
+        )
     return result
 
 

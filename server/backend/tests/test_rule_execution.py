@@ -858,6 +858,40 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             row = await session.get(RuleExecution, execution_id)
             self.assertEqual(row.status, "dispatched")
 
+    async def test_non_string_device_does_not_confirm(self):
+        execution_id = await self.add_execution(
+            actions=[
+                {
+                    "type": "command",
+                    "device": None,
+                    "command": "on",
+                }
+            ]
+        )
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
+
+    async def test_malformed_device_id_does_not_confirm(self):
+        execution_id = await self.add_execution(device="not-a-node")
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
+
     async def test_multi_command_execution_is_not_partially_confirmed(self):
         execution_id = await self.add_execution(
             actions=[
@@ -1018,6 +1052,21 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
                 session, "gw-001", "zb-9f70", 1, datetime.now()
             )
             self.assertIsNone(confirmed)
+
+    async def test_non_command_actions_are_ignored(self):
+        execution_id = await self.add_execution(
+            actions=[{"type": "alert", "level": "warn"}]
+        )
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "dispatched")
 
 
 if __name__ == "__main__":

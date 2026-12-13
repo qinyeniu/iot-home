@@ -1,0 +1,158 @@
+{
+  "tested_at": "2026-12-13T13:44:53",
+  "port": "COM7",
+  "base_mac": "98:88:e0:71:32:cc",
+  "app_image": "firmware/node_control/build/iot-home-control-node.bin",
+  "app_size": "0x7f260",
+  "flash_offset": "0x10000",
+  "flash_hash_verified": true,
+  "relay_on_command": {
+    "id": 49,
+    "device_id": "gw-001-zb-9f70",
+    "command": "relay",
+    "payload": {
+      "value": 1
+    },
+    "request_id": "4674c3c622a4e12e",
+    "source": "manual",
+    "rule_id": null,
+    "execution_id": null,
+    "error": null,
+    "status": "acknowledged",
+    "created_at": "2026-12-13T13:44:35",
+    "sent_at": "2026-12-13T13:44:35",
+    "acknowledged_at": "2026-12-13T13:44:39",
+    "accepted_at": "2026-12-13T13:44:35",
+    "confirmed_at": "2026-12-13T13:44:39"
+  },
+  "relay_off_command": {
+    "id": 50,
+    "device_id": "gw-001-zb-9f70",
+    "command": "relay",
+    "payload": {
+      "value": 0
+    },
+    "request_id": "a8911a65ec939dc5",
+    "source": "manual",
+    "rule_id": null,
+    "execution_id": null,
+    "error": null,
+    "status": "acknowledged",
+    "created_at": "2026-12-13T13:44:42",
+    "sent_at": "2026-12-13T13:44:43",
+    "acknowledged_at": "2026-12-13T13:44:49",
+    "accepted_at": "2026-12-13T13:44:43",
+    "confirmed_at": "2026-12-13T13:44:49"
+  },
+  "on_off_metrics": [
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213453,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:44:48",
+      "ts": "2026-12-13T13:44:48.651",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:44:48.651"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213452,
+      "value": 1.0,
+      "created_at": "2026-12-13T13:44:38",
+      "ts": "2026-12-13T13:44:38.603",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:44:38.603"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213438,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:44:28",
+      "ts": "2026-12-13T13:44:28.592",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:44:28.592"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213437,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:44:18",
+      "ts": "2026-12-13T13:44:18.636",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:44:18.636"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213423,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:43:57",
+      "ts": "2026-12-13T13:43:57.03",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:43:57.03"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213422,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:43:46",
+      "ts": "2026-12-13T13:43:46.994",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:43:46.994"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213421,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:43:36",
+      "ts": "2026-12-13T13:43:36.965",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:43:36.965"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213420,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:43:27",
+      "ts": "2026-12-13T13:43:27.032",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:43:27.032"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213419,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:43:17",
+      "ts": "2026-12-13T13:43:17.004",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:43:17.004"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213418,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:43:06",
+      "ts": "2026-12-13T13:43:06.968",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:43:06.968"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213417,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:42:57",
+      "ts": "2026-12-13T13:42:57.039",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:42:57.039"
+    },
+    {
+      "device_id": "gw-001-zb-9f70",
+      "id": 213416,
+      "value": 0.0,
+      "created_at": "2026-12-13T13:42:47",
+      "ts": "2026-12-13T13:42:46.999",
+      "metric": "on_off",
+      "received_at": "2026-12-13T13:42:46.999"
+    }
+  ],
+  "result": "PASS: relay=1 produced on_off=1; relay=0 restored on_off=0"
+}

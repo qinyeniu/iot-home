@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.database import Rule
+from app.models.database import Device, Rule
 from app.models.session import get_session
 from app.services.mqtt import mqtt_service
 from app.services.rule_dispatch import (
@@ -37,6 +37,11 @@ router = APIRouter(prefix="/api/rules", tags=["规则管理"])
 logger = logging.getLogger(__name__)
 
 SUPPORTED_ACTION_TYPES = frozenset({"command", "alert", "delay"})
+# 与网关规则桥 ``gateway_rule_command_exec()`` 保持一致；不在集合内的
+# 命令网关必然拒绝，配置阶段直接失败，避免“配置成功但永远不执行”。
+SUPPORTED_RULE_COMMANDS = frozenset(
+    {"on", "off", "toggle", "relay", "buzzer", "fan", "servo", "ws2812"}
+)
 MAX_RULE_ACTIONS = 32
 
 
@@ -171,7 +176,11 @@ def _normalize_rule_conditions(conditions: Any) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
+async def _validate_rule_actions(
+    session: AsyncSession,
+    gateway_id: str,
+    actions: list[dict[str, Any]],
+) -> None:
     """拒绝固件无法执行或缺少必要字段的动作。"""
     if not isinstance(actions, list) or not actions:
         raise HTTPException(status_code=422, detail="规则至少需要一个动作")
@@ -195,17 +204,36 @@ def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
         if action_type != "command":
             continue
 
+        raw_device = action.get("device")
         try:
-            action["device"] = normalize_node_id(
-                action.get("device"), f"动作 {index} device"
+            node_id = normalize_node_id(
+                raw_device, f"动作 {index} device"
             )
         except RuleSchemaError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if isinstance(raw_device, str):
+            candidate = raw_device.strip().lower()
+            gateway_prefix = f"{gateway_id.strip().lower()}-"
+            if "-zb-" in candidate and not candidate.startswith(gateway_prefix):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"动作 {index} 设备不属于网关 {gateway_id}: "
+                        f"{raw_device}"
+                    ),
+                )
+        action["device"] = node_id
+
         command = action.get("command")
         if not isinstance(command, str) or not 1 <= len(command) <= 64:
             raise HTTPException(
                 status_code=422,
                 detail=f"动作 {index} 需要 1-64 字符的 command",
+            )
+        if command not in SUPPORTED_RULE_COMMANDS:
+            raise HTTPException(
+                status_code=422,
+                detail=f"动作 {index} command 不支持: {command}",
             )
         try:
             normalize_action_payload(
@@ -213,6 +241,27 @@ def _validate_rule_actions(actions: list[dict[str, Any]]) -> None:
             )
         except RuleSchemaError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        device_id = f"{gateway_id}-{node_id}"
+        if len(device_id) > 64:
+            raise HTTPException(
+                status_code=422,
+                detail=f"动作 {index} 目标设备ID过长",
+            )
+        known = await session.scalar(
+            select(Device.id).where(
+                Device.id == device_id,
+                Device.parent_id == gateway_id,
+            )
+        )
+        if known is None:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"动作 {index} 目标设备不存在或不属于网关 "
+                    f"{gateway_id}: {device_id}"
+                ),
+            )
 
 
 def _response(rule: Rule, published: bool = False, op: Optional[str] = None) -> RuleResponse:
@@ -261,7 +310,7 @@ async def create_rule(
         request.conditions.model_dump()
     )
     actions = [a.model_dump() for a in request.actions]
-    _validate_rule_actions(actions)
+    await _validate_rule_actions(session, request.gateway_id, actions)
     _ensure_firmware_rule_fits(
         {
             "rule_id": rule_id,
@@ -343,7 +392,9 @@ async def update_rule(
     candidate["conditions"] = _normalize_rule_conditions(
         candidate["conditions"]
     )
-    _validate_rule_actions(candidate["actions"])
+    await _validate_rule_actions(
+        session, rule.gateway_id, candidate["actions"]
+    )
     _ensure_firmware_rule_fits(candidate)
 
     if request.name is not None:

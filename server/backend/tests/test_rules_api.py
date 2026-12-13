@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.models.database import Base
+from app.models.database import Base, Device
 from app.models.session import get_session
 from app.routers.rules import router as rules_router
 import app.routers.rules as rules_module
@@ -29,6 +29,18 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
         self.factory = async_sessionmaker(self.engine, expire_on_commit=False)
+
+        async with self.factory() as session:
+            for node_id in ("zb-2b6a", "zb-82cb", "zb-941c", "zb-9f70"):
+                session.add(
+                    Device(
+                        id=f"gw-001-{node_id}",
+                        name=node_id,
+                        type="sensor",
+                        parent_id="gw-001",
+                    )
+                )
+            await session.commit()
 
         self.app = make_app()
 
@@ -210,6 +222,66 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertEqual(resp.status_code, 422, resp.text)
+
+    async def test_create_rule_rejects_unknown_action_device(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-ffff",
+                        "command": "on",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("不存在", resp.json()["detail"])
+        rules_module.publish_rule_set.assert_not_awaited()
+
+    async def test_create_rule_rejects_other_gateway_full_device_id(self):
+        async with self.factory() as session:
+            session.add(
+                Device(
+                    id="gw-002-zb-9f70",
+                    name="zb-9f70",
+                    type="sensor",
+                    parent_id="gw-002",
+                )
+            )
+            await session.commit()
+
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "gw-002-zb-9f70",
+                        "command": "on",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("gw-001", resp.json()["detail"])
+
+    async def test_create_rule_rejects_unsupported_command(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "explode",
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("command", resp.json()["detail"])
 
     async def test_create_rule_normalizes_full_device_ids(self):
         payload = self._rule_payload(

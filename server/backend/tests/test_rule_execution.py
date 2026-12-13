@@ -744,6 +744,50 @@ class RuleExecutionConfirmTests(unittest.IsolatedAsyncioTestCase):
             command = await session.get(Command, command_id)
             self.assertEqual(command.status, "acknowledged")
 
+    async def test_full_device_id_relay_plus_fan_settles_partial(self):
+        execution_id = await self.add_execution(
+            actions=[
+                {
+                    "type": "command",
+                    "device": "gw-001-zb-9f70",
+                    "command": "relay",
+                    "payload": {"value": 1},
+                },
+                {
+                    "type": "command",
+                    "device": "gw-001-zb-9f70",
+                    "command": "fan",
+                    "payload": {"mode": 1},
+                },
+            ]
+        )
+        relay_id = await self.add_command(
+            execution_id, command="relay", payload={"value": 1}
+        )
+        fan_id = await self.add_command(
+            execution_id,
+            command="fan",
+            status="acknowledged",
+            payload={"mode": 1},
+        )
+
+        async with self.factory() as session:
+            confirmed = await confirm_rule_executions(
+                session, "gw-001", "zb-9f70", 1, datetime.now()
+            )
+            await session.commit()
+
+            self.assertIsNotNone(confirmed)
+            row = await session.get(RuleExecution, execution_id)
+            self.assertEqual(row.status, "partial")
+            self.assertIsNotNone(row.confirmed_at)
+            relay = await session.get(Command, relay_id)
+            self.assertEqual(relay.status, "acknowledged")
+            self.assertIsNotNone(relay.confirmed_at)
+            fan = await session.get(Command, fan_id)
+            self.assertEqual(fan.status, "acknowledged")
+            self.assertIsNone(fan.confirmed_at)
+
     async def test_other_gateway_full_device_id_does_not_confirm(self):
         execution_id = await self.add_execution(
             device="gw-002-zb-9f70"

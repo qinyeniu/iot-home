@@ -4,6 +4,7 @@ import com.iothome.common.BusinessException;
 import com.iothome.config.CloudFastApiProperties;
 import com.iothome.dto.CloudCommand;
 import com.iothome.dto.CloudDevice;
+import com.iothome.dto.CloudRuleExecution;
 import com.iothome.dto.CloudTelemetry;
 import com.iothome.dto.CommandRequest;
 import com.iothome.dto.CloudRule;
@@ -300,6 +301,73 @@ public class CloudFastApiClient {
             throw e;
         } catch (Exception e) {
             log.error("调用云 API 停用规则异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 获取规则执行审计列表（只读）。
+     */
+    public List<CloudRuleExecution> getRuleExecutions(
+            String gatewayId, String ruleId, String status, Integer offset, Integer limit) {
+        try {
+            List<CloudRuleExecution> executions = webClient.get()
+                    .uri(uriBuilder -> {
+                        var b = uriBuilder.path("/api/rule-executions");
+                        if (gatewayId != null && !gatewayId.isEmpty()) {
+                            b = b.queryParam("gateway_id", gatewayId);
+                        }
+                        if (ruleId != null && !ruleId.isEmpty()) {
+                            b = b.queryParam("rule_id", ruleId);
+                        }
+                        if (status != null && !status.isEmpty()) {
+                            b = b.queryParam("status", status);
+                        }
+                        if (offset != null) {
+                            b = b.queryParam("offset", offset);
+                        }
+                        if (limit != null) {
+                            b = b.queryParam("limit", limit);
+                        }
+                        return b.build();
+                    })
+                    .retrieve()
+                    .onStatus(statusCode -> statusCode.is4xxClientError() || statusCode.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 规则执行列表失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(new ParameterizedTypeReference<List<CloudRuleExecution>>() {
+                    })
+                    .block(Duration.ofMillis(15000));
+            return executions != null ? executions : Collections.emptyList();
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 规则执行列表异常", e);
+            throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 获取单条规则执行审计详情（只读）。
+     */
+    public CloudRuleExecution getRuleExecution(String executionId) {
+        try {
+            return webClient.get()
+                    .uri("/api/rule-executions/{executionId}", executionId)
+                    .retrieve()
+                    .onStatus(status -> status.is4xxClientError() || status.is5xxServerError(),
+                            resp -> resp.bodyToMono(String.class).flatMap(body -> {
+                                log.error("云 API 规则执行详情失败: status={}, body={}", resp.statusCode(), body);
+                                return Mono.error(BusinessException.badRequest("云 API 返回错误: " + body));
+                            }))
+                    .bodyToMono(CloudRuleExecution.class)
+                    .block(Duration.ofMillis(15000));
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("调用云 API 规则执行详情异常", e);
             throw BusinessException.badRequest("无法连接云 API: " + e.getMessage());
         }
     }

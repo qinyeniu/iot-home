@@ -93,6 +93,10 @@ Invoke-Checked "node_control host tests" {
     & (Join-Path $repoRoot "firmware\node_control\tests\host\run_host_tests.ps1")
 }
 
+Invoke-Checked "node_control endpoint contract" {
+    & (Join-Path $repoRoot "firmware\tests\run_node_control_endpoint_checks.ps1")
+}
+
 Invoke-Checked "node_zigbee host tests" {
     & (Join-Path $repoRoot "firmware\node_zigbee\tests\host\run_host_tests.ps1")
 }

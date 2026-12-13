@@ -640,6 +640,43 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
     }
 }
 
+static esp_zb_ep_list_t *create_control_ep(void)
+{
+    esp_zb_ep_list_t *ep_list = esp_zb_ep_list_create();
+    esp_zb_cluster_list_t *clusters = esp_zb_zcl_cluster_list_create();
+
+    esp_zb_basic_cluster_cfg_t basic_cfg = {
+        .zcl_version = ESP_ZB_ZCL_BASIC_ZCL_VERSION_DEFAULT_VALUE,
+        .power_source = 0x01,
+    };
+    esp_zb_identify_cluster_cfg_t identify_cfg = {
+        .identify_time = ESP_ZB_ZCL_IDENTIFY_IDENTIFY_TIME_DEFAULT_VALUE,
+    };
+    esp_zb_on_off_cluster_cfg_t onoff_cfg = { .on_off = false };
+
+    esp_zb_cluster_list_add_basic_cluster(
+        clusters, esp_zb_basic_cluster_create(&basic_cfg),
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    esp_zb_cluster_list_add_identify_cluster(
+        clusters, esp_zb_identify_cluster_create(&identify_cfg),
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    esp_zb_cluster_list_add_on_off_cluster(
+        clusters, esp_zb_on_off_cluster_create(&onoff_cfg),
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+    esp_zb_cluster_list_add_custom_cluster(
+        clusters, esp_zb_zcl_attr_list_create(RF_POWER_CLUSTER_ID),
+        ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
+
+    esp_zb_endpoint_config_t ep_cfg = {
+        .endpoint = CONTROL_ENDPOINT,
+        .app_profile_id = ESP_ZB_AF_HA_PROFILE_ID,
+        .app_device_id = ESP_ZB_HA_ON_OFF_LIGHT_DEVICE_ID,
+        .app_device_version = 0,
+    };
+    esp_zb_ep_list_add_ep(ep_list, clusters, ep_cfg);
+    return ep_list;
+}
+
 static void zigbee_task(void *arg)
 {
     (void)arg;
@@ -653,9 +690,7 @@ static void zigbee_task(void *arg)
     };
     esp_zb_init(&cfg);
 
-    esp_zb_on_off_light_cfg_t ep_cfg = ESP_ZB_DEFAULT_ON_OFF_LIGHT_CONFIG();
-    esp_zb_ep_list_t *ep =
-        esp_zb_on_off_light_ep_create(CONTROL_ENDPOINT, &ep_cfg);
+    esp_zb_ep_list_t *ep = create_control_ep();
     ESP_ERROR_CHECK(ep != NULL ? ESP_OK : ESP_FAIL);
     esp_zb_device_register(ep);
     esp_zb_core_action_handler_register(zb_action_handler);

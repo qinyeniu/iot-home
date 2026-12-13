@@ -126,8 +126,8 @@ class Settings(BaseSettings):
 
     @property
     def mqtt_topic_rule_set(self) -> str:
-        """规则下发主题（云 -> 网关）"""
-        return f"{self.MQTT_TOPIC_PREFIX}/+/rule/set"
+        """逐规则下发主题（云 -> 网关）"""
+        return f"{self.MQTT_TOPIC_PREFIX}/+/rule/set/+"
 
     model_config = ConfigDict(
         env_file=".env",

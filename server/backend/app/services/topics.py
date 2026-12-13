@@ -1,6 +1,9 @@
 """Helpers for MQTT topic and device identifier conventions."""
 
+import re
 from typing import Optional, Tuple
+
+_RULE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 
 def split_device_id(device_id: str) -> Optional[Tuple[str, str]]:
@@ -36,10 +39,10 @@ def device_command_topic(topic_prefix: str, device_id: str) -> Optional[str]:
 
 
 def gateway_rule_set_topic(topic_prefix: str, gateway_id: str) -> Optional[str]:
-    """Build the ``rule/set`` topic for a gateway (cloud -> gateway).
+    """Build the legacy single ``rule/set`` topic for a gateway.
 
     Returns ``None`` when the gateway id does not follow the ``gw-{NNN}``
-    convention.
+    convention. New publishes must use :func:`gateway_rule_topic`.
     """
     if not isinstance(gateway_id, str) or not gateway_id:
         return None
@@ -47,6 +50,22 @@ def gateway_rule_set_topic(topic_prefix: str, gateway_id: str) -> Optional[str]:
     if len(parts) != 2 or parts[0] != "gw" or not parts[1].isdigit():
         return None
     return f"{topic_prefix}/{gateway_id}/rule/set"
+
+
+def gateway_rule_topic(
+    topic_prefix: str, gateway_id: str, rule_id: str
+) -> Optional[str]:
+    """Build the retained per-rule topic for one gateway rule.
+
+    The rule id becomes one MQTT topic level, so only characters that are
+    safe in a topic level are accepted.
+    """
+    base = gateway_rule_set_topic(topic_prefix, gateway_id)
+    if base is None or not isinstance(rule_id, str) or not _RULE_ID_RE.fullmatch(
+        rule_id
+    ):
+        return None
+    return f"{base}/{rule_id}"
 
 
 def gateway_rule_ack_topic(topic_prefix: str, gateway_id: str) -> Optional[str]:

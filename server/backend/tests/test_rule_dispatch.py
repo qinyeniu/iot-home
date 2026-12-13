@@ -144,6 +144,36 @@ class PublishRuleSetTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(published)
         client.publish.assert_awaited_once()
-        _, kwargs = client.publish.call_args
+        args, kwargs = client.publish.call_args
+        self.assertEqual(args[0], "iot-home/gw-001/rule/set/r-001")
         self.assertEqual(kwargs["qos"], 1)
         self.assertTrue(kwargs["retain"])
+
+    async def test_delete_publishes_retained_tombstone_on_rule_topic(self):
+        client = mock.AsyncMock()
+
+        published = await publish_rule_set(
+            "gw-001", "delete", _rule(), client=client
+        )
+
+        self.assertTrue(published)
+        args, kwargs = client.publish.call_args
+        self.assertEqual(args[0], "iot-home/gw-001/rule/set/r-001")
+        self.assertTrue(kwargs["retain"])
+        payload = json.loads(args[1])
+        self.assertEqual(payload["data"]["op"], "delete")
+        self.assertEqual(payload["data"]["rule"]["rule_id"], "r-001")
+
+    async def test_invalid_rule_id_is_not_published(self):
+        for bad_rule_id in ("", "a/b", "a+b", "a#b", "a b", "x" * 81):
+            with self.subTest(rule_id=bad_rule_id):
+                rule = _rule()
+                rule["rule_id"] = bad_rule_id
+                client = mock.AsyncMock()
+
+                published = await publish_rule_set(
+                    "gw-001", "upsert", rule, client=client
+                )
+
+                self.assertFalse(published)
+                client.publish.assert_not_awaited()

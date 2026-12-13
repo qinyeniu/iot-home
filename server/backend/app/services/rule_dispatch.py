@@ -1,11 +1,12 @@
-"""规则下发通道：配置变更后发布 MQTT ``rule/set`` 给网关。
+"""规则下发通道：配置变更后发布逐规则 MQTT ``rule/set/<rule_id>``。
 
 协议文档 §5.5 rule_set：
     {"proto": "1.0", "message_id": "cloud-...", "type": "rule_set", "ts": "...",
      "data": {"op": "upsert", "rule": {...}}}
 
 - QoS1：保证至少一次送达；
-- retained：新订阅者（网关重连）立即拿到当前规则快照；
+- retained：每条规则独立保留最新状态，删除保留墓碑；
+- 网关重连时逐条收到当前规则，不再被其他规则的 upsert 覆盖；
 - op 枚举：upsert / delete / enable / disable。
 """
 
@@ -17,7 +18,7 @@ from typing import Any, Optional
 
 from app.config import settings
 from app.services.rule_schema import RuleSchemaError, normalize_conditions
-from app.services.topics import gateway_rule_set_topic
+from app.services.topics import gateway_rule_topic
 
 logger = logging.getLogger(__name__)
 
@@ -112,9 +113,12 @@ async def publish_rule_set(
     ``client`` 为 aiomqtt 客户端（通常传 ``mqtt_service.client``），
     便于测试注入；为 None 时从 ``app.services.mqtt`` 动态导入避免循环依赖。
     """
-    topic = gateway_rule_set_topic(settings.MQTT_TOPIC_PREFIX, gateway_id)
+    rule_id = rule.get("rule_id") if isinstance(rule, dict) else None
+    topic = gateway_rule_topic(
+        settings.MQTT_TOPIC_PREFIX, gateway_id, rule_id
+    )
     if topic is None:
-        logger.error("无效的网关ID: %s", gateway_id)
+        logger.error("无效的网关ID或规则ID: %s / %s", gateway_id, rule_id)
         return False
 
     if client is None:
@@ -134,10 +138,10 @@ async def publish_rule_set(
     try:
         await client.publish(topic, payload, qos=1, retain=True)
         logger.info("规则已下发: %s op=%s rule=%s -> %s",
-                    gateway_id, op, rule.get("rule_id", "?"), topic)
+                    gateway_id, op, rule_id, topic)
         return True
     except Exception:
         logger.exception("规则下发失败: %s op=%s rule=%s",
-                         gateway_id, op, rule.get("rule_id", "?"))
+                         gateway_id, op, rule_id)
         return False
 

@@ -2218,8 +2218,8 @@ static void mqtt_client_connected(void *arg)
                  esp_err_to_name(err));
     }
 
-    // Rule configuration channel (cloud -> gateway, QoS1, retained).
-    snprintf(sub, sizeof(sub), "%s/rule/set", MQTT_TOPIC_PREFIX);
+    // Per-rule configuration channel (cloud -> gateway, QoS1, retained).
+    snprintf(sub, sizeof(sub), "%s/rule/set/+", MQTT_TOPIC_PREFIX);
     err = iot_mqtt_client_subscribe(s_mqtt_client, sub, 1);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "MQTT rule/set subscription failed: %s",
@@ -2232,7 +2232,7 @@ static void mqtt_client_data(const char *topic,
                              void *arg)
 {
     (void)arg;
-    if (strstr(topic, "/rule/set") != NULL) {
+    if (strstr(topic, "/rule/set/") != NULL) {
         iot_rule_engine_handle_rule_set(data);
         return;
     }

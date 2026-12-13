@@ -9,7 +9,7 @@
             placeholder="全部网关"
             clearable
             style="width: 180px; margin-right: 8px"
-            @change="load"
+            @change="loadAll"
           >
             <el-option label="gw-001" value="gw-001" />
           </el-select>
@@ -175,6 +175,57 @@
       </template>
     </el-dialog>
   </el-card>
+
+  <el-card shadow="never" class="executions-card">
+    <template #header>
+      <div class="card-header">
+        <span class="section-title">执行记录</span>
+        <div class="header-actions">
+          <el-select
+            v-model="executionStatusFilter"
+            placeholder="全部状态"
+            clearable
+            style="width: 140px; margin-right: 8px"
+            @change="loadExecutions"
+          >
+            <el-option
+              v-for="option in executionStatusOptions"
+              :key="option.value"
+              :label="option.label"
+              :value="option.value"
+            />
+          </el-select>
+          <el-button @click="loadExecutions">刷新</el-button>
+        </div>
+      </div>
+    </template>
+
+    <el-table :data="executions" v-loading="executionsLoading" stripe size="small">
+      <el-table-column label="时间" width="170">
+        <template #default="{ row }">{{ formatExecutionTime(row.receivedAt) }}</template>
+      </el-table-column>
+      <el-table-column prop="ruleId" label="规则ID" min-width="150" show-overflow-tooltip />
+      <el-table-column label="触发设备" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.triggerDevice || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="动作结果" min-width="160">
+        <template #default="{ row }">{{ summarizeExecutionResults(row.results) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="100" align="center">
+        <template #default="{ row }">
+          <el-tag :type="executionStatusMeta(row.status).type" size="small">
+            {{ executionStatusMeta(row.status).label }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="原因" min-width="170" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.error || '-' }}</template>
+      </el-table-column>
+    </el-table>
+    <div v-if="!executions.length && !executionsLoading" class="empty-hint">
+      暂无执行记录
+    </div>
+  </el-card>
 </template>
 
 <script setup>
@@ -182,29 +233,37 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listRules, createRule, updateRule, deleteRule, enableRule, disableRule,
-  listDevices
+  listDevices, listRuleExecutions
 } from '../api'
 import {
   buildRuleAction,
   BUZZER_VALUE_OPTIONS,
+  EXECUTION_STATUS_OPTIONS,
+  executionStatusMeta,
   FAN_MODE_OPTIONS,
   filterActuatorDevices,
   filterRuleDevices,
+  formatExecutionTime,
   METRIC_OPTIONS,
-  ruleActionColor
+  ruleActionColor,
+  summarizeExecutionResults
 } from '../utils/rules'
 
 const rules = ref([])
 const devices = ref([])
 const loading = ref(false)
+const executions = ref([])
+const executionsLoading = ref(false)
 const dialogVisible = ref(false)
 const editing = ref(null)
 const saving = ref(false)
 const gatewayFilter = ref('')
+const executionStatusFilter = ref('')
 const ruleDevices = computed(() => filterRuleDevices(devices.value))
 const actuatorDevices = computed(() => filterActuatorDevices(devices.value))
 const fanModeOptions = FAN_MODE_OPTIONS
 const buzzerValueOptions = BUZZER_VALUE_OPTIONS
+const executionStatusOptions = EXECUTION_STATUS_OPTIONS
 
 const metricOptions = METRIC_OPTIONS
 const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']
@@ -251,6 +310,26 @@ async function loadDevices() {
   } catch (e) {
     devices.value = []
   }
+}
+
+async function loadExecutions() {
+  executionsLoading.value = true
+  try {
+    const params = { limit: 50 }
+    if (gatewayFilter.value) params.gatewayId = gatewayFilter.value
+    if (executionStatusFilter.value) params.status = executionStatusFilter.value
+    executions.value = await listRuleExecutions(params)
+  } catch (e) {
+    // 错误已由拦截器提示
+    executions.value = []
+  } finally {
+    executionsLoading.value = false
+  }
+}
+
+function loadAll() {
+  load()
+  loadExecutions()
 }
 
 function resetForm() {
@@ -392,7 +471,7 @@ async function remove(row) {
 }
 
 onMounted(() => {
-  load()
+  loadAll()
   loadDevices()
 })
 </script>
@@ -413,5 +492,14 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   margin-bottom: 8px;
+}
+.executions-card {
+  margin-top: 16px;
+}
+.empty-hint {
+  padding: 16px 0;
+  text-align: center;
+  color: var(--iot-text-secondary, #909399);
+  font-size: 13px;
 }
 </style>

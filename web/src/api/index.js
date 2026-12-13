@@ -28,4 +28,6 @@ export const updateRule = (id, data) => http.put(`/rules/${id}`, data)
 export const deleteRule = (id) => http.delete(`/rules/${id}`)
 export const enableRule = (id) => http.post(`/rules/${id}/enable`)
 export const disableRule = (id) => http.post(`/rules/${id}/disable`)
+// 规则执行审计（云 /api/rule-executions，经 SpringBoot 代理，只读）
+export const listRuleExecutions = (params) => http.get('/rule-executions', { params })
 

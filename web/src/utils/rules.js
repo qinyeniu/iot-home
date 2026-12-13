@@ -102,3 +102,30 @@ export function buildRuleAction(action) {
     payload
   }
 }
+
+export const EXECUTION_STATUS_OPTIONS = [
+  { label: '已确认', value: 'confirmed', type: 'success' },
+  { label: '部分完成', value: 'partial', type: 'warning' },
+  { label: '已派发', value: 'dispatched', type: 'info' },
+  { label: '失败', value: 'failed', type: 'danger' }
+]
+
+export function executionStatusMeta(status) {
+  const matched = EXECUTION_STATUS_OPTIONS.find((item) => item.value === status)
+  if (matched) {
+    return { label: matched.label, type: matched.type }
+  }
+  return { label: status || '-', type: 'info' }
+}
+
+export function summarizeExecutionResults(results) {
+  if (!Array.isArray(results) || !results.length) return '-'
+  const accepted = results.filter((item) => item?.accepted === true).length
+  const rejected = results.length - accepted
+  return rejected ? `${accepted} 已接受 / ${rejected} 被拒绝` : `${accepted} 已接受`
+}
+
+export function formatExecutionTime(value) {
+  if (typeof value !== 'string' || !value) return '-'
+  return value.replace('T', ' ').slice(0, 19)
+}

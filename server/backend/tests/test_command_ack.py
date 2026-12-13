@@ -545,6 +545,26 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(execution.status, "failed")
         self.assertEqual(execution.error, "command_superseded")
 
+    async def test_reconcile_ignores_acknowledged_only_execution(self):
+        execution_id = "exec-ack-only"
+        await self.add_execution(execution_id)
+        await self.add_command(
+            "buzzer",
+            self.now - timedelta(seconds=31),
+            status="acknowledged",
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+
+        await command_timeout._reconcile_rule_executions(
+            self.session, {execution_id}
+        )
+        await self.session.commit()
+
+        execution = await self.get_execution(execution_id)
+        self.assertEqual(execution.status, "dispatched")
+        self.assertIsNone(execution.error)
+
     async def test_timeout_does_not_downgrade_confirmed_execution(self):
         execution_id = "exec-already-confirmed"
         await self.add_execution(execution_id, status="confirmed")
@@ -628,6 +648,29 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
                 await command_timeout.command_timeout_monitor()
 
         self.assertEqual(len(calls), 2)
+
+    async def test_monitor_cancelled_during_timeout_propagates(self):
+        async def fake_timeout():
+            raise asyncio.CancelledError
+
+        with patch.object(
+            command_timeout, "mark_overdue_commands_timeout", fake_timeout
+        ):
+            with self.assertRaises(asyncio.CancelledError):
+                await command_timeout.command_timeout_monitor()
+
+    async def test_monitor_skips_warning_when_no_changes(self):
+        async def fake_timeout():
+            return 0
+
+        async def fake_sleep(_seconds):
+            raise asyncio.CancelledError
+
+        with patch.object(
+            command_timeout, "mark_overdue_commands_timeout", fake_timeout
+        ), patch.object(command_timeout.asyncio, "sleep", fake_sleep):
+            with self.assertRaises(asyncio.CancelledError):
+                await command_timeout.command_timeout_monitor()
 
 
 if __name__ == "__main__":

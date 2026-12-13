@@ -32,6 +32,9 @@
 - `command_ack.py` 防御分支已补齐，覆盖率达到
   **100% 行 / 100% 分支**；后端全量更新为
   **259 passed / 3 skipped / 53 subtests passed**。
+- `command_timeout.py` 监控循环和终态判断分支已补齐，覆盖率达到
+  **100% 行 / 100% 分支**；后端全量更新为
+  **262 passed / 3 skipped / 53 subtests passed**。
 - 当前 M5 仍为 **96/100**，P0/P1 清零。节点 A、B 和网关在线，
   继电器保持安全 OFF；未 push、未部署前端、未修改数据库结构。
 - 遗留：旧规则 `gw-001-rule-0020` 有历史 `dispatched` 执行记录，

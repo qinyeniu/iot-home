@@ -177,3 +177,53 @@ export function executionPageInfo(offset, limit, returned) {
     hasNext: count >= safeLimit
   }
 }
+
+export const FIRMWARE_RULE_MAX_BYTES = 512
+
+function shortRuleNodeId(value, gatewayId) {
+  if (typeof value !== 'string') return value
+  const normalized = value.trim().toLowerCase()
+  const prefix = `${String(gatewayId || '').trim().toLowerCase()}-`
+  if (prefix.length > 1 && normalized.startsWith(prefix)) {
+    return normalized.slice(prefix.length)
+  }
+  return normalized
+}
+
+export function firmwareRuleSize(rule) {
+  if (!rule || typeof rule !== 'object') return 0
+  const gatewayId =
+    typeof rule.gatewayId === 'string' && rule.gatewayId
+      ? rule.gatewayId
+      : 'gw-001'
+  const conditions =
+    rule.conditions && typeof rule.conditions === 'object'
+      ? rule.conditions
+      : {}
+  const key = conditions.any !== undefined ? 'any' : 'all'
+  const conditionList = Array.isArray(conditions[key]) ? conditions[key] : []
+  const actions = Array.isArray(rule.actions) ? rule.actions : []
+  if (!conditionList.length || !actions.length) return 0
+
+  const firmwareRule = {
+    rule_id: `${gatewayId}-rule-0000`,
+    version: 1,
+    enabled: !!rule.enabled,
+    priority: rule.priority ?? 0,
+    scope: rule.scope || 'gateway',
+    target: rule.target || gatewayId,
+    conditions: {
+      [key]: conditionList.map((condition) => ({
+        ...condition,
+        device: shortRuleNodeId(condition.device, gatewayId)
+      }))
+    },
+    actions: actions.map((action) => ({
+      type: action.type || 'command',
+      device: shortRuleNodeId(action.device, gatewayId),
+      command: action.command,
+      payload: action.payload ?? {}
+    }))
+  }
+  return new TextEncoder().encode(JSON.stringify(firmwareRule)).length
+}

@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 
 import {
   EXECUTION_STATUS_OPTIONS,
+  FIRMWARE_RULE_MAX_BYTES,
   executionActionRows,
   executionPageInfo,
   executionStatusMeta,
+  firmwareRuleSize,
   formatExecutionPayload,
   formatExecutionTime,
   summarizeExecutionResults
@@ -131,4 +133,108 @@ test('执行记录分页根据本页条数判断上一页/下一页', () => {
     hasPrev: false,
     hasNext: false
   })
+})
+
+test('固件规则体积上限与后端一致', () => {
+  assert.equal(FIRMWARE_RULE_MAX_BYTES, 512)
+})
+
+test('固件规则体积按短节点 ID 估算', () => {
+  const base = {
+    gatewayId: 'gw-001',
+    priority: 100,
+    scope: 'gateway',
+    target: 'gw-001',
+    enabled: true,
+    conditions: {
+      all: [
+        {
+          type: 'metric',
+          device: 'gw-001-zb-941c',
+          metric: 'temperature',
+          operator: 'gt',
+          value: 30
+        }
+      ]
+    }
+  }
+  const shortRule = {
+    ...base,
+    actions: [
+      {
+        type: 'command',
+        device: 'zb-9f70',
+        command: 'relay',
+        payload: { value: 1 }
+      }
+    ]
+  }
+  const fullRule = {
+    ...base,
+    actions: [
+      {
+        type: 'command',
+        device: 'gw-001-zb-9f70',
+        command: 'relay',
+        payload: { value: 1 }
+      }
+    ]
+  }
+
+  const shortSize = firmwareRuleSize(shortRule)
+  assert.ok(shortSize > 0)
+  assert.equal(firmwareRuleSize(fullRule), shortSize)
+})
+
+test('两动作规则可下发，四动作规则超过 512 B', () => {
+  const conditions = {
+    all: [
+      {
+        type: 'metric',
+        device: 'zb-941c',
+        metric: 'temperature',
+        operator: 'gt',
+        value: 30
+      }
+    ]
+  }
+  const action = (command, payload) => ({
+    type: 'command',
+    device: 'zb-9f70',
+    command,
+    payload
+  })
+  const base = {
+    gatewayId: 'gw-001',
+    priority: 100,
+    scope: 'gateway',
+    target: 'gw-001',
+    enabled: true,
+    conditions
+  }
+
+  const twoActions = firmwareRuleSize({
+    ...base,
+    actions: [
+      action('relay', { value: 1 }),
+      action('buzzer', { value: 1 })
+    ]
+  })
+  assert.ok(twoActions > 0 && twoActions <= FIRMWARE_RULE_MAX_BYTES)
+
+  const fourActions = firmwareRuleSize({
+    ...base,
+    actions: [
+      action('relay', { value: 1 }),
+      action('buzzer', { value: 1 }),
+      action('fan', { mode: 1 }),
+      action('ws2812', { rgb: 16711680 })
+    ]
+  })
+  assert.ok(fourActions > FIRMWARE_RULE_MAX_BYTES)
+})
+
+test('固件规则体积对非法输入返回 0', () => {
+  assert.equal(firmwareRuleSize(null), 0)
+  assert.equal(firmwareRuleSize({}), 0)
 })

@@ -164,6 +164,12 @@
           </el-button>
         </div>
         <el-button size="small" @click="addAction">+ 添加动作</el-button>
+        <div
+          class="rule-size-hint"
+          :class="{ 'over-limit': formFirmwareBytes > FIRMWARE_RULE_MAX_BYTES }"
+        >
+          固件规则体积约 {{ formFirmwareBytes }} / {{ FIRMWARE_RULE_MAX_BYTES }} B
+        </div>
 
         <el-form-item label="是否启用" style="margin-top: 16px">
           <el-switch v-model="form.enabled" />
@@ -310,12 +316,14 @@ import {
   buildRuleAction,
   BUZZER_VALUE_OPTIONS,
   EXECUTION_STATUS_OPTIONS,
+  FIRMWARE_RULE_MAX_BYTES,
   executionActionRows,
   executionPageInfo,
   executionStatusMeta,
   FAN_MODE_OPTIONS,
   filterActuatorDevices,
   filterRuleDevices,
+  firmwareRuleSize,
   formatExecutionPayload,
   formatExecutionTime,
   METRIC_OPTIONS,
@@ -351,6 +359,17 @@ const executionPage = computed(() =>
     executionLimit,
     executions.value.length
   )
+)
+const formFirmwareBytes = computed(() =>
+  firmwareRuleSize({
+    gatewayId: form.gatewayId,
+    priority: form.priority,
+    scope: form.scope,
+    target: form.target || form.gatewayId,
+    enabled: form.enabled,
+    conditions: buildConditions(),
+    actions: buildActions()
+  })
 )
 
 const metricOptions = METRIC_OPTIONS
@@ -528,6 +547,21 @@ async function save() {
     ElMessage.warning('请至少填写一个有效动作')
     return
   }
+  const firmwareBytes = firmwareRuleSize({
+    gatewayId: form.gatewayId,
+    priority: form.priority ?? 0,
+    scope: form.scope,
+    target: form.target || form.gatewayId,
+    enabled: form.enabled,
+    conditions,
+    actions
+  })
+  if (firmwareBytes > FIRMWARE_RULE_MAX_BYTES) {
+    ElMessage.error(
+      `固件规则约 ${firmwareBytes} B，超过网关 ${FIRMWARE_RULE_MAX_BYTES} B 上限，请减少条件或动作`
+    )
+    return
+  }
 
   const payload = {
     gateway_id: form.gatewayId,
@@ -621,6 +655,15 @@ onMounted(() => {
   margin-top: 12px;
   font-size: 13px;
   color: var(--iot-text-secondary, #909399);
+}
+.rule-size-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--iot-text-secondary, #909399);
+}
+.rule-size-hint.over-limit {
+  color: #f56c6c;
+  font-weight: 600;
 }
 .snapshot {
   margin: 0;

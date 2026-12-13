@@ -568,13 +568,17 @@ static iot_ssd1306_t s_oled;
 #define ZB_REJOIN_QUIET_TIMEOUT_MS           30000
 #define ZB_REJOIN_QUIET_SAMPLE_EXTRA_MS       30000
 
-static void log_extended_pan_id(void)
+static void log_zigbee_state(void)
 {
     esp_zb_ieee_addr_t ext_pan;
 
     esp_zb_get_extended_pan_id(ext_pan);
     ESP_LOGI(TAG,
-             "Zigbee: extPAN=%02x:%02x:%02x:%02x:%02x:%02x:%02x:%02x",
+             "Zigbee: started=%d factory_new=%d short=0x%04x "
+             "extPAN=%02x:%02x:%02x:%02x:%02x:%02x:%02x:%02x",
+             (int)esp_zb_is_started(),
+             (int)esp_zb_bdb_is_factory_new(),
+             (unsigned)esp_zb_get_short_address(),
              ext_pan[7], ext_pan[6], ext_pan[5], ext_pan[4],
              ext_pan[3], ext_pan[2], ext_pan[1], ext_pan[0]);
 }
@@ -606,7 +610,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                 ESP_LOGI(TAG, "Zigbee: PANID=0x%04x channel=%d",
                          (unsigned)esp_zb_get_pan_id(),
                          (int)esp_zb_get_current_channel());
-                log_extended_pan_id();
+                log_zigbee_state();
                 esp_zb_bdb_open_network(180);
             } else {
                 if (s_network_formed) {
@@ -630,7 +634,7 @@ void esp_zb_app_signal_handler(esp_zb_app_signal_t *signal_struct)
                      (unsigned)esp_zb_get_pan_id(),
                      (int)esp_zb_get_current_channel(),
                      (unsigned long)esp_zb_get_channel_mask());
-            log_extended_pan_id();
+            log_zigbee_state();
             s_zigbee_ok = true;
             s_network_formed = true;
             nvs_handle_t nvh;
@@ -1047,6 +1051,12 @@ static void zigbee_task(void *arg)
     esp_zb_secur_link_key_exchange_required_set(false);
 
     esp_zb_set_primary_network_channel_set(ESP_ZB_CHANNEL_MASK);
+    int8_t zb_tx_power = 0;
+    esp_zb_get_tx_power(&zb_tx_power);
+    ESP_LOGI(TAG, "Zigbee: tx_power=%d dBm", (int)zb_tx_power);
+    esp_zb_set_tx_power(20);
+    esp_zb_get_tx_power(&zb_tx_power);
+    ESP_LOGI(TAG, "Zigbee: tx_power set to %d dBm", (int)zb_tx_power);
     if (!s_network_formed) {
         // Re-formation after an explicit pairing-state reset preserves the
         // documented laboratory PAN ID. With clean ZBOSS NVRAM, the stack

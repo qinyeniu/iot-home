@@ -186,7 +186,7 @@
             placeholder="全部状态"
             clearable
             style="width: 140px; margin-right: 8px"
-            @change="loadExecutions"
+            @change="resetExecutions"
           >
             <el-option
               v-for="option in executionStatusOptions"
@@ -229,6 +229,15 @@
     </el-table>
     <div v-if="!executions.length && !executionsLoading" class="empty-hint">
       暂无执行记录
+    </div>
+    <div class="pager">
+      <span>第 {{ executionPage.page }} 页 · 本页 {{ executions.length }} 条</span>
+      <el-button size="small" :disabled="!executionPage.hasPrev" @click="prevExecutionPage">
+        上一页
+      </el-button>
+      <el-button size="small" :disabled="!executionPage.hasNext" @click="nextExecutionPage">
+        下一页
+      </el-button>
     </div>
 
     <el-dialog v-model="executionDialogVisible" title="执行详情" width="760px" top="6vh">
@@ -302,6 +311,7 @@ import {
   BUZZER_VALUE_OPTIONS,
   EXECUTION_STATUS_OPTIONS,
   executionActionRows,
+  executionPageInfo,
   executionStatusMeta,
   FAN_MODE_OPTIONS,
   filterActuatorDevices,
@@ -318,6 +328,8 @@ const devices = ref([])
 const loading = ref(false)
 const executions = ref([])
 const executionsLoading = ref(false)
+const executionOffset = ref(0)
+const executionLimit = 50
 const executionDialogVisible = ref(false)
 const currentExecution = ref(null)
 const dialogVisible = ref(false)
@@ -332,6 +344,13 @@ const buzzerValueOptions = BUZZER_VALUE_OPTIONS
 const executionStatusOptions = EXECUTION_STATUS_OPTIONS
 const currentExecutionActions = computed(() =>
   executionActionRows(currentExecution.value)
+)
+const executionPage = computed(() =>
+  executionPageInfo(
+    executionOffset.value,
+    executionLimit,
+    executions.value.length
+  )
 )
 
 const metricOptions = METRIC_OPTIONS
@@ -384,7 +403,7 @@ async function loadDevices() {
 async function loadExecutions() {
   executionsLoading.value = true
   try {
-    const params = { limit: 50 }
+    const params = { offset: executionOffset.value, limit: executionLimit }
     if (gatewayFilter.value) params.gatewayId = gatewayFilter.value
     if (executionStatusFilter.value) params.status = executionStatusFilter.value
     executions.value = await listRuleExecutions(params)
@@ -397,7 +416,25 @@ async function loadExecutions() {
 }
 
 function loadAll() {
+  executionOffset.value = 0
   load()
+  loadExecutions()
+}
+
+function resetExecutions() {
+  executionOffset.value = 0
+  loadExecutions()
+}
+
+function prevExecutionPage() {
+  if (executionOffset.value <= 0) return
+  executionOffset.value = Math.max(0, executionOffset.value - executionLimit)
+  loadExecutions()
+}
+
+function nextExecutionPage() {
+  if (!executionPage.value.hasNext) return
+  executionOffset.value += executionLimit
   loadExecutions()
 }
 
@@ -575,6 +612,15 @@ onMounted(() => {
   text-align: center;
   color: var(--iot-text-secondary, #909399);
   font-size: 13px;
+}
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--iot-text-secondary, #909399);
 }
 .snapshot {
   margin: 0;

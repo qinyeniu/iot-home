@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   EXECUTION_STATUS_OPTIONS,
   executionActionRows,
+  executionPageInfo,
   executionStatusMeta,
   formatExecutionPayload,
   formatExecutionTime,
@@ -107,4 +108,27 @@ test('动作参数格式化为紧凑 JSON', () => {
   assert.equal(formatExecutionPayload({}), '{}')
   assert.equal(formatExecutionPayload(null), '-')
   assert.equal(formatExecutionPayload('bad'), '-')
+})
+
+test('执行记录分页根据本页条数判断上一页/下一页', () => {
+  assert.deepEqual(executionPageInfo(0, 50, 50), {
+    page: 1,
+    hasPrev: false,
+    hasNext: true
+  })
+  assert.deepEqual(executionPageInfo(50, 50, 20), {
+    page: 2,
+    hasPrev: true,
+    hasNext: false
+  })
+  assert.deepEqual(executionPageInfo(50, 50, 0), {
+    page: 2,
+    hasPrev: true,
+    hasNext: false
+  })
+  assert.deepEqual(executionPageInfo(-1, 50, 3), {
+    page: 1,
+    hasPrev: false,
+    hasNext: false
+  })
 })

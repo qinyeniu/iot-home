@@ -166,3 +166,14 @@ export function formatExecutionPayload(payload) {
     return '-'
   }
 }
+
+export function executionPageInfo(offset, limit, returned) {
+  const safeLimit = Number.isInteger(limit) && limit > 0 ? limit : 50
+  const safeOffset = Number.isInteger(offset) && offset > 0 ? offset : 0
+  const count = Number.isInteger(returned) && returned > 0 ? returned : 0
+  return {
+    page: Math.floor(safeOffset / safeLimit) + 1,
+    hasPrev: safeOffset > 0,
+    hasNext: count >= safeLimit
+  }
+}

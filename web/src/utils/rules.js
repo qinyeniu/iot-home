@@ -31,3 +31,27 @@ export function filterActuatorDevices(devices) {
     (device) => device.capabilities?.switch === true
   )
 }
+
+export const FAN_MODE_OPTIONS = [
+  { label: '停止', value: 0 },
+  { label: '正转', value: 1 },
+  { label: '反转', value: 2 }
+]
+
+export function buildRuleAction(action) {
+  if (!action?.device || !action?.command) return null
+
+  const payload = {}
+  if (action.command === 'fan') {
+    const mode = Number(action.fanMode)
+    if (![0, 1, 2].includes(mode)) return null
+    payload.mode = mode
+  }
+
+  return {
+    type: 'command',
+    device: action.device,
+    command: action.command,
+    payload
+  }
+}

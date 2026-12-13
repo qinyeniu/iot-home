@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   METRIC_OPTIONS,
+  buildRuleAction,
   filterActuatorDevices,
   filterRuleDevices
 } from '../src/utils/rules.js'
@@ -51,5 +52,44 @@ test('动作设备只保留具备 switch 能力的节点', () => {
   assert.deepEqual(
     filterActuatorDevices(devices).map((device) => device.id),
     ['gw-001-zb-9f70']
+  )
+})
+
+test('规则动作按命令构造后端 payload', () => {
+  assert.deepEqual(
+    buildRuleAction({
+      device: 'gw-001-zb-9f70',
+      command: 'on',
+      fanMode: 1
+    }),
+    {
+      type: 'command',
+      device: 'gw-001-zb-9f70',
+      command: 'on',
+      payload: {}
+    }
+  )
+
+  assert.deepEqual(
+    buildRuleAction({
+      device: 'gw-001-zb-9f70',
+      command: 'fan',
+      fanMode: 2
+    }),
+    {
+      type: 'command',
+      device: 'gw-001-zb-9f70',
+      command: 'fan',
+      payload: { mode: 2 }
+    }
+  )
+
+  assert.equal(
+    buildRuleAction({
+      device: 'gw-001-zb-9f70',
+      command: 'fan',
+      fanMode: 9
+    }),
+    null
   )
 })

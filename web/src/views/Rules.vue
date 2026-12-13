@@ -127,6 +127,19 @@
             <el-option label="开" value="on" />
             <el-option label="关" value="off" />
             <el-option label="切换" value="toggle" />
+            <el-option label="风扇" value="fan" />
+          </el-select>
+          <el-select
+            v-if="act.command === 'fan'"
+            v-model.number="act.fanMode"
+            style="width: 100px"
+          >
+            <el-option
+              v-for="mode in fanModeOptions"
+              :key="mode.value"
+              :label="mode.label"
+              :value="mode.value"
+            />
           </el-select>
           <el-button link type="danger" :disabled="form.actions.length <= 1" @click="form.actions.splice(ai, 1)">
             删除
@@ -154,6 +167,8 @@ import {
   listDevices
 } from '../api'
 import {
+  buildRuleAction,
+  FAN_MODE_OPTIONS,
   filterActuatorDevices,
   filterRuleDevices,
   METRIC_OPTIONS
@@ -168,12 +183,19 @@ const saving = ref(false)
 const gatewayFilter = ref('')
 const ruleDevices = computed(() => filterRuleDevices(devices.value))
 const actuatorDevices = computed(() => filterActuatorDevices(devices.value))
+const fanModeOptions = FAN_MODE_OPTIONS
 
 const metricOptions = METRIC_OPTIONS
 const operatorOptions = ['eq', 'ne', 'gt', 'ge', 'lt', 'le']
 
 const emptyCondition = () => ({ type: 'metric', device: '', metric: 'temperature', operator: 'gt', value: 0 })
-const emptyAction = () => ({ type: 'command', device: '', command: 'on', payload: {} })
+const emptyAction = () => ({
+  type: 'command',
+  device: '',
+  command: 'on',
+  payload: {},
+  fanMode: 1
+})
 
 const form = reactive({
   name: '',
@@ -231,7 +253,10 @@ function openDialog(row) {
     form.target = row.target || ''
     form.conditionLogic = row.conditions && row.conditions.any ? 'any' : 'all'
     form.conditions = conds.length ? conds.map((c) => ({ ...c })) : [emptyCondition()]
-    form.actions = (row.actions || []).map((a) => ({ ...a }))
+    form.actions = (row.actions || []).map((a) => ({
+      ...a,
+      fanMode: a.command === 'fan' ? (a.payload?.mode ?? 1) : 1
+    }))
     if (!form.actions.length) form.actions = [emptyAction()]
     form.enabled = !!row.enabled
   } else {
@@ -264,8 +289,8 @@ function buildConditions() {
 
 function buildActions() {
   return form.actions
-    .filter((a) => a.device && a.command)
-    .map((a) => ({ type: 'command', device: a.device, command: a.command, payload: {} }))
+    .map(buildRuleAction)
+    .filter(Boolean)
 }
 
 async function save() {

@@ -47,6 +47,8 @@ agent 上下文压缩后必然丢失部分记忆，对话记忆不可靠；**本
   On/Off light 端点并追加 `0xFC10`，通过端点契约、主机测试和构建
   （镜像 `0x7f260`）；已烧 COM7 app，真机 `relay=1 -> on_off=1`、
   `relay=0 -> on_off=0` 均 confirmed，继电器最终 OFF。
+  M5 已完成签字收口：96/100，证据汇总 `ready_for_signoff=true`、
+  阻断 0 项，8 h 复测 PASS；MG90S 移出本轮。
 - [_2026-12-12.md](_2026-12-12.md) — ACL Phase B 配网保存成功：
   配网页分块/Portal/HT20/CN 信道修复，主机测试全 PASS；
   默认镜像 `0x1686B0` 已只烧 COM6，确认读取 bundle；

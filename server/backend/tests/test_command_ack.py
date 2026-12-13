@@ -438,7 +438,7 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(execution.status, "dispatched")
         self.assertIsNone(execution.error)
 
-    async def test_timeout_keeps_execution_with_acknowledged_command(self):
+    async def test_timeout_fails_execution_when_switch_times_out(self):
         execution_id = "exec-mixed"
         await self.add_execution(execution_id)
         await self.add_command(
@@ -461,8 +461,10 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         await self.session.commit()
 
         execution = await self.get_execution(execution_id)
-        self.assertEqual(execution.status, "dispatched")
-        self.assertIsNone(execution.error)
+        self.assertEqual(execution.status, "failed")
+        self.assertEqual(
+            execution.error, "physical_confirmation_timeout"
+        )
 
     async def test_timeout_does_not_downgrade_confirmed_execution(self):
         execution_id = "exec-already-confirmed"

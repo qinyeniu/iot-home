@@ -42,7 +42,7 @@ async def _reconcile_rule_executions(
         statuses = {status for status in result.scalars() if status}
         if not statuses or statuses & {"pending", "sent"}:
             continue
-        if statuses == {"failed"}:
+        if statuses & {"failed", "timeout"}:
             execution.status = "failed"
             execution.error = "physical_confirmation_timeout"
 

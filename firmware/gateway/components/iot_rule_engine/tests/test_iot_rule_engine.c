@@ -165,6 +165,24 @@ static void seed_rule_nvs(const char *key, const char *rule_id, int version)
     host_test_nvs_seed(key, json);
 }
 
+static void send_metric_rule(const char *rule_id, const char *metric,
+                             const char *operator, double value)
+{
+    char conditions[192];
+    char buffer[640];
+    snprintf(conditions, sizeof(conditions),
+             "{\"all\":[{\"type\":\"metric\",\"device\":\"zb-941c\","
+             "\"metric\":\"%s\",\"operator\":\"%s\",\"value\":%g}]}",
+             metric, operator, value);
+    snprintf(buffer, sizeof(buffer),
+             "{\"data\":{\"op\":\"upsert\",\"rule\":{\"rule_id\":\"%s\","
+             "\"version\":1,\"enabled\":true,\"priority\":0,"
+             "\"scope\":\"gateway\",\"target\":\"gw-001\","
+             "\"conditions\":%s,\"actions\":%s}}}",
+             rule_id, conditions, ACT_ON_ZB9F70);
+    iot_rule_engine_handle_rule_set(buffer);
+}
+
 static const captured_publish_t *find_publish(const char *topic)
 {
     for (int i = s_pub_count - 1; i >= 0; --i) {
@@ -598,6 +616,60 @@ static void test_device_status_condition(void)
     CHECK(s_cmd_count == 1);
 }
 
+static void test_all_metric_kinds(void)
+{
+    engine_boot();
+    memset(&s_snapshot, 0, sizeof(s_snapshot));
+    s_snapshot.addr = 0x941c;
+    s_snapshot.temperature = 25.0f;
+    s_snapshot.humidity = 50.0f;
+    s_snapshot.lux = 300.0f;
+    s_snapshot.pressure = 1013.0f;
+    s_snapshot.eco2_ppm = 800;
+    s_snapshot.tvoc_ppb = 200;
+    s_snapshot.occupancy = 1;
+    s_snapshot.radar_state = 1;
+    s_snapshot_addr = 0x941c;
+    s_snapshot_valid = true;
+
+    send_metric_rule("rule-lux", IOT_RULE_METRIC_LUX, "gt", 100);
+    send_metric_rule("rule-press", IOT_RULE_METRIC_PRESSURE, "gt", 1000);
+    send_metric_rule("rule-eco2", IOT_RULE_METRIC_ECO2, "gt", 500);
+    send_metric_rule("rule-tvoc", IOT_RULE_METRIC_TVOC, "gt", 100);
+    send_metric_rule("rule-occ", IOT_RULE_METRIC_OCCUPANCY, "gt", 0);
+    send_metric_rule("rule-radar", IOT_RULE_METRIC_RADAR, "gt", 0);
+    CHECK(iot_rule_engine_count() == 6);
+
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 6);
+}
+
+static void test_comparison_operators(void)
+{
+    engine_boot();
+    set_temperature(0x941c, 30.0f);
+    send_metric_rule("rule-cmp-eq", IOT_RULE_METRIC_TEMP, "eq", 30);
+    send_metric_rule("rule-cmp-ne", IOT_RULE_METRIC_TEMP, "ne", 31);
+    send_metric_rule("rule-cmp-ge", IOT_RULE_METRIC_TEMP, "ge", 30);
+    send_metric_rule("rule-cmp-lt", IOT_RULE_METRIC_TEMP, "lt", 31);
+    send_metric_rule("rule-cmp-le", IOT_RULE_METRIC_TEMP, "le", 30);
+    send_rule(IOT_RULE_OP_UPSERT, "rule-cmp-default", 1, true,
+              "{\"all\":[{\"device\":\"zb-941c\","
+              "\"metric\":\"temperature\",\"value\":30}]}",
+              ACT_ON_ZB9F70);
+    send_rule(IOT_RULE_OP_UPSERT, "rule-time", 1, true,
+              "{\"all\":[{\"type\":\"time_window\"}]}",
+              ACT_ON_ZB9F70);
+    send_rule(IOT_RULE_OP_UPSERT, "rule-nometric", 1, true,
+              "{\"all\":[{\"type\":\"metric\",\"device\":\"zb-941c\","
+              "\"operator\":\"gt\",\"value\":1}]}",
+              ACT_ON_ZB9F70);
+    CHECK(iot_rule_engine_count() == 8);
+
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 6);
+}
+
 static void test_priority_orders_actions(void)
 {
     engine_boot();
@@ -695,6 +767,8 @@ int main(void)
     test_empty_all_never_matches();
     test_onoff_requires_valid_flag();
     test_device_status_condition();
+    test_all_metric_kinds();
+    test_comparison_operators();
     test_priority_orders_actions();
     test_full_device_id_is_accepted();
     test_trigger_device_uses_condition_device();

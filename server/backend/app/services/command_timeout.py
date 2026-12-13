@@ -22,7 +22,7 @@ async_session_factory = None
 async def _reconcile_rule_executions(
     session: "AsyncSession", execution_ids: set[str]
 ) -> None:
-    """命令全部超时后，把仍悬空的规则执行收敛为 failed。"""
+    """命令全部进入终态后，把仍悬空的规则执行收敛为 failed。"""
     for execution_id in execution_ids:
         execution = await session.scalar(
             select(RuleExecution).where(
@@ -45,6 +45,9 @@ async def _reconcile_rule_executions(
         if statuses & {"failed", "timeout"}:
             execution.status = "failed"
             execution.error = "physical_confirmation_timeout"
+        elif "superseded" in statuses:
+            execution.status = "failed"
+            execution.error = "command_superseded"
 
 
 async def mark_overdue_commands_timeout(
@@ -77,6 +80,16 @@ async def mark_overdue_commands_timeout(
             for execution_id in overdue.scalars()
             if execution_id
         }
+        superseded = await active_session.execute(
+            select(Command.execution_id)
+            .where(Command.status == "superseded")
+            .where(Command.execution_id.is_not(None))
+        )
+        execution_ids.update(
+            execution_id
+            for execution_id in superseded.scalars()
+            if execution_id
+        )
         result = await active_session.execute(statement)
         await _reconcile_rule_executions(active_session, execution_ids)
         return result.rowcount or 0

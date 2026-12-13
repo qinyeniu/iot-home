@@ -466,6 +466,33 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
             execution.error, "physical_confirmation_timeout"
         )
 
+    async def test_superseded_switch_fails_linked_rule_execution(self):
+        execution_id = "exec-superseded"
+        await self.add_execution(execution_id)
+        await self.add_command(
+            "relay",
+            self.now - timedelta(seconds=31),
+            status="superseded",
+            payload={"value": 1},
+            execution_id=execution_id,
+        )
+        await self.add_command(
+            "fan",
+            self.now - timedelta(seconds=31),
+            status="acknowledged",
+            payload={"mode": 1},
+            execution_id=execution_id,
+        )
+
+        await command_timeout.mark_overdue_commands_timeout(
+            self.session, now=self.now
+        )
+        await self.session.commit()
+
+        execution = await self.get_execution(execution_id)
+        self.assertEqual(execution.status, "failed")
+        self.assertEqual(execution.error, "command_superseded")
+
     async def test_timeout_does_not_downgrade_confirmed_execution(self):
         execution_id = "exec-already-confirmed"
         await self.add_execution(execution_id, status="confirmed")

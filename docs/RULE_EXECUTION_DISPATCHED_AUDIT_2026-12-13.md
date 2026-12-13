@@ -76,6 +76,12 @@
   开关物理确认后将整条执行收敛为 `partial`。
 - 真机 `gw-001-rule-0021` 已验证 relay + fan 收敛为 `partial`，
   不应把 fan 的命令接受伪装成物理确认。
+- 2026-12-13 18:04 本地代码已补 `superseded` 终态收敛：监控会扫描
+  `superseded` 命令，所有命令无 `pending/sent` 时将关联执行收敛为
+  `failed`、`error=command_superseded`。该修复尚未部署。
+- 部署后，历史 `rule-0018` 和 `rule-0020` 的 superseded 行会自动
+  被收敛；`rule-0016` 的 failed 行和已确认 relay 的历史行仍需
+  一次性审计修正，不能依赖当前监控自动回填。
 
 ## 建议
 
@@ -83,5 +89,6 @@
    执行改成 `partial/confirmed`；
 2. 历史 9 条多命令记录不自动回填为 `confirmed`，是否做一次性
    审计修正需明确授权；
-3. 不把本次历史残留当作当前回归；当前多命令开关链路已有真机
+3. 部署 `command_timeout.py` 修复后复验 superseded 收敛；
+4. 不把本次历史残留当作当前回归；当前多命令开关链路已有真机
    PASS 证据。

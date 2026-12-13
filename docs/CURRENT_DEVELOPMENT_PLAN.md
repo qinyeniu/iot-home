@@ -25,6 +25,10 @@
 - 回归测试已补齐：完整设备 ID + relay/fan 收敛为 `partial`；
   `rule_execution_ack.py` 覆盖率达到 **100% 行 / 100% 分支**；
   后端全量 **254 passed / 3 skipped / 53 subtests passed**。
+- `superseded` 规则执行终态已补收敛：命令全部终态且无
+  `pending/sent` 时收敛为 `failed/command_superseded`。失败测试先行，
+  `command_timeout.py` 覆盖 **96% 行 / 96% 分支**，后端全量
+  **256 passed / 3 skipped / 53 subtests passed**；尚未部署。
 - 当前 M5 仍为 **96/100**，P0/P1 清零。节点 A、B 和网关在线，
   继电器保持安全 OFF；未 push、未部署前端、未修改数据库结构。
 - 遗留：旧规则 `gw-001-rule-0020` 有历史 `dispatched` 执行记录，

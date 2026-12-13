@@ -39,8 +39,39 @@ COMPOSE_FILE = "docker-compose-minimal.yml"
 BRANCH = "codex/gateway-oled-wifi-checkpoint"
 MIGRATION_PATH = "server/mysql/migrations/2026-09-22_command_lifecycle.sql"
 
+COMMAND_STATUS_VALUES = (
+    "pending",
+    "sent",
+    "acknowledged",
+    "failed",
+    "superseded",
+    "timeout",
+)
+
 HEALTH_TIMEOUT_S = 90
 HEALTH_POLL_S = 5
+
+
+def parse_mysql_enum(column_type: str):
+    """从 MySQL ENUM('a','b') 定义解析出取值元组。"""
+    start = column_type.find("(")
+    end = column_type.rfind(")")
+    if start < 0 or end <= start:
+        return ()
+    values = []
+    for item in column_type[start + 1:end].split(","):
+        item = item.strip()
+        if len(item) >= 2 and item[0] == "'" and item[-1] == "'":
+            values.append(item[1:-1].replace("''", "'"))
+    return tuple(values)
+
+
+def command_status_missing_values(column_type: str):
+    """返回 commands.status 缺少的契约枚举值。"""
+    present = set(parse_mysql_enum(column_type))
+    return tuple(
+        value for value in COMMAND_STATUS_VALUES if value not in present
+    )
 
 
 class FingerprintKeyPolicy(paramiko.MissingHostKeyPolicy):
@@ -237,6 +268,32 @@ class Deployer:
         if "processed_messages" not in out:
             raise DeployError("验收失败：processed_messages 表不存在")
         print("[OK] processed_messages 已存在")
+
+        out, _, _ = self.run(
+            f"cd {REMOTE_DIR}/server && docker compose -f {COMPOSE_FILE} "
+            "exec -T mysql sh -c 'exec mysql -u$MYSQL_USER "
+            "-p$MYSQL_PASSWORD $MYSQL_DATABASE'",
+            stdin_data=b"SHOW COLUMNS FROM commands LIKE 'status';\n",
+        )
+        status_line = next(
+            (
+                line
+                for line in out.splitlines()
+                if line.startswith("status\t")
+            ),
+            "",
+        )
+        column_type = (
+            status_line.split("\t")[1] if "\t" in status_line else ""
+        )
+        missing = command_status_missing_values(column_type)
+        if missing:
+            raise DeployError(
+                "验收失败：commands.status 缺少枚举值 "
+                + ", ".join(missing)
+            )
+        print("[OK] commands.status 枚举完整")
+
         self.run("docker logs --tail 25 iot-backend 2>&1", check=False)
         print(
             "\n[提示] 节点接回后运行 tools/analyze_integrity.py 复测，"

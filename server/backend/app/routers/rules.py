@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import Device, Rule
 from app.models.session import get_session
+from app.services.capabilities import get_capabilities
 from app.services.mqtt import mqtt_service
 from app.services.rule_dispatch import (
     RULE_OP_DELETE,
@@ -42,6 +43,7 @@ SUPPORTED_ACTION_TYPES = frozenset({"command", "alert", "delay"})
 SUPPORTED_RULE_COMMANDS = frozenset(
     {"on", "off", "toggle", "relay", "buzzer", "fan", "servo", "ws2812"}
 )
+SWITCH_RULE_COMMANDS = frozenset({"on", "off", "toggle", "relay"})
 MAX_RULE_ACTIONS = 32
 
 
@@ -298,6 +300,16 @@ async def _validate_rule_actions(
                     f"{gateway_id}: {device_id}"
                 ),
             )
+        if command in SWITCH_RULE_COMMANDS:
+            capabilities = await get_capabilities(session, device_id)
+            if not capabilities.get("switch"):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"动作 {index} 目标设备不具备开关能力: "
+                        f"{device_id}"
+                    ),
+                )
 
 
 def _response(rule: Rule, published: bool = False, op: Optional[str] = None) -> RuleResponse:

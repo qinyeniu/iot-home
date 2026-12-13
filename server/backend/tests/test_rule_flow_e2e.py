@@ -1,6 +1,7 @@
 """规则联动端到端主机测试（无硬件、无真实 MQTT）。"""
 
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import httpx
@@ -14,7 +15,7 @@ from sqlalchemy.pool import StaticPool
 
 import app.routers.rules as rules_module
 import app.services.mqtt as mqtt_module
-from app.models.database import Base, Device
+from app.models.database import Base, Device, Metric
 from app.models.session import get_session
 from app.routers.rule_executions import (
     router as rule_executions_router,
@@ -43,6 +44,16 @@ class RuleFlowEndToEndTests(unittest.IsolatedAsyncioTestCase):
                         name=node_id,
                         type="sensor",
                         parent_id="gw-001",
+                )
+            )
+            now = datetime.now()
+            session.add(
+                Metric(
+                    device_id="gw-001-zb-9f70",
+                    metric="on_off",
+                    value=0.0,
+                    ts=now,
+                    received_at=now,
                 )
             )
             await session.commit()

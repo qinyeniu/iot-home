@@ -1,6 +1,7 @@
 """规则 REST API 测试（使用 sqlite 内存 + mock MQTT 下发）。"""
 
 import unittest
+from datetime import datetime
 from unittest import mock
 
 import httpx
@@ -8,7 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.models.database import Base, Device
+from app.models.database import Base, Device, Metric
 from app.models.session import get_session
 from app.routers.rules import router as rules_router
 import app.routers.rules as rules_module
@@ -40,6 +41,16 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
                         parent_id="gw-001",
                     )
                 )
+            now = datetime.now()
+            session.add(
+                Metric(
+                    device_id="gw-001-zb-2b6a",
+                    metric="on_off",
+                    value=0.0,
+                    ts=now,
+                    received_at=now,
+                )
+            )
             await session.commit()
 
         self.app = make_app()
@@ -239,6 +250,48 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status_code, 422, resp.text)
         self.assertIn("不存在", resp.json()["detail"])
         rules_module.publish_rule_set.assert_not_awaited()
+
+    async def test_create_rule_rejects_switch_action_for_sensor_only_device(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-82cb",
+                        "command": "off",
+                        "payload": {},
+                    }
+                ]
+            ),
+        )
+
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("不具备开关能力", resp.json()["detail"])
+        rules_module.publish_rule_set.assert_not_awaited()
+
+    async def test_update_rule_rejects_switch_action_for_sensor_only_device(self):
+        created = await self.client.post("/api/rules", json=self._rule_payload())
+        self.assertEqual(created.status_code, 201, created.text)
+
+        resp = await self.client.put(
+            "/api/rules/gw-001-rule-0001",
+            json={
+                "actions": [
+                    {
+                        "type": "command",
+                        "device": "zb-82cb",
+                        "command": "on",
+                        "payload": {},
+                    }
+                ]
+            },
+        )
+
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("不具备开关能力", resp.json()["detail"])
+        current = await self.client.get("/api/rules/gw-001-rule-0001")
+        self.assertEqual(current.json()["version"], 1)
 
     async def test_create_rule_rejects_other_gateway_full_device_id(self):
         async with self.factory() as session:

@@ -245,6 +245,15 @@ static void test_frame_contract(void)
     CHECK(parsed.code == IOT_NODEB_CMD_SERVO);
 }
 
+static void test_tx_gap(void)
+{
+    CHECK(iot_nodeb_tx_gap_ms(0, 1000, 500) == 0);
+    CHECK(iot_nodeb_tx_gap_ms(1000, 1200, 500) == 300);
+    CHECK(iot_nodeb_tx_gap_ms(1000, 1500, 500) == 0);
+    CHECK(iot_nodeb_tx_gap_ms(1000, 1600, 500) == 0);
+    CHECK(iot_nodeb_tx_gap_ms(0xFFFFFF00u, 0x00000100u, 500) == 0);
+}
+
 int main(void)
 {
     test_command_codes();
@@ -256,6 +265,7 @@ int main(void)
     test_argument_and_unsupported();
     test_nodes_state_ignores_other_fields();
     test_frame_contract();
+    test_tx_gap();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

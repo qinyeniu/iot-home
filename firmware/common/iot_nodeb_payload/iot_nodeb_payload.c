@@ -202,6 +202,19 @@ bool iot_nodeb_frame_build(uint8_t code, uint8_t sequence,
     return true;
 }
 
+uint32_t iot_nodeb_tx_gap_ms(uint32_t last_ms, uint32_t now_ms,
+                             uint32_t min_gap_ms)
+{
+    if (last_ms == 0 || min_gap_ms == 0) {
+        return 0;
+    }
+    const uint32_t elapsed = now_ms - last_ms;
+    if (elapsed >= min_gap_ms) {
+        return 0;
+    }
+    return min_gap_ms - elapsed;
+}
+
 const char *
 iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result)
 {

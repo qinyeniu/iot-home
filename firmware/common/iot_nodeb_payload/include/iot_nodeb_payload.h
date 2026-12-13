@@ -51,6 +51,14 @@ bool iot_nodeb_frame_build(uint8_t code, uint8_t sequence,
                            const uint8_t *payload, size_t payload_len,
                            uint8_t out[IOT_NODEB_FRAME_LEN]);
 
+/*
+ * Return how long to wait before the next node B transmission so that two
+ * APS requests are never queued back-to-back. Handles 32-bit millis wrap.
+ * last_ms == 0 means no previous transmission.
+ */
+uint32_t iot_nodeb_tx_gap_ms(uint32_t last_ms, uint32_t now_ms,
+                             uint32_t min_gap_ms);
+
 const char *
 iot_nodeb_payload_result_to_string(iot_nodeb_payload_result_t result);
 

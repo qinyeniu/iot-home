@@ -1603,6 +1603,13 @@ static bool rf_command_get_i8(cJSON *holder, const char *key, int8_t *value)
     return true;
 }
 
+#define NODEB_TX_MIN_GAP_MS        500U
+#define NODEB_TX_LOCK_TIMEOUT_MS   1000U
+
+static StaticSemaphore_t s_nodeb_tx_lock_storage;
+static SemaphoreHandle_t s_nodeb_tx_lock;
+static uint32_t s_nodeb_tx_last_ms;
+
 static bool gateway_send_nodeb_cmd(uint16_t short_addr,
                                    const char *command_name,
                                    cJSON *holder)
@@ -1635,8 +1642,24 @@ static bool gateway_send_nodeb_cmd(uint16_t short_addr,
              (unsigned)short_addr, command_name, nodeb_cmd,
              (unsigned)payload[0], (unsigned)payload[1],
              (unsigned)payload[2], (unsigned)payload_len);
+
+    if (s_nodeb_tx_lock == NULL ||
+        xSemaphoreTake(s_nodeb_tx_lock,
+                       pdMS_TO_TICKS(NODEB_TX_LOCK_TIMEOUT_MS)) != pdTRUE) {
+        ESP_LOGW(TAG, "CMD nodeb: node=0x%04x %s skipped: tx lock timeout",
+                 (unsigned)short_addr, command_name);
+        return false;
+    }
+    uint32_t gap_ms = iot_nodeb_tx_gap_ms(
+        s_nodeb_tx_last_ms, pdTICKS_TO_MS(xTaskGetTickCount()),
+        NODEB_TX_MIN_GAP_MS);
+    if (gap_ms > 0) {
+        vTaskDelay(pdMS_TO_TICKS(gap_ms));
+    }
     esp_err_t err = rf_power_controller_send_nodeb_cmd(
         short_addr, nodeb_cmd, payload, payload_len);
+    s_nodeb_tx_last_ms = pdTICKS_TO_MS(xTaskGetTickCount());
+    xSemaphoreGive(s_nodeb_tx_lock);
     return err == ESP_OK;
 }
 
@@ -3485,6 +3508,10 @@ void app_main(void)
     rf_power_controller_init();
     rf_power_controller_set_mqtt_publisher(mqtt_pub_retained);
     rf_power_controller_set_active_child_check(rf_power_known_active_child);
+    s_nodeb_tx_lock = xSemaphoreCreateMutexStatic(&s_nodeb_tx_lock_storage);
+    if (s_nodeb_tx_lock == NULL) {
+        ESP_LOGE(TAG, "node B tx lock create failed");
+    }
 
     // Local rule engine (P2): evaluate cross-node rules locally so they keep
     // working while Wi-Fi/MQTT is down. Callbacks reuse existing publishers.

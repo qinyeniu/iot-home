@@ -1053,15 +1053,10 @@ static void zigbee_task(void *arg)
     esp_zb_secur_link_key_exchange_required_set(false);
 
     esp_zb_set_primary_network_channel_set(ESP_ZB_CHANNEL_MASK);
-    int8_t zb_tx_power = 0;
-    esp_zb_get_tx_power(&zb_tx_power);
-    ESP_LOGI(TAG, "Zigbee: tx_power=%d dBm", (int)zb_tx_power);
-    // Gateway PA degradation (2026-12-13): 20 dBm yields no measurable
-    // 802.15.4 output while 8 dBm is reliable. Cap at 8 dBm until the board
-    // is replaced; revisit after hardware swap.
+    // Near-field desk setup: the SDK default 20 dBm desenses node A during
+    // rejoin (2026-09-22 近距离饱和, reproduced 2026-12-13). 8 dBm keeps
+    // both nodes reachable without replacing hardware.
     esp_zb_set_tx_power(8);
-    esp_zb_get_tx_power(&zb_tx_power);
-    ESP_LOGI(TAG, "Zigbee: tx_power set to %d dBm", (int)zb_tx_power);
     if (!s_network_formed) {
         // Re-formation after an explicit pairing-state reset preserves the
         // documented laboratory PAN ID. With clean ZBOSS NVRAM, the stack
@@ -1077,6 +1072,12 @@ static void zigbee_task(void *arg)
     ESP_ERROR_CHECK(esp_zb_start(false));
 
     ESP_LOGI(TAG, "Zigbee stack started with ZCL reporting");
+    {
+        int8_t zb_tx_power = 0;
+        esp_zb_get_tx_power(&zb_tx_power);
+        ESP_LOGI(TAG, "Zigbee: effective tx_power=%d dBm (SDK default)",
+                 (int)zb_tx_power);
+    }
 
     // The dedicated stack loop is the entry point recommended by ESP-Zigbee
     // 1.6. Polling the deprecated one-shot iteration every 100 ms adds latency

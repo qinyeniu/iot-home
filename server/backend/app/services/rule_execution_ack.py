@@ -155,6 +155,7 @@ async def confirm_rule_executions(
         .where(
             RuleExecution.gateway_id == gateway_id,
             RuleExecution.status.in_(("dispatched", "partial")),
+            RuleExecution.confirmed_at.is_(None),
             RuleExecution.received_at >= window_start,
             RuleExecution.received_at <= observed_at,
         )
@@ -174,10 +175,20 @@ async def confirm_rule_executions(
             if isinstance(action, dict)
             and action.get("type", "command") == "command"
         ]
-        # 多个命令动作无法由单个节点的一次状态证明整条执行完成。
-        if len(command_actions) != 1:
+        if not command_actions:
             continue
-        action = command_actions[0]
+        # 一次物理状态只能证明一个开关动作；多开关动作不猜测归属。
+        switch_actions = [
+            action
+            for action in command_actions
+            if expected_switch_state(
+                action.get("command"), None, action.get("payload")
+            )
+            is not None
+        ]
+        if len(switch_actions) != 1:
+            continue
+        action = switch_actions[0]
         if not _targets_node(action.get("device"), gateway_id, node_id):
             continue
         expected_state = expected_switch_state(
@@ -200,8 +211,12 @@ async def confirm_rule_executions(
                 confirmed_at=observed_at,
             )
         )
-        execution.status = "confirmed"
         execution.confirmed_at = observed_at
+        # 风扇/蜂鸣器/舵机/WS2812 无物理回读，整条执行只能记 partial。
+        if len(switch_actions) < len(command_actions):
+            execution.status = "partial"
+        else:
+            execution.status = "confirmed"
         await session.flush()
         return execution
 

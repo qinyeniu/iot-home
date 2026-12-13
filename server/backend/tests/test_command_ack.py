@@ -1,6 +1,7 @@
 import asyncio
 import unittest
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from sqlalchemy import select
@@ -70,6 +71,10 @@ class CommandAckLogicTests(unittest.TestCase):
         self.assertIsNone(
             expected_switch_state("relay", None, {"state": "maybe"})
         )
+
+    def test_relay_non_object_payload_returns_none(self):
+        self.assertIsNone(expected_switch_state("relay", None, None))
+        self.assertIsNone(expected_switch_state("relay", None, []))
 
 
 class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
@@ -177,6 +182,12 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             await self.get_command_status(command.id), "acknowledged"
         )
+
+    async def test_invalid_observed_state_is_not_acknowledged(self):
+        acknowledged = await acknowledge_switch_command(
+            self.session, DEVICE_ID, 2, self.now
+        )
+        self.assertIsNone(acknowledged)
 
     async def test_do_not_acknowledge_when_state_mismatches(self):
         command = await self.add_command("off", self.now - timedelta(seconds=1))
@@ -330,6 +341,47 @@ class AsyncCommandAckTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(acknowledged)
         self.assertEqual(await self.get_command_status(first.id), "sent")
         self.assertEqual(await self.get_command_status(second.id), "sent")
+
+    async def test_conditional_update_conflict_is_not_confirmed(self):
+        now = self.now
+
+        class CandidateResult:
+            def __init__(self, values):
+                self._values = values
+
+            def scalars(self):
+                return self
+
+            def all(self):
+                return self._values
+
+        class ConflictResult:
+            rowcount = 0
+
+        class FakeSession:
+            def __init__(self):
+                self.calls = 0
+
+            async def execute(self, statement):
+                self.calls += 1
+                if self.calls == 1:
+                    return CandidateResult(
+                        [
+                            SimpleNamespace(
+                                id=1,
+                                command="on",
+                                payload=None,
+                                sent_at=now,
+                            )
+                        ]
+                    )
+                return ConflictResult()
+
+        acknowledged = await acknowledge_switch_command(
+            FakeSession(), DEVICE_ID, 1, now
+        )
+
+        self.assertIsNone(acknowledged)
 
     async def test_supersede_previous_open_commands(self):
         previous = await self.add_command(

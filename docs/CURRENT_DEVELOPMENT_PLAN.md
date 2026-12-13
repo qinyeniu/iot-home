@@ -36,13 +36,14 @@
 - `command_timeout.py` 监控循环和终态判断分支已补齐，覆盖率达到
   **100% 行 / 100% 分支**；后端全量更新为
   **262 passed / 3 skipped / 53 subtests passed**。
-- 线上规则执行总量现为 `confirmed=2`、`dispatched=9`、
-  `failed=5`、`partial=1`；剩余历史回填为 4 条 failed +
-  3 条 partial，待授权执行。
+- 18:15 历史回填已执行完成：4 条转
+  `failed/physical_confirmation_timeout`，3 条转 `partial`；
+  最终线上总量为 `confirmed=2`、`dispatched=2`、`failed=9`、
+  `partial=4`。剩余 2 条 dispatched 均为仅 buzzer、规范内终态。
 - 当前 M5 仍为 **96/100**，P0/P1 清零。节点 A、B 和网关在线，
   继电器保持安全 OFF；未 push、未部署前端、未修改数据库结构。
-- 遗留：旧规则 `gw-001-rule-0020` 有历史 `dispatched` 执行记录，
-  属审计残留，未经明确授权不清理或改写。
+- 遗留：剩余 2 条 `dispatched` 均为仅 buzzer 执行，按事件规范
+  保持 `dispatched`，属规范内终态，不是待清理的悬空记录。
 
 ## 2026-12-12 增补（优先于下文）
 

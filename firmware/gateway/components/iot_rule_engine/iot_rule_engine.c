@@ -106,6 +106,94 @@ static void rule_nvs_load_all(void)
     nvs_close(handle);
 }
 
+/*
+ * Erase every persisted record whose JSON rule_id matches. This covers
+ * duplicate copies and the case where the in-memory slot was already lost.
+ */
+static esp_err_t rule_nvs_erase_id(const char *rule_id, uint8_t *erased)
+{
+    static char scan_buf[IOT_RULE_MAX_JSON_LEN + 2];
+    uint8_t count = 0;
+    esp_err_t first_err = ESP_OK;
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        char key[IOT_RULE_NVS_KEY_MAX_LEN];
+        rule_nvs_key(i, key, sizeof(key));
+        size_t len = 0;
+        if (nvs_get_str(handle, key, NULL, &len) != ESP_OK ||
+            len == 0 || len > sizeof(scan_buf)) {
+            continue;
+        }
+        if (nvs_get_str(handle, key, scan_buf, &len) != ESP_OK) {
+            continue;
+        }
+        cJSON *obj = cJSON_Parse(scan_buf);
+        if (obj == NULL) {
+            continue;
+        }
+        const cJSON *id = cJSON_GetObjectItem(obj, "rule_id");
+        const bool match = cJSON_IsString(id) && id->valuestring != NULL &&
+                           strcmp(id->valuestring, rule_id) == 0;
+        cJSON_Delete(obj);
+        if (!match) {
+            continue;
+        }
+        err = nvs_erase_key(handle, key);
+        if (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) {
+            ++count;
+        } else {
+            ESP_LOGW(TAG, "rule NVS erase failed (%s): %s",
+                     key, esp_err_to_name(err));
+            if (first_err == ESP_OK) {
+                first_err = err;
+            }
+        }
+    }
+
+    err = nvs_commit(handle);
+    if (err != ESP_OK && first_err == ESP_OK) {
+        first_err = err;
+    }
+    nvs_close(handle);
+    if (erased != NULL) {
+        *erased = count;
+    }
+    return first_err;
+}
+
+/* Keep one copy per rule_id; prefer the highest version. */
+static void rule_cache_dedupe(void)
+{
+    for (uint8_t i = 1; i < IOT_RULE_MAX_RULES; ++i) {
+        if (!s_rules[i].used) {
+            continue;
+        }
+        for (uint8_t j = 0; j < i; ++j) {
+            if (!s_rules[j].used ||
+                strcmp(s_rules[j].rule_id, s_rules[i].rule_id) != 0) {
+                continue;
+            }
+            if (s_rules[i].version > s_rules[j].version) {
+                s_rules[j] = s_rules[i];
+            }
+            s_rules[i].used = false;
+            esp_err_t err = rule_nvs_save(&s_rules[i], i);
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "duplicate rule NVS erase failed: slot %u (%s)",
+                         (unsigned)i, esp_err_to_name(err));
+            }
+            ESP_LOGW(TAG, "duplicate rule %s dropped at slot %u",
+                     s_rules[j].rule_id, (unsigned)i);
+            break;
+        }
+    }
+}
+
 /* ----------------------- rule parsing ----------------------- */
 
 /* Parse a rule JSON object into scalar fields. Caller owns rule_obj. */
@@ -673,6 +761,7 @@ esp_err_t iot_rule_engine_init(const iot_rule_engine_callbacks_t *callbacks)
                  (int)s_rules[i].enabled);
     }
 
+    rule_cache_dedupe();
     s_ready = true;
     ESP_LOGI(TAG, "rule engine ready (%d cached rules)",
              (int)iot_rule_engine_count());
@@ -707,6 +796,49 @@ void iot_rule_engine_handle_rule_set(const char *payload)
         return;
     }
 
+    /* Delete only needs rule_id/version; a full rule body is not required. */
+    if (strcmp(op, IOT_RULE_OP_DELETE) == 0) {
+        const cJSON *id_item = cJSON_GetObjectItem(rule_obj, "rule_id");
+        if (!cJSON_IsString(id_item) || id_item->valuestring == NULL ||
+            id_item->valuestring[0] == '\0') {
+            ESP_LOGW(TAG, "rule_set delete: missing rule_id");
+            cJSON_Delete(root);
+            return;
+        }
+        const char *rule_id = id_item->valuestring;
+        const cJSON *ver_item = cJSON_GetObjectItem(rule_obj, "version");
+        const uint32_t version = cJSON_IsNumber(ver_item)
+                                     ? (uint32_t)ver_item->valuedouble
+                                     : 1;
+
+        uint8_t cleared = 0;
+        for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+            if (s_rules[i].used &&
+                strcmp(s_rules[i].rule_id, rule_id) == 0) {
+                s_rules[i].used = false;
+                ++cleared;
+            }
+        }
+
+        uint8_t nvs_erased = 0;
+        esp_err_t nvs_err = rule_nvs_erase_id(rule_id, &nvs_erased);
+        (void)cleared;
+        (void)nvs_erased;
+        if (nvs_err != ESP_OK) {
+            rule_publish_ack(rule_id, version, IOT_RULE_ACK_ERROR,
+                             "nvs error");
+            ESP_LOGE(TAG, "rule delete NVS cleanup failed: %s (%s)",
+                     rule_id, esp_err_to_name(nvs_err));
+        } else {
+            rule_publish_ack(rule_id, version, IOT_RULE_ACK_DELETED,
+                             "deleted");
+            ESP_LOGI(TAG, "rule deleted: %s (memory=%u nvs=%u)",
+                     rule_id, (unsigned)cleared, (unsigned)nvs_erased);
+        }
+        cJSON_Delete(root);
+        return;
+    }
+
     iot_rule_entry_t parsed;
     if (!rule_parse_json(&parsed, rule_obj)) {
         ESP_LOGW(TAG, "rule_set: invalid rule object");
@@ -722,18 +854,6 @@ void iot_rule_engine_handle_rule_set(const char *payload)
             slot = (int8_t)i;
             break;
         }
-    }
-
-    if (strcmp(op, IOT_RULE_OP_DELETE) == 0) {
-        if (slot >= 0) {
-            s_rules[slot].used = false;
-            rule_nvs_save(&s_rules[slot], (uint8_t)slot);
-            rule_publish_ack(parsed.rule_id, parsed.version,
-                             IOT_RULE_ACK_DELETED, "deleted");
-            ESP_LOGI(TAG, "rule deleted: %s", parsed.rule_id);
-        }
-        cJSON_Delete(root);
-        return;
     }
 
     /* upsert / enable / disable */

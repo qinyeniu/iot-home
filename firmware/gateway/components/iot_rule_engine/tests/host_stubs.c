@@ -21,12 +21,14 @@ typedef struct {
 static host_nvs_entry_t s_nvs[HOST_NVS_MAX_KEYS];
 static uint32_t s_now_ms;
 static uint32_t s_random_state = 1;
+static int s_fail_erase_times;
 
 void host_test_reset(void)
 {
     memset(s_nvs, 0, sizeof(s_nvs));
     s_now_ms = 0;
     s_random_state = 1;
+    s_fail_erase_times = 0;
 }
 
 void host_test_set_now_ms(uint32_t now_ms)
@@ -59,6 +61,11 @@ int host_test_nvs_key_count(void)
         }
     }
     return count;
+}
+
+void host_test_nvs_fail_erase(int times)
+{
+    s_fail_erase_times = times;
 }
 
 size_t strlcpy(char *dst, const char *src, size_t size)
@@ -116,6 +123,28 @@ static host_nvs_entry_t *find_key(const char *key)
         }
     }
     return NULL;
+}
+
+void host_test_nvs_seed(const char *key, const char *value)
+{
+    if (key == NULL || value == NULL) {
+        return;
+    }
+    host_nvs_entry_t *entry = find_key(key);
+    if (entry == NULL) {
+        for (int i = 0; i < HOST_NVS_MAX_KEYS; ++i) {
+            if (!s_nvs[i].used) {
+                entry = &s_nvs[i];
+                break;
+            }
+        }
+    }
+    if (entry == NULL) {
+        return;
+    }
+    entry->used = true;
+    strlcpy(entry->key, key, sizeof(entry->key));
+    strlcpy(entry->value, value, sizeof(entry->value));
 }
 
 esp_err_t nvs_open(const char *name, int open_mode, nvs_handle_t *out_handle)
@@ -193,6 +222,12 @@ esp_err_t nvs_set_str(nvs_handle_t handle, const char *key, const char *value)
 esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key)
 {
     (void)handle;
+    if (s_fail_erase_times != 0) {
+        if (s_fail_erase_times > 0) {
+            --s_fail_erase_times;
+        }
+        return ESP_FAIL;
+    }
     host_nvs_entry_t *entry = find_key(key);
     if (entry == NULL) {
         return ESP_ERR_NVS_NOT_FOUND;

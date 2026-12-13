@@ -154,6 +154,17 @@ static void send_rule_priority(const char *rule_id, int priority,
     iot_rule_engine_handle_rule_set(buffer);
 }
 
+static void seed_rule_nvs(const char *key, const char *rule_id, int version)
+{
+    char json[512];
+    snprintf(json, sizeof(json),
+             "{\"rule_id\":\"%s\",\"version\":%d,\"enabled\":true,"
+             "\"priority\":0,\"scope\":\"gateway\",\"target\":\"gw-001\","
+             "\"conditions\":%s,\"actions\":%s}",
+             rule_id, version, COND_TEMP_GT30, ACT_ON_ZB9F70);
+    host_test_nvs_seed(key, json);
+}
+
 static const captured_publish_t *find_publish(const char *topic)
 {
     for (int i = s_pub_count - 1; i >= 0; --i) {
@@ -401,6 +412,71 @@ static void test_delete(void)
     CHECK(s_cmd_count == 0);
 }
 
+static void test_delete_minimal_payload_without_memory_slot(void)
+{
+    engine_boot();
+    seed_rule_nvs("rule_5", "rule-ghost", 2);
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 1);
+    reset_capture();
+
+    iot_rule_engine_handle_rule_set(
+        "{\"data\":{\"op\":\"delete\",\"rule\":{\"rule_id\":\"rule-ghost\","
+        "\"version\":2}}}");
+
+    expect_ack(IOT_RULE_ACK_DELETED);
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 0);
+}
+
+static void test_delete_removes_duplicate_rule_copies(void)
+{
+    host_test_reset();
+    reset_capture();
+    seed_rule_nvs("rule_0", "rule-dup", 1);
+    seed_rule_nvs("rule_3", "rule-dup", 2);
+    engine_reload();
+
+    CHECK(iot_rule_engine_count() == 1);
+    CHECK(host_test_nvs_key_count() == 1);
+
+    send_rule(IOT_RULE_OP_DELETE, "rule-dup", 2, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    expect_ack(IOT_RULE_ACK_DELETED);
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 0);
+}
+
+static void test_duplicate_rules_do_not_double_fire(void)
+{
+    host_test_reset();
+    reset_capture();
+    seed_rule_nvs("rule_0", "rule-dupfire", 1);
+    seed_rule_nvs("rule_4", "rule-dupfire", 1);
+    engine_reload();
+
+    CHECK(iot_rule_engine_count() == 1);
+    set_temperature(0x941c, 40.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+}
+
+static void test_delete_nvs_error_reports_error(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-nvserr", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    CHECK(host_test_nvs_key_count() == 1);
+    reset_capture();
+
+    host_test_nvs_fail_erase(1);
+    send_rule(IOT_RULE_OP_DELETE, "rule-nvserr", 1, true,
+              COND_TEMP_GT30, ACT_ON_ZB9F70);
+    expect_ack(IOT_RULE_ACK_ERROR);
+    CHECK(iot_rule_engine_count() == 0);
+    CHECK(host_test_nvs_key_count() == 1);
+}
+
 static void test_version_conflict(void)
 {
     engine_boot();
@@ -607,6 +683,10 @@ int main(void)
     test_any_condition_reports_first_match();
     test_disable_and_enable();
     test_delete();
+    test_delete_minimal_payload_without_memory_slot();
+    test_delete_removes_duplicate_rule_copies();
+    test_duplicate_rules_do_not_double_fire();
+    test_delete_nvs_error_reports_error();
     test_version_conflict();
     test_cache_limit();
     test_persistence_across_reload();

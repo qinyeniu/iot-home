@@ -52,10 +52,23 @@
 `rule-0012`、`rule-0013` 只有 buzzer 动作。命令已被接受并记为
 `acknowledged`，但蜂鸣器没有物理回读；`confirm_rule_executions()`
 只处理开关动作，命令超时监控也只处理仍有 `sent` 命令的执行。
-因此这两条会永久停在 `dispatched`。
+因此这两条会停在 `dispatched`。
 
-这是一个现存的语义缺口：需要明确“仅非开关动作”的规则执行最终应
-记为 `partial`、`confirmed` 还是继续保留 `dispatched`，再补对应测试。
+按 `docs/RULE_EXECUTION_EVENT_2026-11-29.md` 的状态语义，
+`dispatched` 表示“所有动作均被本地接受”，不代表物理执行完成；
+因此仅 buzzer、全部 accepted 的执行保持 `dispatched` 是设计行为，
+不是悬空 bug，也不能改记为 `confirmed`。
+
+已新增回归测试
+`test_non_switch_action_stays_dispatched_without_confirmation`
+（`server/backend/tests/test_rule_execution.py:151`），锁定：
+
+- buzzer 命令为 `acknowledged` 且 `confirmed_at` 为空；
+- 后续 `on_off` 遥测不会把该执行误确认；
+- 规则执行保持 `dispatched`、`confirmed_at` 为空。
+
+验证结果：新增用例 **1 passed**；后端全量
+**255 passed / 3 skipped / 53 subtests passed**。
 
 ## 当前代码状态
 
@@ -66,7 +79,8 @@
 
 ## 建议
 
-1. 先确定“仅非开关动作”的最终状态语义，并写失败测试；
+1. 保持 `dispatched=全部动作已接受` 的现有语义，不把 buzzer-only
+   执行改成 `partial/confirmed`；
 2. 历史 9 条多命令记录不自动回填为 `confirmed`，是否做一次性
    审计修正需明确授权；
 3. 不把本次历史残留当作当前回归；当前多命令开关链路已有真机

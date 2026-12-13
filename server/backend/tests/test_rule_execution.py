@@ -148,6 +148,45 @@ class RuleExecutionIngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(command.accepted_at)
         self.assertIsNone(command.confirmed_at)
 
+    async def test_non_switch_action_stays_dispatched_without_confirmation(
+        self,
+    ):
+        await self.add_device()
+        event = _event(
+            actions=[
+                {
+                    "type": "command",
+                    "device": "zb-9f70",
+                    "command": "buzzer",
+                    "payload": {"value": 1},
+                }
+            ],
+            results=[
+                {
+                    "type": "command",
+                    "device": "zb-9f70",
+                    "command": "buzzer",
+                    "accepted": True,
+                }
+            ],
+        )
+
+        await self.service._handle_rule_event("gw-001", event, False)
+
+        commands = await self.get_commands()
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0].status, "acknowledged")
+        self.assertIsNone(commands[0].confirmed_at)
+
+        await self.service._handle_telemetry(
+            "gw-001", "zb-9f70", {"data": {"on_off": 1}}, False
+        )
+
+        async with self.factory() as session:
+            row = await session.scalar(select(RuleExecution))
+            self.assertEqual(row.status, "dispatched")
+            self.assertIsNone(row.confirmed_at)
+
     async def test_rejected_command_action_is_failed(self):
         await self.add_device()
         event = _event(

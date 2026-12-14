@@ -918,15 +918,23 @@ class MQTTService:
                 return
             if isinstance(version, int):
                 rule.version = version
-            # status 枚举：active/conflict/error/deleted
+            # status 枚举：active/disabled/conflict/error/deleted
             if status == "deleted":
                 rule.deleted = True
                 rule.enabled = False
+            elif status == "disabled":
+                rule.enabled = False
+            elif status == "active":
+                rule.enabled = True
             elif status == "error" or status == "conflict":
                 logger.warning("规则回执异常: %s status=%s message=%s",
                                rule_id, status, message)
             else:
-                rule.enabled = True
+                logger.warning(
+                    "rule_ack 未知状态，保持 enabled 不变: %s status=%s",
+                    rule_id,
+                    status,
+                )
             await session.commit()
             logger.info("规则回执已更新: %s status=%s", rule_id, status)
 

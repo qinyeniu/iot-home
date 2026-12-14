@@ -10,12 +10,12 @@
 #include "iot_rule_engine.h"
 #include "nvs.h"
 
-#define HOST_NVS_MAX_KEYS 16
+#define HOST_NVS_MAX_KEYS 24
 
 typedef struct {
     bool used;
     char key[16];
-    char value[IOT_RULE_MAX_JSON_LEN + 1];
+    char value[768];
 } host_nvs_entry_t;
 
 static host_nvs_entry_t s_nvs[HOST_NVS_MAX_KEYS];

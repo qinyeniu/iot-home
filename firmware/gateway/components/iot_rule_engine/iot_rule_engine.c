@@ -31,6 +31,8 @@
 /* NVS key prefix + index suffix. */
 #define IOT_RULE_NVS_KEY_PREFIX   "rule_"
 #define IOT_RULE_NVS_KEY_MAX_LEN  8
+#define IOT_RULE_DELAYED_NVS_KEY_PREFIX "dly_"
+#define IOT_RULE_DELAYED_NVS_KEY_MAX_LEN 8
 
 /* Cooldown between identical rule firings (ms). */
 #define IOT_RULE_COOLDOWN_MS      30000
@@ -38,6 +40,7 @@
 /* Bounded delayed-action queue. One pending chain per rule at most. */
 #define IOT_RULE_MAX_DELAYED       4
 #define IOT_RULE_MAX_DELAY_MS      86400000U
+#define IOT_RULE_RETRY_MS          30000U
 
 /* Internal cached rule entry. */
 typedef struct {
@@ -62,6 +65,7 @@ typedef struct {
     uint16_t trigger_addr;
     uint32_t due_ms;
     char actions_json[IOT_RULE_MAX_JSON_LEN + 1];
+    bool recovered;
 } iot_rule_delayed_t;
 
 static const char *TAG = IOT_RULE_TAG;
@@ -117,6 +121,172 @@ static void rule_nvs_load_all(void)
                 s_rules[i].json[len] = '\0';
             }
         }
+    }
+    nvs_close(handle);
+}
+
+static bool rule_action_is_safe_after_reboot(const cJSON *action)
+{
+    if (!cJSON_IsObject(action)) {
+        return false;
+    }
+    const cJSON *type = cJSON_GetObjectItem(action, "type");
+    if (cJSON_IsString(type) && strcmp(type->valuestring, "alert") == 0) {
+        return true;
+    }
+    if (type != NULL &&
+        (!cJSON_IsString(type) ||
+         strcmp(type->valuestring, "command") != 0)) {
+        return false;
+    }
+    const cJSON *command = cJSON_GetObjectItem(action, "command");
+    return cJSON_IsString(command) &&
+           strcmp(command->valuestring, "off") == 0;
+}
+
+static bool rule_actions_all_safe_after_reboot(const cJSON *actions)
+{
+    const int count = cJSON_GetArraySize(actions);
+    if (count <= 0) {
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (!rule_action_is_safe_after_reboot(
+                cJSON_GetArrayItem(actions, i))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void rule_delayed_nvs_key(uint8_t index, char *out, size_t size)
+{
+    snprintf(out, size, "%s%u", IOT_RULE_DELAYED_NVS_KEY_PREFIX,
+             (unsigned)index);
+}
+
+static esp_err_t rule_delayed_nvs_save(uint8_t index,
+                                       const iot_rule_delayed_t *job)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READWRITE,
+                             &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    char key[IOT_RULE_DELAYED_NVS_KEY_MAX_LEN];
+    rule_delayed_nvs_key(index, key, sizeof(key));
+    if (job == NULL || !job->used) {
+        err = nvs_erase_key(handle, key);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
+    } else {
+        cJSON *root = cJSON_CreateObject();
+        cJSON *actions = cJSON_Parse(job->actions_json);
+        if (root == NULL || !cJSON_IsArray(actions)) {
+            cJSON_Delete(root);
+            cJSON_Delete(actions);
+            nvs_close(handle);
+            return ESP_ERR_NO_MEM;
+        }
+        cJSON_AddStringToObject(root, "rule_id", job->rule_id);
+        cJSON_AddNumberToObject(root, "version", job->version);
+        cJSON_AddNumberToObject(root, "trigger_addr", job->trigger_addr);
+        cJSON_AddItemToObject(root, "actions", actions);
+        char *payload = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+        if (payload == NULL) {
+            nvs_close(handle);
+            return ESP_ERR_NO_MEM;
+        }
+        err = nvs_set_str(handle, key, payload);
+        cJSON_free(payload);
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+/*
+ * Restore delayed jobs after a reboot. The original due time is based on
+ * uptime, which resets on boot, so only chains that can only switch things
+ * OFF are replayed immediately. Other chains are dropped: replaying an ON
+ * command at boot would create an unexpected physical action.
+ */
+static void rule_delayed_nvs_load_all(void)
+{
+    nvs_handle_t handle;
+    if (nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    bool dirty = false;
+    for (uint8_t i = 0; i < IOT_RULE_MAX_DELAYED; ++i) {
+        char key[IOT_RULE_DELAYED_NVS_KEY_MAX_LEN];
+        rule_delayed_nvs_key(i, key, sizeof(key));
+        size_t len = 0;
+        if (nvs_get_str(handle, key, NULL, &len) != ESP_OK || len == 0) {
+            continue;
+        }
+        if (len > 1024) {
+            (void)nvs_erase_key(handle, key);
+            dirty = true;
+            continue;
+        }
+        char *buffer = malloc(len);
+        if (buffer == NULL) {
+            continue;
+        }
+        if (nvs_get_str(handle, key, buffer, &len) != ESP_OK) {
+            free(buffer);
+            continue;
+        }
+        cJSON *root = cJSON_Parse(buffer);
+        free(buffer);
+        const cJSON *rule_id =
+            root != NULL ? cJSON_GetObjectItem(root, "rule_id") : NULL;
+        const cJSON *version =
+            root != NULL ? cJSON_GetObjectItem(root, "version") : NULL;
+        const cJSON *trigger_addr =
+            root != NULL ? cJSON_GetObjectItem(root, "trigger_addr") : NULL;
+        const cJSON *actions =
+            root != NULL ? cJSON_GetObjectItem(root, "actions") : NULL;
+        char *actions_json =
+            cJSON_IsArray(actions) ? cJSON_PrintUnformatted(actions) : NULL;
+        const bool valid =
+            cJSON_IsString(rule_id) && rule_id->valuestring[0] != '\0' &&
+            cJSON_IsNumber(version) && cJSON_IsNumber(trigger_addr) &&
+            actions_json != NULL &&
+            strlen(actions_json) <= IOT_RULE_MAX_JSON_LEN &&
+            rule_actions_all_safe_after_reboot(actions);
+        if (!valid) {
+            ESP_LOGW(TAG, "deferred job %u invalid or unsafe; dropped",
+                     (unsigned)i);
+            cJSON_free(actions_json);
+            cJSON_Delete(root);
+            (void)nvs_erase_key(handle, key);
+            dirty = true;
+            continue;
+        }
+        iot_rule_delayed_t *job = &s_delayed[i];
+        memset(job, 0, sizeof(*job));
+        job->used = true;
+        job->recovered = true;
+        strlcpy(job->rule_id, rule_id->valuestring, sizeof(job->rule_id));
+        job->version = (uint32_t)version->valuedouble;
+        job->trigger_addr = (uint16_t)trigger_addr->valuedouble;
+        job->due_ms = 0;
+        strlcpy(job->actions_json, actions_json,
+                sizeof(job->actions_json));
+        cJSON_free(actions_json);
+        cJSON_Delete(root);
+        ESP_LOGW(TAG, "recovered deferred rule %s; safe OFF will be applied",
+                 job->rule_id);
+    }
+    if (dirty) {
+        (void)nvs_commit(handle);
     }
     nvs_close(handle);
 }
@@ -537,6 +707,7 @@ static esp_err_t rule_delayed_schedule(const iot_rule_entry_t *rule,
     }
 
     esp_err_t err = ESP_ERR_NO_MEM;
+    uint8_t slot = 0;
     portENTER_CRITICAL(&s_delayed_lock);
     if (rule_delayed_exists_locked(rule->rule_id)) {
         err = ESP_ERR_INVALID_STATE;
@@ -554,11 +725,24 @@ static esp_err_t rule_delayed_schedule(const iot_rule_entry_t *rule,
             job->due_ms = now_ms + delay_ms;
             strlcpy(job->actions_json, actions_json,
                     sizeof(job->actions_json));
+            slot = i;
             err = ESP_OK;
             break;
         }
     }
     portEXIT_CRITICAL(&s_delayed_lock);
+
+    if (err == ESP_OK) {
+        if (rule_delayed_nvs_save(slot, &s_delayed[slot]) != ESP_OK) {
+            portENTER_CRITICAL(&s_delayed_lock);
+            if (s_delayed[slot].used &&
+                strcmp(s_delayed[slot].rule_id, rule->rule_id) == 0) {
+                memset(&s_delayed[slot], 0, sizeof(s_delayed[slot]));
+            }
+            portEXIT_CRITICAL(&s_delayed_lock);
+            err = ESP_FAIL;
+        }
+    }
     return err;
 }
 
@@ -567,14 +751,20 @@ static void rule_delayed_cancel(const char *rule_id)
     if (rule_id == NULL) {
         return;
     }
+    uint8_t slots[IOT_RULE_MAX_DELAYED];
+    uint8_t count = 0;
     portENTER_CRITICAL(&s_delayed_lock);
     for (uint8_t i = 0; i < IOT_RULE_MAX_DELAYED; ++i) {
         if (s_delayed[i].used &&
             strcmp(s_delayed[i].rule_id, rule_id) == 0) {
             memset(&s_delayed[i], 0, sizeof(s_delayed[i]));
+            slots[count++] = i;
         }
     }
     portEXIT_CRITICAL(&s_delayed_lock);
+    for (uint8_t i = 0; i < count; ++i) {
+        (void)rule_delayed_nvs_save(slots[i], NULL);
+    }
 }
 
 static void rule_delayed_cancel_all(void)
@@ -582,6 +772,44 @@ static void rule_delayed_cancel_all(void)
     portENTER_CRITICAL(&s_delayed_lock);
     memset(s_delayed, 0, sizeof(s_delayed));
     portEXIT_CRITICAL(&s_delayed_lock);
+    for (uint8_t i = 0; i < IOT_RULE_MAX_DELAYED; ++i) {
+        (void)rule_delayed_nvs_save(i, NULL);
+    }
+}
+
+static bool rule_delayed_same_locked(uint8_t slot,
+                                     const iot_rule_delayed_t *job)
+{
+    return s_delayed[slot].used &&
+           strcmp(s_delayed[slot].rule_id, job->rule_id) == 0 &&
+           s_delayed[slot].version == job->version;
+}
+
+static bool rule_delayed_clear_if_same(uint8_t slot,
+                                       const iot_rule_delayed_t *job)
+{
+    bool same = false;
+    portENTER_CRITICAL(&s_delayed_lock);
+    same = rule_delayed_same_locked(slot, job);
+    if (same) {
+        memset(&s_delayed[slot], 0, sizeof(s_delayed[slot]));
+    }
+    portEXIT_CRITICAL(&s_delayed_lock);
+    return same;
+}
+
+static bool rule_delayed_retry_if_same(uint8_t slot,
+                                       const iot_rule_delayed_t *job,
+                                       uint32_t due_ms)
+{
+    bool same = false;
+    portENTER_CRITICAL(&s_delayed_lock);
+    same = rule_delayed_same_locked(slot, job);
+    if (same) {
+        s_delayed[slot].due_ms = due_ms;
+    }
+    portEXIT_CRITICAL(&s_delayed_lock);
+    return same;
 }
 
 static bool rule_schedule_following_actions(const iot_rule_entry_t *rule,
@@ -644,6 +872,8 @@ static bool rule_schedule_following_actions(const iot_rule_entry_t *rule,
         error = "queue_full";
     } else if (err == ESP_ERR_INVALID_ARG) {
         error = "invalid_delay";
+    } else if (err == ESP_FAIL) {
+        error = "persist_failed";
     }
     cJSON_AddStringToObject(result, "error", error);
     return false;
@@ -701,7 +931,7 @@ static void rule_publish_alert(const char *rule_id, const char *device,
     ESP_LOGI(TAG, "alert: %s level=%s", alert_id, level);
 }
 
-static void rule_execute_actions(const iot_rule_entry_t *rule,
+static bool rule_execute_actions(const iot_rule_entry_t *rule,
                                  uint16_t trigger_addr,
                                  const cJSON *actions,
                                  const cJSON *trigger_condition,
@@ -805,7 +1035,7 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
     }
 
     if (results == NULL) {
-        return;
+        return false;
     }
 
     const char *status = "failed";
@@ -901,6 +1131,7 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
     } else {
         cJSON_Delete(results);
     }
+    return considered_count > 0 && accepted_count == considered_count;
 }
 
 /* ----------------------- rule/ack ----------------------- */
@@ -975,6 +1206,7 @@ esp_err_t iot_rule_engine_init(const iot_rule_engine_callbacks_t *callbacks)
     }
 
     rule_cache_dedupe();
+    rule_delayed_nvs_load_all();
     s_ready = true;
     ESP_LOGI(TAG, "rule engine ready (%d cached rules)",
              (int)iot_rule_engine_count());
@@ -1211,13 +1443,14 @@ void iot_rule_engine_tick(void)
     for (;;) {
         iot_rule_delayed_t job = {0};
         bool found = false;
+        uint8_t job_slot = 0;
 
         portENTER_CRITICAL(&s_delayed_lock);
         for (uint8_t i = 0; i < IOT_RULE_MAX_DELAYED; ++i) {
             if (s_delayed[i].used &&
                 (int32_t)(now_ms - s_delayed[i].due_ms) >= 0) {
                 job = s_delayed[i];
-                memset(&s_delayed[i], 0, sizeof(s_delayed[i]));
+                job_slot = i;
                 found = true;
                 break;
             }
@@ -1233,17 +1466,35 @@ void iot_rule_engine_tick(void)
             ESP_LOGW(TAG, "rule %s delayed actions invalid; dropped",
                      job.rule_id);
             cJSON_Delete(actions);
+            if (rule_delayed_clear_if_same(job_slot, &job)) {
+                (void)rule_delayed_nvs_save(job_slot, NULL);
+            }
             continue;
         }
 
+        const bool safe_chain = rule_actions_all_safe_after_reboot(actions);
         iot_rule_entry_t rule;
         memset(&rule, 0, sizeof(rule));
         strlcpy(rule.rule_id, job.rule_id, sizeof(rule.rule_id));
         rule.version = job.version;
         rule.enabled = true;
         ESP_LOGI(TAG, "rule %s delayed actions due", rule.rule_id);
-        rule_execute_actions(&rule, job.trigger_addr, actions, NULL, now_ms);
+        const bool executed = rule_execute_actions(
+            &rule, job.trigger_addr, actions, NULL, now_ms);
         cJSON_Delete(actions);
+
+        if (!executed && safe_chain) {
+            if (rule_delayed_retry_if_same(job_slot, &job,
+                                           now_ms + IOT_RULE_RETRY_MS)) {
+                ESP_LOGW(TAG,
+                         "rule %s delayed OFF not accepted; retry in %u ms",
+                         job.rule_id, (unsigned)IOT_RULE_RETRY_MS);
+            }
+            continue;
+        }
+        if (rule_delayed_clear_if_same(job_slot, &job)) {
+            (void)rule_delayed_nvs_save(job_slot, NULL);
+        }
     }
 }
 

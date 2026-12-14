@@ -799,6 +799,202 @@ static void test_delay_defers_following_command_once(void)
     CHECK(s_cmd_count == 2);
 }
 
+static void test_pending_safe_off_survives_reboot(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-reboot-safe", 1, true,
+        COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+    CHECK(host_test_nvs_key_count() == 2);
+
+    engine_reload();
+    iot_rule_engine_tick();
+
+    CHECK(s_cmd_count == 2);
+    CHECK(strcmp(s_cmd_name, "off") == 0);
+    CHECK(host_test_nvs_key_count() == 1);
+
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+}
+
+static void test_pending_unsafe_command_not_replayed_after_reboot(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-reboot-unsafe", 1, true,
+        COND_TEMP_GT30,
+        "[{\"type\":\"alert\",\"level\":\"info\",\"message\":\"start\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 0);
+    CHECK(host_test_nvs_key_count() == 2);
+
+    engine_reload();
+    iot_rule_engine_tick();
+
+    CHECK(s_cmd_count == 0);
+    CHECK(host_test_nvs_key_count() == 1);
+}
+
+static void test_recovered_off_retries_until_accepted(void)
+{
+    engine_boot();
+    host_test_nvs_seed(
+        "dly_0",
+        "{\"rule_id\":\"rule-off-retry\",\"version\":1,"
+        "\"trigger_addr\":40000,"
+        "\"actions\":[{\"type\":\"command\",\"device\":\"zb-9f70\","
+        "\"command\":\"off\",\"payload\":{}}]}");
+    s_cmd_result = false;
+
+    engine_reload();
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+    CHECK(strcmp(s_cmd_name, "off") == 0);
+    CHECK(host_test_nvs_key_count() == 1);
+
+    host_test_advance_ms(29999);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+
+    host_test_advance_ms(1);
+    s_cmd_result = true;
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+    CHECK(host_test_nvs_key_count() == 0);
+
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+}
+
+static void test_delayed_persist_failure_is_reported(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-persist-fail", 1, true,
+        COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    char key[16];
+    char value[8];
+    for (int i = 0; i < 23; ++i) {
+        snprintf(key, sizeof(key), "fill%02d", i);
+        snprintf(value, sizeof(value), "x");
+        host_test_nvs_seed(key, value);
+    }
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        const cJSON *delay_result =
+            results != NULL ? cJSON_GetArrayItem(results, 1) : NULL;
+        const cJSON *error =
+            delay_result != NULL
+                ? cJSON_GetObjectItem(delay_result, "error")
+                : NULL;
+        CHECK(cJSON_IsString(error) &&
+              strcmp(error->valuestring, "persist_failed") == 0);
+        cJSON_Delete(event);
+    }
+
+    host_test_advance_ms(60000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+}
+
+static void test_corrupted_delayed_entry_is_dropped(void)
+{
+    engine_boot();
+    host_test_nvs_seed("dly_0", "not-json");
+
+    engine_reload();
+    CHECK(host_test_nvs_key_count() == 0);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 0);
+}
+
+static void test_recovered_alert_only_chain_is_applied(void)
+{
+    engine_boot();
+    host_test_nvs_seed(
+        "dly_0",
+        "{\"rule_id\":\"rule-alert-recover\",\"version\":2,"
+        "\"trigger_addr\":40000,"
+        "\"actions\":[{\"type\":\"alert\",\"level\":\"warn\","
+        "\"message\":\"recovered\"}]}");
+
+    engine_reload();
+    CHECK(host_test_nvs_key_count() == 1);
+    iot_rule_engine_tick();
+
+    CHECK(s_cmd_count == 0);
+    CHECK(count_publish("alert") == 1);
+    CHECK(host_test_nvs_key_count() == 0);
+}
+
+static void test_malformed_recovered_actions_are_dropped(void)
+{
+    engine_boot();
+    host_test_nvs_seed(
+        "dly_0",
+        "{\"rule_id\":\"rule-bad-action\",\"version\":1,"
+        "\"trigger_addr\":40000,\"actions\":[42]}");
+    host_test_nvs_seed(
+        "dly_1",
+        "{\"rule_id\":\"rule-nested-delay\",\"version\":1,"
+        "\"trigger_addr\":40000,"
+        "\"actions\":[{\"type\":\"delay\",\"delay_ms\":1}]}");
+
+    engine_reload();
+    CHECK(host_test_nvs_key_count() == 0);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 0);
+    CHECK(count_publish("alert") == 0);
+}
+
+static void test_clear_all_erases_pending_delay(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-clear", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+    CHECK(host_test_nvs_key_count() == 2);
+
+    CHECK(iot_rule_engine_clear_all() == ESP_OK);
+    CHECK(host_test_nvs_key_count() == 0);
+    host_test_advance_ms(60000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+}
+
 static void test_invalid_delay_is_rejected(void)
 {
     engine_boot();
@@ -1035,6 +1231,14 @@ int main(void)
     test_trigger_device_uses_condition_device();
     test_malformed_device_id_is_rejected();
     test_delay_defers_following_command_once();
+    test_pending_safe_off_survives_reboot();
+    test_recovered_off_retries_until_accepted();
+    test_pending_unsafe_command_not_replayed_after_reboot();
+    test_delayed_persist_failure_is_reported();
+    test_corrupted_delayed_entry_is_dropped();
+    test_recovered_alert_only_chain_is_applied();
+    test_malformed_recovered_actions_are_dropped();
+    test_clear_all_erases_pending_delay();
     test_invalid_delay_is_rejected();
     test_pending_delay_suppresses_retrigger();
     test_disable_cancels_pending_delay();

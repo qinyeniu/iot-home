@@ -120,7 +120,12 @@
 
         <el-divider content-position="left">执行动作（actions）</el-divider>
         <div v-for="(act, ai) in form.actions" :key="ai" class="cond-row">
-          <el-select v-model="act.device" placeholder="目标设备" style="width: 160px">
+          <el-select
+            v-if="act.command !== 'delay'"
+            v-model="act.device"
+            placeholder="目标设备"
+            style="width: 160px"
+          >
             <el-option v-for="d in actuatorDevices" :key="d.id" :label="d.id" :value="d.id" />
           </el-select>
           <el-select v-model="act.command" style="width: 130px">
@@ -130,7 +135,18 @@
             <el-option label="风扇" value="fan" />
             <el-option label="蜂鸣器" value="buzzer" />
             <el-option label="WS2812" value="ws2812" />
+            <el-option label="延时" value="delay" />
           </el-select>
+          <template v-if="act.command === 'delay'">
+            <el-input-number
+              v-model="act.delaySec"
+              :min="1"
+              :max="86400"
+              :step="1"
+              style="width: 140px"
+            />
+            <span class="delay-unit">秒</span>
+          </template>
           <el-select
             v-if="act.command === 'fan'"
             v-model.number="act.fanMode"
@@ -383,6 +399,7 @@ const emptyAction = () => ({
   payload: {},
   fanMode: 1,
   buzzerValue: 1,
+  delaySec: 60,
   wsColor: '#ff0000'
 })
 
@@ -487,6 +504,11 @@ function openDialog(row) {
     form.conditions = conds.length ? conds.map((c) => ({ ...c })) : [emptyCondition()]
     form.actions = (row.actions || []).map((a) => ({
       ...a,
+      command: a.type === 'delay' ? 'delay' : a.command,
+      delaySec:
+        a.type === 'delay'
+          ? Math.max(1, Math.round((a.delay_ms ?? 60000) / 1000))
+          : 60,
       fanMode: a.command === 'fan' ? (a.payload?.mode ?? 1) : 1,
       buzzerValue: a.command === 'buzzer' ? (a.payload?.value ?? 1) : 1,
       wsColor: a.command === 'ws2812' ? ruleActionColor(a) : '#ff0000'

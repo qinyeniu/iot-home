@@ -78,7 +78,21 @@ export function ruleActionColor(action) {
 }
 
 export function buildRuleAction(action) {
-  if (!action?.device || !action?.command) return null
+  if (!action?.command) return null
+
+  if (action.command === 'delay') {
+    const seconds = action.delaySec
+    if (
+      !Number.isInteger(seconds) ||
+      seconds < 1 ||
+      seconds > 86400
+    ) {
+      return null
+    }
+    return { type: 'delay', delay_ms: seconds * 1000 }
+  }
+
+  if (!action?.device) return null
 
   const payload = {}
   if (action.command === 'fan') {
@@ -219,10 +233,14 @@ export function firmwareRuleSize(rule) {
       }))
     },
     actions: actions.map((action) => ({
-      type: action.type || 'command',
-      device: shortRuleNodeId(action.device, gatewayId),
-      command: action.command,
-      payload: action.payload ?? {}
+      ...(action.type === 'delay'
+        ? { type: 'delay', delay_ms: action.delay_ms }
+        : {
+            type: action.type || 'command',
+            device: shortRuleNodeId(action.device, gatewayId),
+            command: action.command,
+            payload: action.payload ?? {}
+          })
     }))
   }
   return new TextEncoder().encode(JSON.stringify(firmwareRule)).length

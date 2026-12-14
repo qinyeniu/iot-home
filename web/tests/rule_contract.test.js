@@ -141,6 +141,30 @@ test('规则动作按命令构造后端 payload', () => {
   )
 })
 
+test('延时动作按秒构造 delay_ms 并拒绝越界值', () => {
+  assert.deepEqual(
+    buildRuleAction({
+      command: 'delay',
+      delaySec: 60
+    }),
+    {
+      type: 'delay',
+      delay_ms: 60000
+    }
+  )
+
+  for (const delaySec of [0, -1, 86401, 1.5, '60', null]) {
+    assert.equal(
+      buildRuleAction({
+        command: 'delay',
+        delaySec
+      }),
+      null,
+      `delaySec=${delaySec}`
+    )
+  }
+})
+
 test('编辑 WS2812 动作时兼容 rgb 与 r/g/b payload', () => {
   assert.equal(
     ruleActionColor({ payload: { rgb: 0x00ff00 } }),

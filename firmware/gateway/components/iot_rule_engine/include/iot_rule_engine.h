@@ -121,6 +121,13 @@ void iot_rule_engine_handle_rule_set(const char *payload);
  */
 void iot_rule_engine_on_telemetry(uint16_t addr);
 
+/**
+ * Execute delayed rule actions whose due time has elapsed.
+ * Must be called periodically from the same task as on_telemetry; this
+ * function never blocks and executes each scheduled action at most once.
+ */
+void iot_rule_engine_tick(void);
+
 /** Delete all cached rules (used by tests / factory reset). */
 esp_err_t iot_rule_engine_clear_all(void);
 

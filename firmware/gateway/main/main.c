@@ -3438,6 +3438,7 @@ static void zb_forward_task(void *arg)
 
         zb_forward_pending();
         rf_power_controller_periodic();
+        iot_rule_engine_tick();
 
         // WS2812 OFF hold: keep GPIO8 low and verify it stays low.
         gpio_set_level(GPIO_NUM_8, 0);

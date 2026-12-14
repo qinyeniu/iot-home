@@ -744,6 +744,265 @@ static void test_malformed_device_id_is_rejected(void)
     CHECK(s_cmd_count == 0);
 }
 
+static void test_delay_defers_following_command_once(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-once", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    CHECK(s_cmd_order_count == 1);
+    CHECK(strcmp(s_cmd_order[0], "on") == 0);
+    CHECK(count_publish("rule_event") == 1);
+
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *deferred = cJSON_GetObjectItem(event, "deferred_actions");
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        const cJSON *delay_result =
+            results != NULL ? cJSON_GetArrayItem(results, 1) : NULL;
+        const cJSON *accepted =
+            delay_result != NULL
+                ? cJSON_GetObjectItem(delay_result, "accepted")
+                : NULL;
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "dispatched") == 0);
+        CHECK(cJSON_IsNumber(deferred) && deferred->valueint == 1);
+        CHECK(cJSON_GetArraySize(results) == 2);
+        CHECK(cJSON_IsTrue(accepted));
+        cJSON_Delete(event);
+    }
+
+    host_test_advance_ms(59999);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+
+    host_test_advance_ms(1);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+    CHECK(s_cmd_order_count == 2);
+    CHECK(strcmp(s_cmd_order[1], "off") == 0);
+    CHECK(count_publish("rule_event") == 2);
+
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+}
+
+static void test_invalid_delay_is_rejected(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-invalid", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"delay\",\"delay_ms\":0},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 0);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        const cJSON *delay_result =
+            results != NULL ? cJSON_GetArrayItem(results, 0) : NULL;
+        const cJSON *accepted =
+            delay_result != NULL
+                ? cJSON_GetObjectItem(delay_result, "accepted")
+                : NULL;
+        const cJSON *error =
+            delay_result != NULL
+                ? cJSON_GetObjectItem(delay_result, "error")
+                : NULL;
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "failed") == 0);
+        CHECK(cJSON_IsFalse(accepted));
+        CHECK(cJSON_IsString(error) &&
+              strcmp(error->valuestring, "invalid_delay") == 0);
+        cJSON_Delete(event);
+    }
+
+    host_test_advance_ms(3600000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 0);
+}
+
+static void test_pending_delay_suppresses_retrigger(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-dedupe", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+
+    host_test_advance_ms(30000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+    CHECK(count_publish("rule_event") == 1);
+
+    host_test_advance_ms(30000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+    CHECK(strcmp(s_cmd_order[1], "off") == 0);
+}
+
+static void test_disable_cancels_pending_delay(void)
+{
+    engine_boot();
+    const char *actions =
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]";
+    send_rule(IOT_RULE_OP_UPSERT, "rule-delay-disable", 1, true,
+              COND_TEMP_GT30, actions);
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+
+    send_rule(IOT_RULE_OP_DISABLE, "rule-delay-disable", 2, false,
+              COND_TEMP_GT30, actions);
+    expect_ack("disabled");
+
+    host_test_advance_ms(60000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+}
+
+static void test_delay_queue_limit_reports_error(void)
+{
+    engine_boot();
+    const char *actions =
+        "[{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]";
+    for (int i = 0; i < 5; ++i) {
+        char rule_id[24];
+        snprintf(rule_id, sizeof(rule_id), "rule-queue-%d", i);
+        send_rule(IOT_RULE_OP_UPSERT, rule_id, 1, true, COND_TEMP_GT30,
+                  actions);
+    }
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(count_publish("rule_event") == 5);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *rule_id = cJSON_GetObjectItem(event, "rule_id");
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        const cJSON *delay_result =
+            results != NULL ? cJSON_GetArrayItem(results, 0) : NULL;
+        const cJSON *accepted =
+            delay_result != NULL
+                ? cJSON_GetObjectItem(delay_result, "accepted")
+                : NULL;
+        const cJSON *error =
+            delay_result != NULL
+                ? cJSON_GetObjectItem(delay_result, "error")
+                : NULL;
+        CHECK(cJSON_IsString(rule_id) &&
+              strcmp(rule_id->valuestring, "rule-queue-4") == 0);
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "failed") == 0);
+        CHECK(cJSON_IsFalse(accepted));
+        CHECK(cJSON_IsString(error) &&
+              strcmp(error->valuestring, "queue_full") == 0);
+        cJSON_Delete(event);
+    }
+
+    host_test_advance_ms(60000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 4);
+
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 4);
+}
+
+static void test_delayed_command_rejection_is_reported(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-reject", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":1000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+
+    s_cmd_result = false;
+    host_test_advance_ms(1000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *results = cJSON_GetObjectItem(event, "results");
+        const cJSON *result =
+            results != NULL ? cJSON_GetArrayItem(results, 0) : NULL;
+        const cJSON *accepted =
+            result != NULL ? cJSON_GetObjectItem(result, "accepted") : NULL;
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "failed") == 0);
+        CHECK(cJSON_IsFalse(accepted));
+        cJSON_Delete(event);
+    }
+}
+
+static void test_delay_as_last_action_is_noop(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-last", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":1000}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+
+    CHECK(s_cmd_count == 1);
+    CHECK(strcmp(s_cmd_order[0], "on") == 0);
+    cJSON *event = publish_json("rule_event");
+    CHECK(event != NULL);
+    if (event != NULL) {
+        const cJSON *status = cJSON_GetObjectItem(event, "status");
+        const cJSON *deferred = cJSON_GetObjectItem(event, "deferred_actions");
+        CHECK(cJSON_IsString(status) &&
+              strcmp(status->valuestring, "dispatched") == 0);
+        CHECK(deferred == NULL);
+        cJSON_Delete(event);
+    }
+
+    host_test_advance_ms(1000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 1);
+}
+
 int main(void)
 {
     test_init_requires_callbacks();
@@ -773,6 +1032,13 @@ int main(void)
     test_full_device_id_is_accepted();
     test_trigger_device_uses_condition_device();
     test_malformed_device_id_is_rejected();
+    test_delay_defers_following_command_once();
+    test_invalid_delay_is_rejected();
+    test_pending_delay_suppresses_retrigger();
+    test_disable_cancels_pending_delay();
+    test_delay_queue_limit_reports_error();
+    test_delayed_command_rejection_is_reported();
+    test_delay_as_last_action_is_noop();
 
     if (s_failures != 0) {
         printf("%d checks failed\n", s_failures);

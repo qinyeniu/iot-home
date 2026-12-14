@@ -10,12 +10,13 @@ from datetime import datetime
 from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import Device, Rule
 from app.models.session import get_session
+from app.services.actuator_capabilities import actuator_for_command
 from app.services.capabilities import get_capabilities
 from app.services.mqtt import mqtt_service
 from app.services.rule_dispatch import (
@@ -70,7 +71,7 @@ class RuleAction(BaseModel):
     device: Optional[str] = None
     command: Optional[str] = None
     payload: dict[str, Any] = Field(default_factory=dict)
-    delay_ms: Optional[int] = None
+    delay_ms: Optional[StrictInt] = None
 
 
 class RuleConditions(BaseModel):
@@ -248,6 +249,20 @@ async def _validate_rule_actions(
                 status_code=422,
                 detail=f"动作 {index} 类型不支持: {action_type}",
             )
+        if action_type == "delay":
+            delay_ms = action.get("delay_ms")
+            if (
+                isinstance(delay_ms, bool)
+                or not isinstance(delay_ms, int)
+                or not 1 <= delay_ms <= 86400000
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"动作 {index} delay_ms 必须是 1-86400000 的整数"
+                    ),
+                )
+            continue
         if action_type != "command":
             continue
 
@@ -316,6 +331,22 @@ async def _validate_rule_actions(
                     status_code=422,
                     detail=(
                         f"动作 {index} 目标设备不具备开关能力: "
+                        f"{device_id}"
+                    ),
+                )
+        actuator = actuator_for_command(command)
+        if actuator is not None and actuator != "relay":
+            capabilities = await get_capabilities(session, device_id)
+            supported = (
+                capabilities.get("actuators", {})
+                .get(actuator, {})
+                .get("supported")
+            )
+            if not supported:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"动作 {index} 目标设备不具备 {actuator} 能力: "
                         f"{device_id}"
                     ),
                 )

@@ -50,6 +50,19 @@ FIRMWARE_RULE_FIELDS = (
 )
 
 
+def _strip_none(value: Any) -> Any:
+    """递归删除 None 字段，避免固件 512 B 缓冲区被无效字段占用。"""
+    if isinstance(value, dict):
+        return {
+            key: _strip_none(item)
+            for key, item in value.items()
+            if item is not None
+        }
+    if isinstance(value, list):
+        return [_strip_none(item) for item in value]
+    return value
+
+
 def _firmware_rule(rule: dict[str, Any]) -> dict[str, Any]:
     """从完整规则对象提取固件所需字段，确保 JSON 长度在固件缓冲区上限内。"""
     firmware_rule = {k: rule[k] for k in FIRMWARE_RULE_FIELDS if k in rule}
@@ -60,7 +73,7 @@ def _firmware_rule(rule: dict[str, Any]) -> dict[str, Any]:
     except RuleSchemaError:
         # 历史规则可能带旧字段；保留原样交给网关按自身能力处理。
         pass
-    return firmware_rule
+    return _strip_none(firmware_rule)
 
 
 def _firmware_rule_json(rule: dict[str, Any]) -> bytes:

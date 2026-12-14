@@ -83,6 +83,54 @@ class BuildRuleSetPayloadTests(unittest.TestCase):
         self.assertEqual(condition["metric"], "temperature")
         self.assertEqual(condition["operator"], "gt")
 
+    def test_null_fields_are_stripped_for_delay_chain(self):
+        rule = _rule()
+        rule["rule_id"] = "gw-001-rule-0006"
+        rule["target"] = "gw-001"
+        rule["priority"] = 10
+        rule["conditions"]["all"][0].update(
+            {
+                "start": None,
+                "end": None,
+                "timezone": None,
+                "duration_sec": None,
+            }
+        )
+        rule["actions"] = [
+            {
+                "type": "command",
+                "device": "zb-9f70",
+                "command": "on",
+                "payload": {},
+                "delay_ms": None,
+            },
+            {
+                "type": "delay",
+                "device": None,
+                "command": None,
+                "payload": {},
+                "delay_ms": 60000,
+            },
+            {
+                "type": "command",
+                "device": "zb-9f70",
+                "command": "off",
+                "payload": {},
+                "delay_ms": None,
+            },
+        ]
+        self.assertGreater(_firmware_json_len(rule), FIRMWARE_MAX_JSON_LEN)
+
+        payload = json.loads(build_rule_set_payload("upsert", rule))
+        sent = payload["data"]["rule"]
+        serialized = json.dumps(
+            sent, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+
+        self.assertLessEqual(len(serialized), FIRMWARE_MAX_JSON_LEN)
+        self.assertNotIn("null", serialized.decode("utf-8"))
+        self.assertEqual(sent["actions"][1]["delay_ms"], 60000)
+
     def test_historical_invalid_conditions_are_passed_through(self):
         rule = _rule()
         rule["conditions"] = {"all": []}

@@ -9,7 +9,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
-from app.models.database import Base, Device, Metric
+from app.models.database import Base, Command, Device, Metric
 from app.models.session import get_session
 from app.routers.rules import router as rules_router
 import app.routers.rules as rules_module
@@ -108,6 +108,18 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         }
         payload.update(overrides)
         return payload
+
+    async def _accept_command(self, device_id: str, command: str):
+        async with self.factory() as session:
+            session.add(
+                Command(
+                    device_id=device_id,
+                    command=command,
+                    status="acknowledged",
+                    accepted_at=datetime.now(),
+                )
+            )
+            await session.commit()
 
     async def test_create_rule(self):
         resp = await self.client.post("/api/rules", json=self._rule_payload())
@@ -389,6 +401,7 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         rules_module.publish_rule_set.assert_not_awaited()
 
     async def test_create_rule_normalizes_full_device_ids(self):
+        await self._accept_command("gw-001-zb-9f70", "buzzer")
         payload = self._rule_payload(
             conditions={
                 "all": [
@@ -417,6 +430,7 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["actions"][0]["device"], "zb-9f70")
 
     async def test_update_rule_normalizes_full_device_ids(self):
+        await self._accept_command("gw-001-zb-9f70", "buzzer")
         created = await self.client.post("/api/rules", json=self._rule_payload())
         self.assertEqual(created.status_code, 201, created.text)
         resp = await self.client.put(
@@ -455,6 +469,49 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(resp.status_code, 422, resp.text)
 
+    async def test_create_rule_accepts_delay_action_in_range(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "on",
+                        "payload": {},
+                    },
+                    {"type": "delay", "delay_ms": 60000},
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "off",
+                        "payload": {},
+                    },
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+
+    async def test_create_rule_rejects_invalid_delay_ms(self):
+        for bad_delay in (0, -1, 86400001, 1.5, "60000", True):
+            with self.subTest(delay_ms=bad_delay):
+                resp = await self.client.post(
+                    "/api/rules",
+                    json=self._rule_payload(
+                        actions=[
+                            {"type": "delay", "delay_ms": bad_delay},
+                            {
+                                "type": "command",
+                                "device": "zb-2b6a",
+                                "command": "off",
+                                "payload": {},
+                            },
+                        ]
+                    ),
+                )
+                self.assertEqual(resp.status_code, 422, resp.text)
+                self.assertIn("delay_ms", resp.text)
+
     async def test_create_rule_accepts_alert_action(self):
         resp = await self.client.post(
             "/api/rules",
@@ -485,6 +542,58 @@ class RulesApiTests(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertEqual(resp.status_code, 201, resp.text)
+
+    async def test_create_rule_rejects_fan_without_capability_evidence(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "fan",
+                        "payload": {"mode": 1},
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("fan", resp.text)
+
+    async def test_create_rule_accepts_fan_with_capability_evidence(self):
+        await self._accept_command("gw-001-zb-2b6a", "fan")
+
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "fan",
+                        "payload": {"mode": 1},
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 201, resp.text)
+
+    async def test_create_rule_rejects_ws2812_without_capability(self):
+        resp = await self.client.post(
+            "/api/rules",
+            json=self._rule_payload(
+                actions=[
+                    {
+                        "type": "command",
+                        "device": "zb-2b6a",
+                        "command": "ws2812",
+                        "payload": {"rgb": 0xFF0000},
+                    }
+                ]
+            ),
+        )
+        self.assertEqual(resp.status_code, 422, resp.text)
+        self.assertIn("ws2812", resp.text)
 
     async def test_create_rule_rejects_invalid_nodeb_payload(self):
         resp = await self.client.post(

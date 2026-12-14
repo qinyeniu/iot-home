@@ -54,11 +54,22 @@
   `status=disabled` 误设为 `enabled=true`，导致规则 0006 反复
   回到启用。现按 `active/disabled/deleted/error/conflict/未知`
   分派，新增 5 个用例；远端以单文件热修复 + 仅重启
-  `iot-backend` 上线，Mosquitto 未动。热修复尚未进入 git，
+  `iot-backend` 上线，Mosquitto 未动。本地已提交 `0b0a974`，
   下次正式部署前必须纳入目标分支。
 - 长测影响：后端重启约 5 秒，网关无 MQTT 断连/重启，双端
   串口日志连续；长测不重启，分析时排除
   `11:39:33–11:39:38` 后端窗口。
+- 2026-12-14 11:47 远端规则契约热修复：上传
+  `rule_dispatch.py`、`rules.py`、`capabilities.py`、
+  `actuator_capabilities.py`，备份 `.bak.20261214-114732`；
+  只重启 `iot-backend`，Mosquitto 保持运行。11:47:39 health
+  healthy、MQTT connected；11:47:57 规则 0006 写入 **v11**
+  `on -> delay 60000 -> off -> alert`，`enabled=false`。网关
+  `op=upsert v11 stored`，后端回执 `status=disabled`，API
+  仍 `enabled=false`；未出现 `rule action` / `CMD fwd`。
+- 本地提交：`515413e` 后端契约、`4fc80a9` 前端延时、
+  `39bdda3` 固件延时链持久化。远端仍是热修复文件，正式部署
+  前必须让目标分支包含这些提交，避免被 reset 覆盖。
 - 2026-12-14 回归：后端全量 **295 passed / 3 skipped / 74 subtests**；
   网关 `idf.py build` PASS，app `0x16a380`，分区余量 60%。
 - 2026-12-14 11:23:56 启动 24 小时双串口长测（COM5 节点 A /

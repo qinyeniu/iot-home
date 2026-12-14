@@ -1,9 +1,24 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-12-13（Asia/Shanghai）
-事实来源：`docs/HANDOFF_2026-12-13.md`、`docs/HANDOFF/_2026-12-13.md`
+更新时间：2026-12-14（Asia/Shanghai）
+事实来源：`docs/HANDOFF_2026-12-14.md`、`docs/HANDOFF/_2026-12-14.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
+
+## 2026-12-14 增补（优先于下文）
+
+- 当前 8 dBm、`formed2`、新短地址配置完成 8 小时长测：
+  覆盖 28724.2/28800 s，0 黑障、0 重启、0 rejoin failure、
+  I2C/队列/items 失败 0，RF 85/85 `ESP_OK`；仅 APS fail +3。
+  分析器 DEGRADED，按计划“≥99% + 无复位/黑障”门槛计 PASS
+  （带 APS 抖动备注）。证据
+  `backups/long-test-20261214-8h/analysis.json`。
+- 启动时发现规则 `gw-001-rule-0006` 每 30 秒触发继电器，
+  已将规则禁用为 v6 并关断节点 B 到 `on_off=0`；当前仍 disabled。
+  恢复前需补“雷达触发后自动关闭/超时”安全闭环。
+- 显式执行器能力模型已加入 `capabilities.actuators`；定向
+  **13 passed**、后端全量 **284 passed / 3 skipped**，两模块行覆盖
+  **100%**。下一步把能力模型接入 fan/buzzer/servo/ws2812 动作门禁。
 
 ## 2026-12-13 增补（优先于下文）
 

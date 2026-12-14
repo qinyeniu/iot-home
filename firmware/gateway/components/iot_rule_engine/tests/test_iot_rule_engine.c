@@ -767,6 +767,7 @@ static void test_delay_defers_following_command_once(void)
     if (event != NULL) {
         const cJSON *status = cJSON_GetObjectItem(event, "status");
         const cJSON *deferred = cJSON_GetObjectItem(event, "deferred_actions");
+        const cJSON *actions = cJSON_GetObjectItem(event, "actions");
         const cJSON *results = cJSON_GetObjectItem(event, "results");
         const cJSON *delay_result =
             results != NULL ? cJSON_GetArrayItem(results, 1) : NULL;
@@ -777,6 +778,7 @@ static void test_delay_defers_following_command_once(void)
         CHECK(cJSON_IsString(status) &&
               strcmp(status->valuestring, "dispatched") == 0);
         CHECK(cJSON_IsNumber(deferred) && deferred->valueint == 1);
+        CHECK(cJSON_GetArraySize(actions) == 2);
         CHECK(cJSON_GetArraySize(results) == 2);
         CHECK(cJSON_IsTrue(accepted));
         cJSON_Delete(event);

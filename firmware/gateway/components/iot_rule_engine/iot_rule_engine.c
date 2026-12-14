@@ -649,6 +649,23 @@ static bool rule_schedule_following_actions(const iot_rule_entry_t *rule,
     return false;
 }
 
+static cJSON *rule_copy_actions_prefix(const cJSON *actions, int count)
+{
+    cJSON *copy = cJSON_CreateArray();
+    if (copy == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < count; ++i) {
+        cJSON *item = cJSON_Duplicate(cJSON_GetArrayItem(actions, i), 1);
+        if (item == NULL) {
+            cJSON_Delete(copy);
+            return NULL;
+        }
+        cJSON_AddItemToArray(copy, item);
+    }
+    return copy;
+}
+
 static void rule_publish_alert(const char *rule_id, const char *device,
                                const char *level, const char *message)
 {
@@ -859,7 +876,8 @@ static void rule_execute_actions(const iot_rule_entry_t *rule,
             }
         }
 
-        cJSON *actions_copy = cJSON_Duplicate(actions, 1);
+        cJSON *actions_copy =
+            rule_copy_actions_prefix(actions, considered_count);
         if (actions_copy != NULL) {
             cJSON_AddItemToObject(root, "actions", actions_copy);
         }

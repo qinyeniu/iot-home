@@ -312,9 +312,28 @@ def analyze_log(
     mac_window_s: float = 60.0,
     rf_failure_run_threshold: int = 5,
     uptime_jitter_ms: int = 1000,
+    baseline_reset: bool = False,
+    baseline_reset_scan_lines: int = 50,
 ) -> dict[str, Any]:
     """流式分析单份 ESP 串口日志。"""
     total_lines = 0
+    baseline_skip_line = 0
+    if baseline_reset:
+        with Path(path).open("r", encoding="utf-8", errors="ignore") as probe:
+            for probe_line_no, raw_line in enumerate(probe, 1):
+                if probe_line_no > baseline_reset_scan_lines:
+                    break
+                probe_line = ANSI_RE.sub("", raw_line).rstrip("\r\n")
+                probe_match = ESP_RE.match(probe_line)
+                probe_body = (
+                    probe_match.group("text") if probe_match else probe_line
+                )
+                if any(
+                    pattern.search(probe_body)
+                    for pattern in RESTART_PATTERNS
+                ):
+                    baseline_skip_line = probe_line_no
+                    break
     esp_lines = 0
     first_uptime_ms: int | None = None
     last_uptime_ms: int | None = None
@@ -376,6 +395,14 @@ def analyze_log(
             total_lines += 1
             line_no = total_lines
             line = ANSI_RE.sub("", raw_line).rstrip("\r\n")
+            if line_no <= baseline_skip_line:
+                if line_no == baseline_skip_line:
+                    initial_boot_count += 1
+                    add_sample(
+                        initial_boot_markers,
+                        _event(line_no, None, line),
+                    )
+                continue
 
             match = ESP_RE.match(line)
             if match:
@@ -840,6 +867,7 @@ def analyze_pair(
     rf_failure_run_threshold: int = 5,
     uptime_jitter_ms: int = 1000,
     coverage_tolerance_s: float = 0.0,
+    baseline_reset: bool = False,
 ) -> dict[str, Any]:
     """分析双日志并给出汇总判定。"""
     node = analyze_log(
@@ -849,6 +877,7 @@ def analyze_pair(
         mac_storm_threshold=mac_storm_threshold,
         rf_failure_run_threshold=rf_failure_run_threshold,
         uptime_jitter_ms=uptime_jitter_ms,
+        baseline_reset=baseline_reset,
     )
     gateway = analyze_log(
         gateway_log,
@@ -857,6 +886,7 @@ def analyze_pair(
         mac_storm_threshold=mac_storm_threshold,
         rf_failure_run_threshold=rf_failure_run_threshold,
         uptime_jitter_ms=uptime_jitter_ms,
+        baseline_reset=baseline_reset,
     )
 
     first_stats = node.get("first_report_stats") or {}
@@ -1307,6 +1337,11 @@ def parse_args() -> argparse.Namespace:
         default=0.0,
         help="覆盖时长的采样量化容忍秒数，默认 0",
     )
+    parser.add_argument(
+        "--baseline-reset",
+        action="store_true",
+        help="忽略日志前 50 行内首次启动复位，作为测试启动基线",
+    )
     parser.add_argument("--json", type=Path, help="写入 JSON 结果")
     parser.add_argument("--markdown", type=Path, help="写入 Markdown 报告")
     return parser.parse_args()
@@ -1329,6 +1364,7 @@ def main() -> int:
         rf_failure_run_threshold=args.rf_failure_run_threshold,
         uptime_jitter_ms=args.uptime_jitter_ms,
         coverage_tolerance_s=args.coverage_tolerance,
+        baseline_reset=args.baseline_reset,
     )
 
     markdown = format_markdown(result)

@@ -794,3 +794,36 @@ def test_timed_storm_uses_half_open_window_boundary():
     assert storm.total == 2
     assert storm.max_events_in_window == 1
     assert storm.significant_burst_count == 0
+
+
+def test_baseline_reset_ignores_initial_boot_sequence(tmp_path):
+    node_log = tmp_path / "node.txt"
+    gateway_log = tmp_path / "gateway.txt"
+    write_log(node_log, [node_stats(1000, 10), node_stats(70000, 70)])
+    write_log(
+        gateway_log,
+        [
+            gateway_line(82497, False) + "_ESP-ROM:esp32c6-20220919",
+            "Build:Sep 19 2022",
+            "rst:0x15 (USB_UART_HPSYS),boot:0x6b (SPI_FAST_FLASH_BOOT)",
+            "I (23) boot: ESP-IDF v5.5.4-dirty 2nd stage bootloader",
+            gateway_line(1000, False),
+            gateway_line(70000, True),
+        ],
+    )
+
+    strict = analyze_long_test.analyze_pair(
+        node_log, gateway_log, target_duration_s=60
+    )
+    assert strict["gateway"]["restart_event_count"] == 2
+    assert strict["verdict"] == "FAIL"
+
+    baseline = analyze_long_test.analyze_pair(
+        node_log,
+        gateway_log,
+        target_duration_s=60,
+        baseline_reset=True,
+    )
+    assert baseline["gateway"]["restart_event_count"] == 0
+    assert baseline["gateway"]["initial_boot_marker_count"] == 1
+    assert baseline["verdict"] == "PASS"

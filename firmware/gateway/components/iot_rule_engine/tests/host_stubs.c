@@ -22,6 +22,7 @@ static host_nvs_entry_t s_nvs[HOST_NVS_MAX_KEYS];
 static uint32_t s_now_ms;
 static uint32_t s_random_state = 1;
 static int s_fail_erase_times;
+static int s_fail_erase_after = -1;
 
 void host_test_reset(void)
 {
@@ -29,6 +30,7 @@ void host_test_reset(void)
     s_now_ms = 0;
     s_random_state = 1;
     s_fail_erase_times = 0;
+    s_fail_erase_after = -1;
 }
 
 void host_test_set_now_ms(uint32_t now_ms)
@@ -66,6 +68,11 @@ int host_test_nvs_key_count(void)
 void host_test_nvs_fail_erase(int times)
 {
     s_fail_erase_times = times;
+}
+
+void host_test_nvs_fail_erase_after(int successes)
+{
+    s_fail_erase_after = successes;
 }
 
 size_t strlcpy(char *dst, const char *src, size_t size)
@@ -231,6 +238,13 @@ esp_err_t nvs_erase_key(nvs_handle_t handle, const char *key)
             --s_fail_erase_times;
         }
         return ESP_FAIL;
+    }
+    if (s_fail_erase_after >= 0) {
+        if (s_fail_erase_after == 0) {
+            s_fail_erase_after = -1;
+            return ESP_FAIL;
+        }
+        --s_fail_erase_after;
     }
     host_nvs_entry_t *entry = find_key(key);
     if (entry == NULL) {

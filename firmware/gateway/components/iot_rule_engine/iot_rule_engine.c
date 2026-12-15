@@ -33,6 +33,8 @@
 #define IOT_RULE_NVS_KEY_MAX_LEN  8
 #define IOT_RULE_DELAYED_NVS_KEY_PREFIX "dly_"
 #define IOT_RULE_DELAYED_NVS_KEY_MAX_LEN 8
+#define IOT_RULE_LATCH_NVS_KEY_PREFIX "arm_"
+#define IOT_RULE_LATCH_NVS_KEY_MAX_LEN 8
 
 /* Cooldown between identical rule firings (ms). */
 #define IOT_RULE_COOLDOWN_MS      30000
@@ -85,6 +87,12 @@ static void rule_nvs_key(uint8_t index, char *out, size_t size)
     snprintf(out, size, "%s%u", IOT_RULE_NVS_KEY_PREFIX, (unsigned)index);
 }
 
+static void rule_latch_nvs_key(uint8_t index, char *out, size_t size)
+{
+    snprintf(out, size, "%s%u", IOT_RULE_LATCH_NVS_KEY_PREFIX,
+             (unsigned)index);
+}
+
 static esp_err_t rule_nvs_save(const iot_rule_entry_t *rule, uint8_t index)
 {
     nvs_handle_t handle;
@@ -98,6 +106,17 @@ static esp_err_t rule_nvs_save(const iot_rule_entry_t *rule, uint8_t index)
         err = nvs_set_str(handle, key, rule->json);
     } else {
         err = nvs_erase_key(handle, key);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
+    }
+    if (err == ESP_OK) {
+        char latch_key[IOT_RULE_LATCH_NVS_KEY_MAX_LEN];
+        rule_latch_nvs_key(index, latch_key, sizeof(latch_key));
+        err = nvs_erase_key(handle, latch_key);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
     }
     if (err == ESP_OK) {
         err = nvs_commit(handle);
@@ -125,6 +144,75 @@ static void rule_nvs_load_all(void)
         }
     }
     nvs_close(handle);
+}
+
+static esp_err_t rule_latch_nvs_save(uint8_t index, bool latched)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READWRITE,
+                             &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+    char key[IOT_RULE_LATCH_NVS_KEY_MAX_LEN];
+    rule_latch_nvs_key(index, key, sizeof(key));
+    if (latched) {
+        err = nvs_set_str(handle, key, "1");
+    } else {
+        err = nvs_erase_key(handle, key);
+        if (err == ESP_ERR_NVS_NOT_FOUND) {
+            err = ESP_OK;
+        }
+    }
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+static void rule_latch_nvs_load_all(void)
+{
+    nvs_handle_t handle;
+    if (nvs_open(IOT_RULE_NVS_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) {
+        return;
+    }
+    bool dirty = false;
+    for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
+        char key[IOT_RULE_LATCH_NVS_KEY_MAX_LEN];
+        rule_latch_nvs_key(i, key, sizeof(key));
+        size_t len = 0;
+        if (nvs_get_str(handle, key, NULL, &len) != ESP_OK) {
+            continue;
+        }
+        char value[2];
+        size_t value_len = sizeof(value);
+        const bool valid =
+            s_rules[i].used && len == 2 &&
+            nvs_get_str(handle, key, value, &value_len) == ESP_OK &&
+            value_len == 2 && value[0] == '1' && value[1] == '\0';
+        if (!valid) {
+            (void)nvs_erase_key(handle, key);
+            dirty = true;
+            continue;
+        }
+        s_rules[i].wait_for_clear = true;
+    }
+    if (dirty) {
+        (void)nvs_commit(handle);
+    }
+    nvs_close(handle);
+}
+
+static void rule_latch_set(iot_rule_entry_t *rule, uint8_t index,
+                           bool latched)
+{
+    rule->wait_for_clear = latched;
+    esp_err_t err = rule_latch_nvs_save(index, latched);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "rule re-arm latch save failed: slot %u latched=%d (%s)",
+                 (unsigned)index, (int)latched, esp_err_to_name(err));
+    }
 }
 
 static bool rule_action_is_safe_after_reboot(const cJSON *action)
@@ -333,6 +421,19 @@ static esp_err_t rule_nvs_erase_id(const char *rule_id, uint8_t *erased)
         err = nvs_erase_key(handle, key);
         if (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) {
             ++count;
+            char latch_key[IOT_RULE_LATCH_NVS_KEY_MAX_LEN];
+            rule_latch_nvs_key(i, latch_key, sizeof(latch_key));
+            err = nvs_erase_key(handle, latch_key);
+            if (err == ESP_ERR_NVS_NOT_FOUND) {
+                err = ESP_OK;
+            }
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "rule latch NVS erase failed (%s): %s",
+                         latch_key, esp_err_to_name(err));
+                if (first_err == ESP_OK) {
+                    first_err = err;
+                }
+            }
         } else {
             ESP_LOGW(TAG, "rule NVS erase failed (%s): %s",
                      key, esp_err_to_name(err));
@@ -367,6 +468,15 @@ static void rule_cache_dedupe(void)
             }
             if (s_rules[i].version > s_rules[j].version) {
                 s_rules[j] = s_rules[i];
+            } else if (s_rules[i].wait_for_clear) {
+                s_rules[j].wait_for_clear = true;
+            }
+            esp_err_t latch_err =
+                rule_latch_nvs_save(j, s_rules[j].wait_for_clear);
+            if (latch_err != ESP_OK) {
+                ESP_LOGW(TAG,
+                         "duplicate rule latch save failed: slot %u (%s)",
+                         (unsigned)j, esp_err_to_name(latch_err));
             }
             s_rules[i].used = false;
             esp_err_t err = rule_nvs_save(&s_rules[i], i);
@@ -1224,6 +1334,7 @@ esp_err_t iot_rule_engine_init(const iot_rule_engine_callbacks_t *callbacks)
                  (int)s_rules[i].enabled);
     }
 
+    rule_latch_nvs_load_all();
     rule_cache_dedupe();
     rule_delayed_nvs_load_all();
     s_ready = true;
@@ -1435,7 +1546,7 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
                        rule_eval_conditions(conditions, &trigger_condition);
         if (rule->wait_for_clear) {
             if (!matched) {
-                rule->wait_for_clear = false;
+                rule_latch_set(rule, order[slot], false);
             }
             cJSON_Delete(rule_obj);
             continue;
@@ -1453,7 +1564,7 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
                 const bool executed = rule_execute_actions(
                     rule, addr, actions, trigger_condition, now_ms);
                 if (has_delay && executed) {
-                    rule->wait_for_clear = true;
+                    rule_latch_set(rule, order[slot], true);
                 }
             }
         }

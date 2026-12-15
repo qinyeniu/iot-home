@@ -24,8 +24,8 @@
 - 规则 0006 仍为 v11 `enabled=false`；节点 B 持续 `on_off=0`；
   后端容器健康。原始报告保留为 `analysis.no-baseline.*`，
   修正报告为 `analysis.json` / `analysis.md`。
-- 待用户确认：接受 DEGRADED（带外部 Wi-Fi 备注），还是另择稳定
-  网络重跑 24 h。
+- 用户已确认接受本轮 **DEGRADED** 作为 24 小时长测验收结果（单次
+  外部 Wi-Fi 黑障 356 s，略超 300 s 阈值但影响可接受），按通过收口。
 
 ## 2026-12-14 增补（优先于下文）
 

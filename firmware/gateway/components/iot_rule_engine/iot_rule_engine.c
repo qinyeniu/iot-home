@@ -56,6 +56,8 @@ typedef struct {
     /* Cooldown tracking. */
     bool last_fired_valid;
     uint32_t last_fired_ms;
+    /* Delayed chains fire once per condition episode. */
+    bool wait_for_clear;
 } iot_rule_entry_t;
 
 typedef struct {
@@ -660,6 +662,23 @@ static bool rule_eval_conditions(const cJSON *conditions,
             }
         }
         return false;
+    }
+    return false;
+}
+
+static bool rule_actions_have_delay(const cJSON *actions)
+{
+    if (!cJSON_IsArray(actions)) {
+        return false;
+    }
+    const int count = cJSON_GetArraySize(actions);
+    for (int i = 0; i < count; ++i) {
+        const cJSON *action = cJSON_GetArrayItem(actions, i);
+        const cJSON *type = cJSON_GetObjectItem(action, "type");
+        if (cJSON_IsString(type) &&
+            strcmp(type->valuestring, "delay") == 0) {
+            return true;
+        }
     }
     return false;
 }
@@ -1410,9 +1429,17 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
         }
         const cJSON *conditions =
             cJSON_GetObjectItem(rule_obj, "conditions");
+        const cJSON *actions = cJSON_GetObjectItem(rule_obj, "actions");
         const cJSON *trigger_condition = NULL;
         bool matched = cJSON_IsObject(conditions) &&
                        rule_eval_conditions(conditions, &trigger_condition);
+        if (rule->wait_for_clear) {
+            if (!matched) {
+                rule->wait_for_clear = false;
+            }
+            cJSON_Delete(rule_obj);
+            continue;
+        }
         if (matched) {
             if (rule->last_fired_valid &&
                 now_ms - rule->last_fired_ms < IOT_RULE_COOLDOWN_MS) {
@@ -1421,11 +1448,13 @@ void iot_rule_engine_on_telemetry(uint16_t addr)
             }
             rule->last_fired_ms = now_ms;
             rule->last_fired_valid = true;
-            const cJSON *actions =
-                cJSON_GetObjectItem(rule_obj, "actions");
             if (cJSON_IsArray(actions)) {
-                rule_execute_actions(rule, addr, actions,
-                                     trigger_condition, now_ms);
+                const bool has_delay = rule_actions_have_delay(actions);
+                const bool executed = rule_execute_actions(
+                    rule, addr, actions, trigger_condition, now_ms);
+                if (has_delay && executed) {
+                    rule->wait_for_clear = true;
+                }
             }
         }
         cJSON_Delete(rule_obj);

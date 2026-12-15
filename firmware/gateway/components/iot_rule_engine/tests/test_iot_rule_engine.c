@@ -1060,6 +1060,58 @@ static void test_pending_delay_suppresses_retrigger(void)
     CHECK(strcmp(s_cmd_order[1], "off") == 0);
 }
 
+static void test_delayed_rule_requires_clear_before_retrigger(void)
+{
+    engine_boot();
+    send_rule(
+        IOT_RULE_OP_UPSERT, "rule-delay-rearm", 1, true, COND_TEMP_GT30,
+        "[{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"on\"},"
+        "{\"type\":\"delay\",\"delay_ms\":60000},"
+        "{\"type\":\"command\",\"device\":\"zb-9f70\",\"command\":\"off\"}]");
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+    CHECK(strcmp(s_cmd_order[0], "on") == 0);
+
+    host_test_advance_ms(60000);
+    iot_rule_engine_tick();
+    CHECK(s_cmd_count == 2);
+    CHECK(strcmp(s_cmd_order[1], "off") == 0);
+
+    /* Condition still true: delayed rule must stay latched. */
+    host_test_advance_ms(3600000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 2);
+
+    /* Condition clears: re-arm, but do not fire in the same cycle. */
+    set_temperature(0x941c, 25.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 2);
+
+    set_temperature(0x941c, 35.0f);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 3);
+    CHECK(strcmp(s_cmd_order[2], "on") == 0);
+}
+
+static void test_non_delayed_rule_still_refires(void)
+{
+    engine_boot();
+    send_rule(IOT_RULE_OP_UPSERT, "rule-level", 1, true, COND_TEMP_GT30,
+              ACT_ON_ZB9F70);
+
+    set_temperature(0x941c, 35.0f);
+    host_test_set_now_ms(1000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 1);
+
+    host_test_advance_ms(30000);
+    iot_rule_engine_on_telemetry(0x941c);
+    CHECK(s_cmd_count == 2);
+}
+
 static void test_disable_cancels_pending_delay(void)
 {
     engine_boot();
@@ -1241,6 +1293,8 @@ int main(void)
     test_clear_all_erases_pending_delay();
     test_invalid_delay_is_rejected();
     test_pending_delay_suppresses_retrigger();
+    test_delayed_rule_requires_clear_before_retrigger();
+    test_non_delayed_rule_still_refires();
     test_disable_cancels_pending_delay();
     test_delay_queue_limit_reports_error();
     test_delayed_command_rejection_is_reported();

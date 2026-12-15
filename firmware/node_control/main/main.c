@@ -286,6 +286,14 @@ static esp_err_t apply_relay_locked(bool on)
     return err;
 }
 
+static void sync_relay_last_accepted_locked(void)
+{
+    iot_relay_state_t state;
+    if (iot_relay_get_state(s_relay, &state) == ESP_OK && state.accepted_on) {
+        s_relay_last_accepted_on = state.commanded_on;
+    }
+}
+
 static esp_err_t apply_command(const iot_node_command_t *command)
 {
     if (command == NULL) {
@@ -419,6 +427,7 @@ static void actuator_tick_task(void *arg)
     (void)arg;
     esp_task_wdt_add(NULL);
     uint32_t error_log_count = 0U;
+    uint32_t relay_auto_off_logged = 0U;
 
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(ACTUATOR_TICK_PERIOD_MS));
@@ -426,14 +435,29 @@ static void actuator_tick_task(void *arg)
         if (!actuator_lock(pdMS_TO_TICKS(ACTUATOR_LOCK_TIMEOUT_MS))) {
             continue;
         }
+        esp_err_t relay_err = iot_relay_tick(s_relay);
+        sync_relay_last_accepted_locked();
+        iot_relay_state_t relay_state;
+        if (iot_relay_get_state(s_relay, &relay_state) == ESP_OK &&
+            relay_state.auto_off_count != relay_auto_off_logged) {
+            relay_auto_off_logged = relay_state.auto_off_count;
+            ESP_LOGI(TAG,
+                     "RELAY auto-off count=%lu max_on_ms=%lu remaining_ms=%lu",
+                     (unsigned long)relay_state.auto_off_count,
+                     (unsigned long)relay_state.max_on_ms,
+                     (unsigned long)relay_state.remaining_ms);
+        }
         esp_err_t buzzer_err = iot_buzzer_tick(s_buzzer);
         esp_err_t fan_err = iot_fan_tick(s_fan);
         actuator_unlock();
 
-        if (buzzer_err != ESP_OK || fan_err != ESP_OK) {
+        if (relay_err != ESP_OK || buzzer_err != ESP_OK ||
+            fan_err != ESP_OK) {
             error_log_count++;
             if (error_log_count == 1U || error_log_count % 50U == 0U) {
-                ESP_LOGW(TAG, "tick error buzzer=%s fan=%s count=%lu",
+                ESP_LOGW(TAG,
+                         "tick error relay=%s buzzer=%s fan=%s count=%lu",
+                         esp_err_to_name(relay_err),
                          esp_err_to_name(buzzer_err),
                          esp_err_to_name(fan_err),
                          (unsigned long)error_log_count);
@@ -703,6 +727,7 @@ static void init_actuators(void)
     const iot_relay_config_t relay_cfg = {
         .gpio = RELAY_GPIO,
         .active_low = true,
+        .max_on_ms = IOT_RELAY_MAX_ON_MS_DEFAULT,
     };
     ESP_ERROR_CHECK(iot_relay_init(&relay_cfg, &s_relay));
     s_relay_last_accepted_on = false;

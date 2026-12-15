@@ -1,5 +1,6 @@
 #include <stdio.h>
 
+#include "esp_timer.h"
 #include "fake_gpio.h"
 #include "iot_actuator_relay.h"
 
@@ -24,6 +25,21 @@ static iot_relay_handle_t make_relay(void)
     };
 
     fake_gpio_reset();
+    CHECK(iot_relay_init(&config, &relay) == ESP_OK);
+    return relay;
+}
+
+static iot_relay_handle_t make_relay_with_max_on(uint32_t max_on_ms)
+{
+    iot_relay_handle_t relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+        .max_on_ms = max_on_ms,
+    };
+
+    fake_gpio_reset();
+    fake_esp_timer_reset();
     CHECK(iot_relay_init(&config, &relay) == ESP_OK);
     return relay;
 }
@@ -287,6 +303,121 @@ static void test_500_switch_cycles(void)
     CHECK(iot_relay_deinit(relay) == ESP_OK);
 }
 
+static void test_max_on_default_and_limit(void)
+{
+    iot_relay_handle_t relay = make_relay();
+    iot_relay_state_t state;
+
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.max_on_ms == IOT_RELAY_MAX_ON_MS_DEFAULT);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+
+    relay = NULL;
+    iot_relay_config_t config = {
+        .gpio = RELAY_GPIO,
+        .active_low = true,
+        .max_on_ms = IOT_RELAY_MAX_ON_MS_LIMIT + 1U,
+    };
+    CHECK(iot_relay_init(&config, &relay) == ESP_ERR_INVALID_ARG);
+    CHECK(relay == NULL);
+}
+
+static void test_max_on_auto_off_at_deadline(void)
+{
+    iot_relay_handle_t relay = make_relay_with_max_on(1000U);
+    iot_relay_state_t state;
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 0);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.remaining_ms > 0U);
+    CHECK(state.remaining_ms <= 1000U);
+
+    fake_esp_timer_advance(900000);
+    CHECK(iot_relay_tick(relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 0);
+
+    fake_esp_timer_advance(100000);
+    CHECK(iot_relay_tick(relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(!state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(!state.confirmed_on);
+    CHECK(state.auto_off_count == 1U);
+    CHECK(state.remaining_ms == 0U);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_repeated_on_does_not_extend_max_on(void)
+{
+    iot_relay_handle_t relay = make_relay_with_max_on(1000U);
+    iot_relay_state_t state;
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    fake_esp_timer_advance(600000);
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.remaining_ms <= 400U);
+
+    fake_esp_timer_advance(399000);
+    CHECK(iot_relay_tick(relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(state.auto_off_count == 0U);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(state.auto_off_count == 1U);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_manual_off_cancels_max_on(void)
+{
+    iot_relay_handle_t relay = make_relay_with_max_on(1000U);
+    iot_relay_state_t state;
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    fake_esp_timer_advance(500000);
+    CHECK(iot_relay_set(relay, false) == ESP_OK);
+    fake_esp_timer_advance(1000000);
+    CHECK(iot_relay_tick(relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(!state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(state.auto_off_count == 0U);
+    CHECK(state.remaining_ms == 0U);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_max_on_off_failure_is_retried(void)
+{
+    iot_relay_handle_t relay = make_relay_with_max_on(1000U);
+    iot_relay_state_t state;
+
+    CHECK(iot_relay_set(relay, true) == ESP_OK);
+    fake_esp_timer_advance(1001000);
+    fake_gpio_set_level_error(RELAY_GPIO, ESP_FAIL);
+    CHECK(iot_relay_tick(relay) == ESP_FAIL);
+    CHECK(gpio_get_level(RELAY_GPIO) == 0);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(!state.commanded_on);
+    CHECK(!state.accepted_on);
+    CHECK(state.auto_off_count == 0U);
+
+    fake_gpio_set_level_error(RELAY_GPIO, 0);
+    CHECK(iot_relay_tick(relay) == ESP_OK);
+    CHECK(gpio_get_level(RELAY_GPIO) == 1);
+    CHECK(iot_relay_get_state(relay, &state) == ESP_OK);
+    CHECK(!state.commanded_on);
+    CHECK(state.accepted_on);
+    CHECK(state.auto_off_count == 1U);
+    CHECK(iot_relay_deinit(relay) == ESP_OK);
+}
+
+static void test_tick_rejects_null(void)
+{
+    CHECK(iot_relay_tick(NULL) == ESP_ERR_INVALID_ARG);
+}
+
 int main(void)
 {
     test_init_rejects_invalid_args();
@@ -304,6 +435,12 @@ int main(void)
     test_deinit_reports_off_failure();
     test_null_accessors();
     test_500_switch_cycles();
+    test_max_on_default_and_limit();
+    test_max_on_auto_off_at_deadline();
+    test_repeated_on_does_not_extend_max_on();
+    test_manual_off_cancels_max_on();
+    test_max_on_off_failure_is_retried();
+    test_tick_rejects_null();
 
     if (s_failures != 0) {
         printf("%d relay checks failed\n", s_failures);

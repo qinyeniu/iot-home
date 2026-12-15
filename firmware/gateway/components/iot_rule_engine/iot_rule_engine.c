@@ -1454,17 +1454,23 @@ void iot_rule_engine_handle_rule_set(const char *payload)
 
     if (slot >= 0) {
         const iot_rule_entry_t *existing = &s_rules[slot];
+        /*
+         * rule_id + version identifies one immutable rule revision, and
+         * the cloud increments version on every update/enable/disable.
+         * Retained replays may reorder keys or add null fields, so do
+         * not compare serialized JSON bytes here.
+         */
         const bool unchanged =
             existing->used && existing->version == parsed.version &&
-            existing->enabled == parsed.enabled &&
-            strcmp(existing->json, parsed.json) == 0;
+            existing->enabled == parsed.enabled;
         if (unchanged) {
             const char *ack_status = existing->enabled
                                          ? IOT_RULE_ACK_ACTIVE
                                          : "disabled";
             rule_publish_ack(existing->rule_id, existing->version,
                              ack_status, NULL);
-            ESP_LOGI(TAG, "rule %s op=%s v%lu unchanged; keeping state",
+            ESP_LOGI(TAG,
+                     "rule %s op=%s v%lu same version/enabled; keeping state",
                      existing->rule_id, op,
                      (unsigned long)existing->version);
             cJSON_Delete(root);

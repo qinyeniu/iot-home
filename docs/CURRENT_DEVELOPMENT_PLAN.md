@@ -1,9 +1,31 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-12-14（Asia/Shanghai）
-事实来源：`docs/HANDOFF_2026-12-14.md`、`docs/HANDOFF/_2026-12-14.md`
+更新时间：2026-12-15（Asia/Shanghai）
+事实来源：`docs/HANDOFF_2026-12-15.md`、`docs/HANDOFF/_2026-12-15.md`、`docs/HANDOFF_2026-12-14.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
+
+## 2026-12-15 增补（优先于下文）
+
+- 24 小时长测 run4 完成：**2026-12-14 11:23:56 → 2026-12-15
+  11:23:57**，覆盖 **86349.0 / 86400 s（99.94%）**；证据目录
+  `backups/long-test-20261214-24h-run4/`。
+- 自动分析原始结论 FAIL 是启动基线复位被计入重启：日志仅第 3 行
+  启动基线 `rst:0x15`、仅一次 `Gateway ready`，后续无复位。
+  分析器新增 `--baseline-reset`（忽略前 50 行内首次启动复位），
+  回归 **32 passed**，提交 `21dfefe`。
+- 使用 `--baseline-reset` 重跑结论 **DEGRADED**：0 重启、0 节点
+  黑障、双端重叠黑障 0、RF 260/260 OK、I2C/队列/items 失败 0；
+  降级项为节点 `aps_fail +9` 和网关 MQTT 黑障 1 段 **356.0 s**
+  （12-14 23:02:57–23:08:53）。
+- 黑障根因是外部 Wi-Fi 断连（reason=200/36/201），网关未重启，
+  节点 A 上报未中断，恢复后 outbox flush 6 条；不是固件复位或
+  后端热修复导致。
+- 规则 0006 仍为 v11 `enabled=false`；节点 B 持续 `on_off=0`；
+  后端容器健康。原始报告保留为 `analysis.no-baseline.*`，
+  修正报告为 `analysis.json` / `analysis.md`。
+- 待用户确认：接受 DEGRADED（带外部 Wi-Fi 备注），还是另择稳定
+  网络重跑 24 h。
 
 ## 2026-12-14 增补（优先于下文）
 

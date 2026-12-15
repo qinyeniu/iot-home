@@ -1452,7 +1452,25 @@ void iot_rule_engine_handle_rule_set(const char *payload)
         return;
     }
 
-    if (slot < 0) {
+    if (slot >= 0) {
+        const iot_rule_entry_t *existing = &s_rules[slot];
+        const bool unchanged =
+            existing->used && existing->version == parsed.version &&
+            existing->enabled == parsed.enabled &&
+            strcmp(existing->json, parsed.json) == 0;
+        if (unchanged) {
+            const char *ack_status = existing->enabled
+                                         ? IOT_RULE_ACK_ACTIVE
+                                         : "disabled";
+            rule_publish_ack(existing->rule_id, existing->version,
+                             ack_status, NULL);
+            ESP_LOGI(TAG, "rule %s op=%s v%lu unchanged; keeping state",
+                     existing->rule_id, op,
+                     (unsigned long)existing->version);
+            cJSON_Delete(root);
+            return;
+        }
+    } else {
         for (uint8_t i = 0; i < IOT_RULE_MAX_RULES; ++i) {
             if (!s_rules[i].used) {
                 slot = (int8_t)i;

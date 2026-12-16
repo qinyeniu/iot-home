@@ -11,6 +11,7 @@
   --user USER               SSH 用户（默认 root）
   --fingerprint SHA256:...  期望的主机公钥指纹（也可用
                             IOT_HOME_SSH_FINGERPRINT）
+  --identity PATH           SSH 私钥路径（也可用 IOT_HOME_SSH_IDENTITY）
 
 认证：SSH key（推荐）或环境变量 IOT_HOME_SSH_PASSWORD。
 
@@ -37,7 +38,23 @@ import paramiko
 REMOTE_DIR = "/root/iot-home"
 COMPOSE_FILE = "docker-compose-minimal.yml"
 BRANCH = "codex/gateway-oled-wifi-checkpoint"
-MIGRATION_PATH = "server/mysql/migrations/2026-09-22_command_lifecycle.sql"
+MIGRATION_PATHS = (
+    "server/mysql/migrations/2026-09-22_command_lifecycle.sql",
+    "server/mysql/migrations/2026-11-29_command_audit.sql",
+    "server/mysql/migrations/2026-11-29_rule_execution.sql",
+    "server/mysql/migrations/2026-11-29_rule_command_link.sql",
+    "server/mysql/migrations/2026-11-29_rule_trigger_condition.sql",
+)
+
+COMMAND_AUDIT_COLUMNS = (
+    "request_id",
+    "source",
+    "rule_id",
+    "execution_id",
+    "error",
+    "accepted_at",
+    "confirmed_at",
+)
 
 COMMAND_STATUS_VALUES = (
     "pending",
@@ -72,6 +89,18 @@ def command_status_missing_values(column_type: str):
     return tuple(
         value for value in COMMAND_STATUS_VALUES if value not in present
     )
+
+
+def show_columns_to_set(output: str):
+    """把 SHOW COLUMNS 输出解析成列名集合。"""
+    columns = set()
+    for line in output.splitlines():
+        if not line.strip() or line.startswith("Field\t"):
+            continue
+        name = line.split("\t")[0].strip()
+        if name:
+            columns.add(name)
+    return columns
 
 
 class FingerprintKeyPolicy(paramiko.MissingHostKeyPolicy):
@@ -119,12 +148,22 @@ class Deployer:
 
     def connect(self):
         print(f"[连接] {self.args.user}@{self.args.host}")
+        identity = (
+            getattr(self.args, "identity", None)
+            or os.getenv("IOT_HOME_SSH_IDENTITY")
+            or None
+        )
+        if identity:
+            identity = os.path.expanduser(identity)
+            if not os.path.isfile(identity):
+                raise DeployError(f"SSH 私钥不存在：{identity}")
         self.ssh.connect(
             self.args.host,
             username=self.args.user,
             password=os.getenv("IOT_HOME_SSH_PASSWORD") or None,
-            look_for_keys=True,
-            allow_agent=True,
+            key_filename=identity,
+            look_for_keys=not identity,
+            allow_agent=not identity,
             timeout=20,
         )
         # 连接成功后再次核对实际指纹（known_hosts 中可能有多个密钥）。
@@ -202,13 +241,17 @@ class Deployer:
     def run_migration(self):
         print("\n----- 3/5 执行数据库迁移 -----")
         # 直接使用服务器刚拉取代码中的迁移文件（同一提交）。
-        command = (
-            f"cd {REMOTE_DIR} && "
-            f"docker compose -f server/{COMPOSE_FILE} exec -T mysql sh -c "
-            "'exec mysql -u$MYSQL_USER -p$MYSQL_PASSWORD $MYSQL_DATABASE' "
-            f"< {MIGRATION_PATH}"
-        )
-        self.run(command, timeout=180)
+        for migration_path in MIGRATION_PATHS:
+            print(f"[迁移] {migration_path}")
+            command = (
+                f"cd {REMOTE_DIR} && "
+                f"docker compose -f server/{COMPOSE_FILE} "
+                "exec -T mysql sh -c "
+                "'exec mysql -u$MYSQL_USER -p$MYSQL_PASSWORD "
+                "$MYSQL_DATABASE' "
+                f"< {migration_path}"
+            )
+            self.run(command, timeout=180)
 
     def rebuild_backend(self):
         print("\n----- 4/5 重建并启动 backend -----")
@@ -294,6 +337,68 @@ class Deployer:
             )
         print("[OK] commands.status 枚举完整")
 
+        out, _, _ = self.run(
+            f"cd {REMOTE_DIR}/server && docker compose -f {COMPOSE_FILE} "
+            "exec -T mysql sh -c 'exec mysql -u$MYSQL_USER "
+            "-p$MYSQL_PASSWORD $MYSQL_DATABASE'",
+            stdin_data=b"SHOW COLUMNS FROM commands;\n",
+        )
+        missing_columns = tuple(
+            column
+            for column in COMMAND_AUDIT_COLUMNS
+            if column not in show_columns_to_set(out)
+        )
+        if missing_columns:
+            raise DeployError(
+                "验收失败：commands 缺少审计列 "
+                + ", ".join(missing_columns)
+            )
+        print("[OK] commands 审计列完整")
+
+        out, _, _ = self.run(
+            f"cd {REMOTE_DIR}/server && docker compose -f {COMPOSE_FILE} "
+            "exec -T mysql sh -c 'exec mysql -u$MYSQL_USER "
+            "-p$MYSQL_PASSWORD $MYSQL_DATABASE'",
+            stdin_data=b"SHOW TABLES LIKE 'rule_executions';\n",
+        )
+        if "rule_executions" not in out:
+            raise DeployError("验收失败：rule_executions 表不存在")
+        print("[OK] rule_executions 已存在")
+
+        out, _, _ = self.run(
+            f"cd {REMOTE_DIR}/server && docker compose -f {COMPOSE_FILE} "
+            "exec -T mysql sh -c 'exec mysql -u$MYSQL_USER "
+            "-p$MYSQL_PASSWORD $MYSQL_DATABASE'",
+            stdin_data=(
+                b"SHOW COLUMNS FROM rule_executions "
+                b"LIKE 'trigger_condition';\n"
+            ),
+        )
+        if "trigger_condition" not in show_columns_to_set(out):
+            raise DeployError(
+                "验收失败：rule_executions.trigger_condition 列不存在"
+            )
+        print("[OK] rule_executions.trigger_condition 已存在")
+
+        out, _, _ = self.run(
+            f"cd {REMOTE_DIR}/server && docker compose -f {COMPOSE_FILE} "
+            "exec -T mysql sh -c 'exec mysql -u$MYSQL_USER "
+            "-p$MYSQL_PASSWORD $MYSQL_DATABASE'",
+            stdin_data=b"SHOW COLUMNS FROM rules;\n",
+        )
+        rule_columns = show_columns_to_set(out)
+        missing_rule_columns = tuple(
+            column
+            for column in ("conditions", "actions")
+            if column not in rule_columns
+        )
+        if missing_rule_columns:
+            raise DeployError(
+                "验收失败：rules 缺少字段 "
+                + ", ".join(missing_rule_columns)
+            )
+        print("[OK] rules.conditions/actions 已存在")
+
         self.run("docker logs --tail 25 iot-backend 2>&1", check=False)
         print(
             "\n[提示] 节点接回后运行 tools/analyze_integrity.py 复测，"
@@ -318,12 +423,23 @@ def print_plan(args):
     print(f"项目目录   : {REMOTE_DIR}")
     print(f"分支       : origin/{BRANCH}")
     print(f"主机指纹   : {args.fingerprint or '校验系统 known_hosts'}")
+    print(
+        "SSH 私钥   : "
+        + (
+            getattr(args, "identity", None)
+            or os.getenv("IOT_HOME_SSH_IDENTITY")
+            or "默认 key / agent"
+        )
+    )
     print()
     print("1. 检查工作区改动并记录旧 SHA（可回滚）")
     print("2. git fetch / checkout / reset --hard")
-    print("3. 执行数据库迁移（服务器仓库内文件，可重复执行）")
+    print(
+        f"3. 执行 {len(MIGRATION_PATHS)} 个数据库迁移"
+        "（服务器仓库内文件，可重复执行）"
+    )
     print("4. up -d --build backend，restart grafana")
-    print("5. 轮询健康检查并验收 received_at")
+    print("5. 轮询健康检查并验收关键表/列 schema")
     print()
     print("认证：SSH key，或 IOT_HOME_SSH_PASSWORD")
     print("安全：主机密钥强制验证，命令失败即中止")
@@ -337,6 +453,8 @@ def build_parser():
     parser.add_argument("--user", default="root")
     parser.add_argument("--fingerprint", default=None,
                         help="期望主机指纹 SHA256:...")
+    parser.add_argument("--identity", default=None,
+                        help="SSH 私钥路径（默认用 agent/默认 key）")
     return parser
 
 

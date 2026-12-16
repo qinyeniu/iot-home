@@ -1,9 +1,34 @@
 # IoT-Home 当前开发计划
 
-更新时间：2026-12-15（Asia/Shanghai）
-事实来源：`docs/HANDOFF_2026-12-15.md`、`docs/HANDOFF/_2026-12-15.md`、`docs/HANDOFF_2026-12-14.md`
+更新时间：2026-12-16（Asia/Shanghai）
+事实来源：`docs/HANDOFF_2026-12-16.md`、`docs/HANDOFF/_2026-12-16.md`、`docs/HANDOFF_2026-12-15.md`
 
 > 旧的 `docs/PROJECT_SUMMARY.md`、`docs/PROGRESS.md`、`docs/TODO_TOMORROW.md` 只作历史记录；新工作以本文件和最新交接为准。
+
+## 2026-12-16 增补（优先于下文）
+
+- 正式发布收口完成：远端服务器唯一独有热修复（backend Dockerfile
+  清华 PyPI 镜像）已回纳本地并提交；本地分支经临时 SSH SOCKS 隧道
+  推送到 `origin/codex/gateway-oled-wifi-checkpoint`，提交
+  `fdbb044`。
+- 部署前服务器脏工作区已备份到
+  `/root/iot-home-release-backups/20261216-2100/`；服务器从
+  `1ffb079` 重置到 `fdbb044`，5 个幂等迁移全部成功，backend
+  重建、grafana 重启、只读 schema 验收全部通过。
+- 部署后现网复核：`/api/health` healthy、`database=ok`、
+  `mqtt_connected=true`；规则 `gw-001-rule-0006` 保持
+  **v18 enabled**；节点 B `gw-001-zb-b20f` 在线且 `on_off=0`；
+  backend 无错误日志；服务器已跟踪工作区干净。
+- 回归结果：后端 295 passed / 3 skipped / 74 subtests；前端
+  19/19 + build；固件总检通过；工具主机测试 93 passed。
+- `tools/deploy_server.py` 已支持 `--identity`、5 个迁移顺序执行和
+  完整 schema 只读验收；后续发布使用
+  `IOT_HOME_ALLOW_DIRTY=1 python tools/deploy_server.py --identity ... --confirm`
+  前仍需先备份服务器脏工作区。
+- 下一步：MQTT ACL/匿名关闭与跨设备隔离安全复核；轻量运维
+  （数据库定时备份与恢复演练、资源/磁盘告警）；最终固件 24 小时
+  长测（等后续功能稳定后）；舵机物理验收仍在范围外；服务器购买/
+  迁移继续暂缓。
 
 ## 2026-12-15 增补（优先于下文）
 
